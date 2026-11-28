@@ -1,6 +1,17 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-11-21** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-11-27** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### 2026-11-27: Black Friday blast (Fri 27 → Mon 30) — branch `feat/black-friday-2026`, code pushed 2026-11-27 (f92b4a5)
+
+- Five templates (es, MARKETING, all APPROVED in ~3 min): `black_friday_2026_visitantes`, `black_friday_2026_visitantes_bfc` (buttons «Quiero inscribirme» · «Tengo una duda» · «No recibir mensajes») and `black_friday_2026_adultos` / `_kids` / `_bfc` («Quiero ver las promos» · «Quiero mi día gratis» · «No recibir mensajes»).
+- `PROMO_BUTTONS` rows (src/pipeline/promo-button.ts): «Quiero inscribirme» and «Quiero ver las promos» on those templates → one ack, #wa-leads task + #evan-alerts note, 48 h humans-only pause. Changing a button label needs a code change. Tests 1917 → **1921**.
+- Offer (Evan): people who came to a trial and did not enrol pay $999 MXN for the first month, inscription included, all programs, through Mon 11-30. The deals for people who have not come are NOT in the bot: those taps go to staff until Evan gives them.
+- KB overlay: section 9 «Promo Black Friday 2026» added (live); section 8 «Promo Buen Fin 2026» DISABLED to fit under the 2,000-token cap (it expired 11-17; content kept).
+- Queued 2026-11-27 ~18:45 CDMX, 1,148 messages, expiry 21:00, dailyCap 1500, runs `bf26-*`: visitors 117 + 31 BFC (attended since 09-27, not enrolled, not in Alumnos); no-shows since 07-07: adults 433, kids 132, BFC 141; freshest never-booked: adults 180, kids 54, BFC 60. Recency rule (Evan): skip only chats touched in the last 12 h (plus lead wrote / staff wrote in the last 3 days, declined, pending approval). Quality rating before the send: High.
+- [ ] After Mon 11-30: disable overlay section 9; remove the five `PROMO_BUTTONS` rows whenever convenient (inert without the templates).
+- [ ] Evan: give the bot the Black Friday deals (or keep answering those taps by hand).
+- [ ] Measure at 24 h and after Monday with the recipe in the blast-funnel audit (`conversations?q=black_friday_2026`).
 
 ### 2026-11-21: panel on a phone (Chats, Aprobar, Agenda) — branch `fix/mobile-panel`
 
