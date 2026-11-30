@@ -4,6 +4,8 @@
 
 ### 2026-11-27: Black Friday blast (Fri 27 → Mon 30) — branch `feat/black-friday-2026`, code pushed 2026-11-27 (f92b4a5)
 
+- **2026-11-30:** promo hand-off taps now stay in Aprobar → «💬 Esperando respuesta» until a human replies (the "en un momento te escribe alguien del equipo" ack counts as a placeholder, `handoffAckTexts`). 30 Black Friday taps had sat two days with only a Slack task.
+
 - Five templates (es, MARKETING, all APPROVED in ~3 min): `black_friday_2026_visitantes`, `black_friday_2026_visitantes_bfc` (buttons «Quiero inscribirme» · «Tengo una duda» · «No recibir mensajes») and `black_friday_2026_adultos` / `_kids` / `_bfc` («Quiero ver las promos» · «Quiero mi día gratis» · «No recibir mensajes»).
 - `PROMO_BUTTONS` rows (src/pipeline/promo-button.ts): «Quiero inscribirme» and «Quiero ver las promos» on those templates → one ack, #wa-leads task + #evan-alerts note, 48 h humans-only pause. Changing a button label needs a code change. Tests 1917 → **1921**.
 - Offer (Evan): people who came to a trial and did not enrol pay $999 MXN for the first month, inscription included, all programs, through Mon 11-30. The deals for people who have not come are NOT in the bot: those taps go to staff until Evan gives them.

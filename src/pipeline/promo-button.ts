@@ -187,6 +187,17 @@ export function humansOnlyPromo(
   return tapped ? row : null;
 }
 
+/**
+ * Every hand-off acknowledgement text (both languages). The ack only says
+ * "someone from the team will write": «Esperando respuesta»
+ * (services/unanswered.ts) treats it as a placeholder, not an answer, so the
+ * tap stays listed in Aprobar until a human replies (2026-11-30: 30 Black
+ * Friday taps sat unseen for two days because the ack counted as answered).
+ */
+export function handoffAckTexts(rows: readonly PromoButton[] = PROMO_BUTTONS): string[] {
+  return rows.flatMap((r) => (r.ack ? [r.ack.es, r.ack.en] : []));
+}
+
 /** The lead's acknowledgement for a hand-off tap, or null (row has none). */
 export function handoffAckText(row: PromoButton, lang: string | null | undefined): string | null {
   if (!row.ack) return null;

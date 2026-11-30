@@ -63,3 +63,27 @@ test("Black Friday: after the hand-off tap the chat is humans-only", () => {
   );
   assert.equal(humansOnlyPromo([sent, { direction: "in", ts: 150, body: "Quiero mi día gratis" }]), null);
 });
+
+// 2026-11-30: the hand-off ack is a placeholder, so the tap keeps waiting in
+// «Esperando respuesta» until a human answers.
+import { handoffAckTexts } from "../src/pipeline/promo-button.js";
+import { holdingTexts, judgeTail } from "../src/services/unanswered.js";
+
+test("Black Friday: a hand-off tap answered only by the ack is still waiting", () => {
+  const holding = holdingTexts(handoffAckTexts());
+  const row = PROMO_BUTTONS.find((r) => r.template === "black_friday_2026_adultos")!;
+  const tap = { wamid: "w1", direction: "in", body: "Quiero ver las promos", ts: 100, meta: '{"type":"button"}' };
+  const ack = { wamid: "w2", direction: "out_bot", body: row.ack!.es, ts: 101, meta: '{"type":"text"}' };
+  // newest first
+  const v = judgeTail([ack, tap], holding);
+  assert.equal(v.kind, "waiting");
+  assert.equal(v.kind === "waiting" && v.last.wamid, "w1");
+  // «Gracias» after the ack does not close it.
+  const thanks = { wamid: "w3", direction: "in", body: "Gracias", ts: 120, meta: null };
+  assert.equal(judgeTail([thanks, ack, tap], holding).kind, "waiting");
+  // A staff reply does.
+  const staff = { wamid: "w4", direction: "out_human", body: "Te paso las promos", ts: 130, meta: null };
+  assert.equal(judgeTail([staff, ack, tap], holding).kind, "answered");
+  // Without the ack texts the old behavior (answered) shows the bug.
+  assert.equal(judgeTail([ack, tap], holdingTexts()).kind, "answered");
+});

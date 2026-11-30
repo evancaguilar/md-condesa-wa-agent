@@ -19,6 +19,7 @@
 import type { Env } from "../types.js";
 import { isBotEnabled, kvGet, kvSet } from "../db/queries.js";
 import { CLIENT } from "../client.gen.js";
+import { handoffAckTexts } from "../pipeline/promo-button.js";
 import {
   isInOwedList,
   dueForReminder,
@@ -59,7 +60,8 @@ interface ContactRow {
 function holdingSet(): Set<string> {
   const copy = (CLIENT as unknown as { copy?: Record<string, string | undefined> }).copy ?? {};
   // The student acknowledgement is a "someone will answer you" placeholder too.
-  return holdingTexts([copy.studentAckEs, copy.studentAckEn]);
+  // So is a promo hand-off ack ("en un momento te escribe alguien del equipo").
+  return holdingTexts([copy.studentAckEs, copy.studentAckEn, ...handoffAckTexts()]);
 }
 
 /** Pure grouping helper: rows (already newest first per phone) → phone → tail. */
