@@ -406,6 +406,6 @@ export function conversationFacts(msgs: readonly ConvoMessage[], now: number): C
 }
 
 /** Our own drip copy (it names a time too, but it is not a negotiated offer). */
-function isOwnNudge(body: string | null | undefined): boolean {
+export function isOwnNudge(body: string | null | undefined): boolean {
   return /todav[ií]a no has agendado|Te puedo apartar lugar en|Les puedo apartar lugar en|I can save (?:you a|their) spot/.test(body ?? "");
 }

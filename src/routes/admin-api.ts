@@ -155,6 +155,8 @@ import { parseCatchupBody, parseCatchupCancelBody } from "../services/nudge-catc
 import { cancelNudgeCatchup, runNudgeCatchup } from "../services/nudge-catchup-db.js";
 import { parseBackfillBody, runDeclineBackfill } from "../services/decline-backfill.js";
 import { clearDecline, declinedPhones, getDeclineMarker, getDeclineMarkers } from "../services/decline-stop.js";
+import { chatStop } from "../pipeline/handoff.js";
+import { clearHandoff, getHandoffMarker } from "../services/handoff-hold.js";
 import { migrationState, runMigrationStep, type MigrationInput } from "../services/wa-migrate.js";
 import {
   displayTemplateSend,
@@ -2033,12 +2035,13 @@ async function handleConversationDetail(
   const sinceRaw = Number(url.searchParams.get("since"));
   const since =
     Number.isFinite(sinceRaw) && sinceRaw > 0 ? Math.floor(sinceRaw) : undefined;
-  const [contact, messages, pendingRows, laterRows, declined] = await Promise.all([
+  const [contact, messages, pendingRows, laterRows, declined, handoffMarker] = await Promise.all([
     getContact(env.DB, phone),
     recentMessages(env.DB, phone, 100, since),
     getPendingApprovals(env.DB, phone),
     listStaffLater(env.DB, phone, nowSec() - SCHEDULED_CANCELLED_TTL),
     getDeclineMarker(env.DB, phone),
+    getHandoffMarker(env.DB, phone),
   ]);
   if (!contact) return json({ error: "not_found" }, 404);
   // Same escalation flag the Aprobar list carries, so the in-chat pending
@@ -2083,6 +2086,11 @@ async function handleConversationDetail(
     scheduled,
     campaignName,
     declined,
+    // Hand-off hold (pipeline/handoff.ts) for the banner + «Reactivar»: the
+    // same verdict the drip uses — marker OR what the thread itself says. Full
+    // loads only (the incremental poll carries too few messages to judge; the
+    // SPA keeps the last value).
+    ...(since === undefined ? { handoff: handoffForPanel(handoffMarker, messages) } : {}),
     ...(trialRows ? { trialRows } : {}),
     now: nowSec(),
   });
@@ -2184,6 +2192,19 @@ async function handleStatus(
   return json({ ok: true });
 }
 
+/** The hard chat stop in force for this thread, shaped for the panel banner; null = none. */
+function handoffForPanel(
+  marker: Awaited<ReturnType<typeof getHandoffMarker>>,
+  messages: readonly { direction: string; body: string | null; ts: number }[],
+): { ts: number; reason: string; text: string } | null {
+  const stop = chatStop({
+    marker,
+    recent: messages.map((m) => ({ direction: m.direction, body: m.body, ts: m.ts })),
+    now: nowSec(),
+  });
+  return stop?.level === "hard" ? { ts: stop.ts, reason: stop.reason, text: stop.text } : null;
+}
+
 /** Lift the declined stop + the ops note. True when one was set. */
 async function clearDeclineFromPanel(env: Env, phone: string, ports: Ports, session: Session): Promise<boolean> {
   if (!(await clearDecline(env.DB, phone))) return false;
@@ -2200,13 +2221,36 @@ async function clearDeclineFromPanel(env: Env, phone: string, ports: Ports, sess
 
 /**
  * POST /admin/api/conversations/:phone/reactivate — panel «Reactivar
- * seguimiento» (owner and staff): clears kv `declined:<phone>` and posts the
+ * seguimiento» (owner and staff): clears kv `declined:<phone>` and the
+ * hand-off hold (kv `handoff:<phone>`), and posts the
  * same ops note as the Estado «Lead» reset. Cancelled rows stay cancelled; the
  * drip re-arms on the lead's next reply / booking like after any reset.
  */
 async function handleReactivateFollowup(env: Env, phone: string, ports: Ports, session: Session): Promise<Response> {
   const cleared = await clearDeclineFromPanel(env, phone, ports, session);
-  return json({ ok: true, cleared });
+  // The hand-off hold too (pipeline/handoff.ts), whether it comes from the
+  // marker or from the thread (a promise still in it): `force` stamps the lift
+  // so nothing said before now holds the drip. Only when one is in force.
+  let handoffCleared = false;
+  try {
+    const recent = await recentMessages(env.DB, phone, 30, nowSec() - 7 * 86400);
+    if (handoffForPanel(await getHandoffMarker(env.DB, phone), recent)) {
+      handoffCleared = await clearHandoff(env.DB, phone, { force: true });
+    }
+  } catch (err) {
+    console.error("handoff reset failed", phone, err);
+  }
+  if (handoffCleared && !cleared) {
+    try {
+      await ports.slack.postNote(`🔓 ${phone}: ${session.user} reactivó el seguimiento automático (estaba en manos del equipo).`, {
+        kind: "followup",
+        meta: { phone, handoffCleared: true, by: session.user },
+      });
+    } catch (err) {
+      console.error("handoff reset note failed", err);
+    }
+  }
+  return json({ ok: true, cleared: cleared || handoffCleared });
 }
 
 // ---- approvals ----

@@ -84,6 +84,8 @@ import {
 } from "./nudge-policy.js";
 import { engagementByPhone } from "../db/nudge-engagement.js";
 import { isDeclined } from "../services/decline-stop.js";
+import { chatStop, type ChatStop } from "../pipeline/handoff.js";
+import { getHandoffMarker } from "../services/handoff-hold.js";
 import type { FollowupWrite } from "../types.js";
 import { cdmxHintContext } from "./time.js";
 import {
@@ -424,6 +426,17 @@ export function armHold(
     return { goodbyeAt: null, anchor: facts.deferUntil + 10 * HOUR - DAY };
   }
   return null;
+}
+
+/**
+ * Pure. A SOFT chat stop (pipeline/handoff.ts: the lead said the schedule as a
+ * whole does not fit) rides the deferral rules: no day-1 nudge, only the
+ * chain's goodbye, ≥ 7 days later. A real deferral in the facts wins. Hard
+ * stops never reach here — the callers cancel on them.
+ */
+export function withChatStop(facts: ConvoFacts, stop: ChatStop | null): ConvoFacts {
+  if (stop?.level !== "soft" || facts.softDeferral) return facts;
+  return { ...facts, softDeferral: { ts: stop.ts, text: stop.text } };
 }
 
 /** Pure. Is `kind` the last step of the lead's chain (the goodbye)? */
@@ -917,12 +930,22 @@ export async function armNudges(env: Env, phone: string): Promise<void> {
   // el 20") re-anchors the chain on that date, or arms nothing past 21 days.
   // One indexed read (idx_messages_phone_ts); a failure arms as before.
   let facts: ConvoFacts = EMPTY_FACTS;
+  let convo: ConvoMessage[] = [];
   try {
     const recent = await recentMessages(env.DB, phone, 30, now - 7 * DAY);
-    facts = conversationFacts(recent.map((m) => ({ direction: m.direction, body: m.body, ts: m.ts })), now);
+    convo = recent.map((m) => ({ direction: m.direction, body: m.body, ts: m.ts }));
+    facts = conversationFacts(convo, now);
   } catch (err) {
     console.warn(`[nudges] conversation read failed for ${phone}: ${String(err)}`);
   }
+  // The chat moved past "you haven't booked" (pipeline/handoff.ts): handed to a
+  // human, a person was promised to contact the lead, or the lead asked for
+  // private classes since our last offer ⇒ arm NOTHING (the reply that carried
+  // the promise is already stored, so this very arm sees it). "The schedule
+  // does not fit" ⇒ only the goodbye, like a soft deferral.
+  const stop = chatStop({ marker: await getHandoffMarker(env.DB, phone), recent: convo, now });
+  if (stop?.level === "hard") return;
+  facts = withChatStop(facts, stop);
   const hold = armHold(facts, now);
   if (hold) {
     if (hold.goodbyeAt !== null) {
@@ -1095,6 +1118,8 @@ export interface DayOneDraft {
   /** kv nudge_slots raw value + what it still remembers. */
   slotsRaw: string | null;
   proposedKeys: Set<string>;
+  /** The chat moved past "you haven't booked" (pipeline/handoff.ts), or null. */
+  chat: ChatStop | null;
 }
 
 /**
@@ -1125,21 +1150,29 @@ export async function draftDayOne(
   // Copy by AGE band (mini/teens included) and by what the lead SAID
   // (discipline, adult/teen, days, time of day, deferrals — nudge-context.ts);
   // the campaign name is only the last fallback.
-  const pre = planNudgeCopy(contact, campaignName, recent, now, { proposedKeys });
+  const planned = planNudgeCopy(contact, campaignName, recent, now, { proposedKeys });
+  // Hand-off / private-class ask / schedule that does not fit (one kv read).
+  const chat = chatStop({ marker: await getHandoffMarker(env.DB, phone), recent, now });
+  const pre = { ...planned, facts: withChatStop(planned.facts, chat) };
   const plan = ageConflictsWithProgram(pre.program, inbound) ? { ...pre, slot: null, cta: "link" as const } : pre;
   const fixedBody = nudgeCopy(plan.contact, kind, plan.campaignName, now, plan.schedule, { slot: plan.slot, cta: plan.cta });
   const outbound = recent.filter((m) => m.direction !== "in").map((m) => ({ body: m.body ?? "", ts: m.ts }));
-  return { contact, campaignName, recent, inbound, outbound, pre, plan, fixedBody, slotsRaw, proposedKeys };
+  return { contact, campaignName, recent, inbound, outbound, pre, plan, fixedBody, slotsRaw, proposedKeys, chat };
 }
 
 /**
  * Pure. The stops a day-1 nudge hits from its own draft, in processNudge's
- * order: buy intent (send-time signal), a deferral ("la próxima semana",
+ * order: buy intent (send-time signal), a hand-off (pipeline/handoff.ts
+ * chatStop: marker, a promised human contact, a private-class ask), a
+ * deferral ("la próxima semana", a schedule that does not fit,
  * "les aviso" — A271: 4 minutes after "salgo de viaje"), a duplicate of a
  * recent send. null ⇒ it may go out.
  */
-export function dayOneStop(d: DayOneDraft, now: number): "buy_intent" | "deferral" | "duplicate" | null {
+export function dayOneStop(d: DayOneDraft, now: number): "buy_intent" | "handoff" | "deferral" | "duplicate" | null {
   if (hasBuyIntent(d.inbound)) return "buy_intent";
+  // Handed to a human / a person was promised / asked for private classes:
+  // "todavía no has agendado" would contradict the chat (2026-11-30).
+  if (d.chat?.level === "hard") return "handoff";
   if (deferralVerdict(d.pre.facts, { day1: true, isFinal: false }, now).act !== "send") return "deferral";
   if (isDuplicateSend(d.fixedBody, d.outbound, now)) return "duplicate";
   return null;
@@ -1416,10 +1449,17 @@ export async function processExtendedNudge(
   const slotsKey = proposedSlotsKey(phone);
   const slotsRaw = await kvGet(env.DB, slotsKey);
   const c = planNudgeCopy(contact, campaignName, convo, now, { proposedKeys: parseProposedSlots(slotsRaw, now) });
-  // Deferral (nudge-context.ts): after "les aviso" only the goodbye is left,
-  // ≥ 7 days later; after "la próxima semana" the step waits for that date.
+  // The chat moved past "you haven't booked" (pipeline/handoff.ts): handed to
+  // a human, a person was promised to contact the lead, or the lead asked for
+  // private classes ⇒ the step is dropped. Race-proof twin of applyHandoff's
+  // cancel, and it needs no marker (rows queued before the hold existed).
+  const chat = chatStop({ marker: await getHandoffMarker(env.DB, phone), recent: convo, now });
+  if (chat?.level === "hard") return { outcome: "cancelled" };
+  // Deferral (nudge-context.ts): after "les aviso" — or "los horarios no me
+  // quedan" — only the goodbye is left, ≥ 7 days later; after "la próxima
+  // semana" the step waits for that date.
   const isFinal = isFinalStep(kind, chainNow);
-  const dv = deferralVerdict(c.facts, { day1: false, isFinal }, now);
+  const dv = deferralVerdict(withChatStop(c.facts, chat), { day1: false, isFinal }, now);
   if (dv.act === "cancel") return { outcome: "cancelled" };
   if (dv.act === "defer") return { outcome: "deferred", retryAt: dv.until };
   const program = c.program;

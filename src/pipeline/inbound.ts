@@ -174,6 +174,8 @@ import {
   type FinalizeBookingInput,
 } from "../services/booking-core.js";
 import { armNudges, BOOKING_KINDS, cancelNudges } from "../cron/nudges.js";
+import { asksPrivateClass, promiseOwnerAlertText, promiseTaskText, routeHandoffSource } from "./handoff.js";
+import { applyHandoff } from "../services/handoff-hold.js";
 import { parseQualification } from "../cron/nudge-copy.js";
 import { mergeQualUpdate, programSignalUpdate } from "../services/program-signal.js";
 import { detectLanguage } from "../services/lang-detect.js";
@@ -1321,6 +1323,43 @@ async function routeResult(
           meta: { phone, cleared: true },
         })
         .catch(() => {});
+    }
+  }
+
+  // Hand-off hold (pipeline/handoff.ts): the turn hands the lead to a human —
+  // escalate_to_human, a task-kind draft, or a reply whose TEXT promises that
+  // a person will contact them. Set BEFORE any delivery path (like the
+  // declined stop) so the armNudges that follows the send, here or on
+  // approval, arms nothing: no "todavía no has agendado" an hour after "te
+  // contacta nuestro equipo" (2026-11-30). A promise that came with no
+  // task-kind escalation (the model left escalation_reason empty) also gets
+  // its #wa-leads task here — once per hand-off — so it is never hollow.
+  const handoffSource = routeHandoffSource({
+    action: result.action,
+    escalationKind: escKind,
+    needsTask: escalationNeedsTask(escKind),
+    ...(result.action === "send" || result.action === "draft" ? { message: result.message } : {}),
+  });
+  if (handoffSource && ctx.contact.status !== "student") {
+    const promised = result.action === "send" || result.action === "draft" ? result.message : "";
+    const held = await applyHandoff(env.DB, phone, handoffSource, {
+      text: handoffSource === "promise" ? promised : (escReason ?? ""),
+      postNote: (t, meta) => ports.slack.postNote(t, { kind: "followup", meta }),
+    });
+    if (handoffSource === "promise" && held.fresh) {
+      const lastIn = [...history].reverse().find((m) => m.direction === "in");
+      try {
+        await taskNote(ports.slack, promiseTaskText(phone, promised, lastIn?.body ?? "", result.action === "draft"));
+        // Private classes also alert the owner (owner rule, 2026-11-10).
+        if (history.slice(-8).some((m) => m.direction === "in" && asksPrivateClass(m.body))) {
+          await alertNote(ports.slack, promiseOwnerAlertText(phone), {
+            kind: "approvals",
+            meta: { phone, escalation: "private_class", detected: "text" },
+          });
+        }
+      } catch (err) {
+        console.error("[routeResult] hand-off task failed", phone, err);
+      }
     }
   }
 
