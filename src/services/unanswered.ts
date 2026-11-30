@@ -315,7 +315,9 @@ export type UnansweredReason =
   | { code: "bot_off" }
   | { code: "approval_discarded"; approvalId: number }
   | { code: "approval_expired"; approvalId: number }
-  | { code: "approval_other"; approvalId: number; status: string };
+  | { code: "approval_other"; approvalId: number; status: string }
+  /** Pinned by hand (services/unanswered-pins.ts). */
+  | { code: "pinned"; note: string };
 
 export interface ReasonFacts {
   now: number;
@@ -359,6 +361,8 @@ export function reasonLabel(r: UnansweredReason): string {
       return `⏱ aprobación #${r.approvalId} expirada`;
     case "approval_other":
       return `aprobación #${r.approvalId} (${r.status}) sin envío`;
+    case "pinned":
+      return `📌 ${r.note || "marcado para seguimiento"}`;
   }
 }
 

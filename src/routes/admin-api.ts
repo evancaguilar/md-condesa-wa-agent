@@ -268,6 +268,14 @@ import {
   getUnansweredForPanel,
   markUnansweredDone,
 } from "../services/unanswered-db.js";
+import {
+  addPins,
+  mergePinned,
+  parsePins,
+  removePin,
+  UNANSWERED_PINS_KEY,
+  type PinFacts,
+} from "../services/unanswered-pins.js";
 import { runKbChat, applyProposal, accrueChatUsage } from "../services/kb-editor.js";
 import { parseBookingFromText } from "../services/booking-guard.js";
 import { auditStaffSend } from "../services/slot-audit.js";
@@ -1066,7 +1074,48 @@ export async function handleAdminApi(
   if (path === "/admin/api/unanswered" && method === "GET") {
     const now = nowSec();
     const c = await getUnansweredForPanel(env.DB, now);
-    return json({ items: c.items, computedAt: c.at, now });
+    // Manual pins (services/unanswered-pins.ts): three point reads per pin,
+    // none when there are no pins. Fails soft to the rule-based list.
+    let items = c.items;
+    try {
+      const pins = parsePins(await kvGet(env.DB, UNANSWERED_PINS_KEY), now);
+      if (pins.length) {
+        const facts: PinFacts[] = await Promise.all(
+          pins.map(async (pin) => {
+            const contact = await getContact(env.DB, pin.phone);
+            const lastInbound = await env.DB.prepare(
+              `SELECT wamid, body, ts FROM messages INDEXED BY idx_messages_phone_ts
+               WHERE phone = ?1 AND direction = 'in' ORDER BY ts DESC LIMIT 1`,
+            )
+              .bind(pin.phone)
+              .first<{ wamid: string; body: string | null; ts: number }>();
+            return {
+              pin,
+              name: contact?.name ?? null,
+              status: contact?.status ?? null,
+              lastInbound: lastInbound ?? null,
+              humanReplyAfter: await humanReplyAfter(env.DB, pin.phone, pin.at),
+            };
+          }),
+        );
+        items = mergePinned(c.items, facts);
+      }
+    } catch (e) {
+      console.error("unanswered pins failed", e);
+    }
+    return json({ items, computedAt: c.at, now });
+  }
+  // Owner: force chats into «Esperando respuesta» with a note.
+  if (path === "/admin/api/unanswered/pin" && method === "POST") {
+    if (session.role !== "owner") return json({ error: "forbidden" }, 403);
+    const body = await readJson<{ phones?: unknown; note?: unknown }>(req);
+    const phones = Array.isArray(body.phones) ? body.phones.filter((p): p is string => typeof p === "string") : [];
+    const note = typeof body.note === "string" ? body.note : "";
+    if (!phones.length) return json({ ok: false, reason: "bad_request" }, 400);
+    const now = nowSec();
+    const next = addPins(parsePins(await kvGet(env.DB, UNANSWERED_PINS_KEY), now), phones, note, session.user, now);
+    await kvSet(env.DB, UNANSWERED_PINS_KEY, JSON.stringify(next));
+    return json({ ok: true, pins: next.length });
   }
   if (path === "/admin/api/unanswered/done" && method === "POST") {
     const body = await readJson<{ phone?: unknown; wamid?: unknown }>(req);
@@ -1076,6 +1125,13 @@ export async function handleAdminApi(
       return json({ ok: false, reason: "bad_request" }, 400);
     }
     await markUnansweredDone(env.DB, phone, wamid, session.user, nowSec());
+    // A pinned chat: «Ya lo atendí» also drops the pin.
+    {
+      const pins = parsePins(await kvGet(env.DB, UNANSWERED_PINS_KEY), nowSec());
+      if (pins.some((p) => p.phone === phone)) {
+        await kvSet(env.DB, UNANSWERED_PINS_KEY, JSON.stringify(removePin(pins, phone)));
+      }
+    }
     ctx.waitUntil(
       ports.slack
         .postNote(

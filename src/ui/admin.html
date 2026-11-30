@@ -2298,6 +2298,7 @@ var WAIT_REASON={
   bot_off:function(){ return '<span class="chip red">⏸ Bot apagado</span>'; },
   approval_discarded:function(r){ return '<span class="chip red">🗑 Aprobación #'+esc(String(r.approvalId))+' descartada</span>'; },
   approval_expired:function(r){ return '<span class="chip amber">⏱ Aprobación #'+esc(String(r.approvalId))+' expirada</span>'; },
+  pinned:function(r){ return '<span class="chip gold">📌 '+esc(String(r.note||"Seguimiento"))+'</span>'; },
   approval_other:function(r){ return '<span class="chip dim">Aprobación #'+esc(String(r.approvalId))+' ('+esc(String(r.status||""))+')</span>'; }
 };
 function waitedFor(since){

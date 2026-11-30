@@ -4,7 +4,7 @@
 
 ### 2026-11-27: Black Friday blast (Fri 27 → Mon 30) — branch `feat/black-friday-2026`, code pushed 2026-11-27 (f92b4a5)
 
-- **2026-11-30:** promo hand-off taps now stay in Aprobar → «💬 Esperando respuesta» until a human replies (the "en un momento te escribe alguien del equipo" ack counts as a placeholder, `handoffAckTexts`). 30 Black Friday taps had sat two days with only a Slack task.
+- **2026-11-30:** promo hand-off taps now stay in Aprobar → «💬 Esperando respuesta» until a human replies (the "en un momento te escribe alguien del equipo" ack counts as a placeholder, `handoffAckTexts`). 30 Black Friday taps had sat two days with only a Slack task. Also: owner pins, `POST /admin/api/unanswered/pin {phones, note}` (kv `unanswered_pins`, services/unanswered-pins.ts) force chats into that list with a 📌 note until «Ya lo atendí» or a human reply; first use = the 12 Black Friday AD leads the bot answered with the generic pitch.
 
 - Five templates (es, MARKETING, all APPROVED in ~3 min): `black_friday_2026_visitantes`, `black_friday_2026_visitantes_bfc` (buttons «Quiero inscribirme» · «Tengo una duda» · «No recibir mensajes») and `black_friday_2026_adultos` / `_kids` / `_bfc` («Quiero ver las promos» · «Quiero mi día gratis» · «No recibir mensajes»).
 - `PROMO_BUTTONS` rows (src/pipeline/promo-button.ts): «Quiero inscribirme» and «Quiero ver las promos» on those templates → one ack, #wa-leads task + #evan-alerts note, 48 h humans-only pause. Changing a button label needs a code change. Tests 1917 → **1921**.
