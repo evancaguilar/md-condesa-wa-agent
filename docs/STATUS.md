@@ -2,7 +2,7 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-11-30** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
-### Hand-off hold: no "todavía no has agendado" after the chat was handed to a human (2026-11-30) — branch `fix/nudge-after-handoff`, NOT pushed — needs Evan's OK
+### Hand-off hold: no "todavía no has agendado" after the chat was handed to a human (2026-11-30) — branch `fix/nudge-after-handoff`, pushed 2026-11-30 (ac53ab5) on Evan's OK
 
 Case (fw mma lead, 2026-11-30): said the Kids schedule did not work and asked for private classes for her son → 12:56:00 "Nuestro gerente de ventas te va a contactar" (draft #2865, **auto_sent** by the 15-min timeout) → 12:56:26 "Perfecto, muchas gracias!" → 12:56:41 "En breve te contacta nuestro equipo…" → **14:00:52 `nudge_1h`** "Veo que todavía no has agendado el día gratuito de tu peque…".
 
@@ -17,7 +17,7 @@ Case (fw mma lead, 2026-11-30): said the Kids schedule did not work and asked fo
 - Tests: new `test/handoff.test.ts` (71; suite 1921 → **1998**) — detectors, marker, router decision, and the real thread replayed on SQLite with a fake CDMX clock: nothing armed after either bot reply, the production row (due 13:56:26) refused at the 14:00 tick, d2/d4/d7 refused, control thread still nudges.
 - **Deploy probe:** `GET /admin/api/conversations/<phone>` (full load) carries a `handoff` key (null or `{ts, reason, text}`) — absent on the old build.
 - **Scan 2026-11-30 14:35** (read-only, same detector, one chat at a time): 337 nudge rows queued for the next 7 days across 200 leads → **1 lead held by the new rule**: a second lead from the same morning (private self-defense class; `clase_privada` task + alert DID fire at 11:09, nobody answered, promise auto-sent 12:10, wrong nudge already sent 13:20; `nudge_8h` queued 20:16 today + d2/d4/d7). One more thread matched the promise but is back in the booking flow (not held). No lead is caught only by the private-class ask or the schedule rule.
-- [ ] **Evan**: OK to push. Until then production still nudges handed-off leads (list of the ones queued today in the session report).
+- [x] **Evan**: OK to push (2026-11-30).
 
 ### 2026-11-27: Black Friday blast (Fri 27 → Mon 30) — branch `feat/black-friday-2026`, code pushed 2026-11-27 (f92b4a5)
 
