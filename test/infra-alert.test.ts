@@ -184,6 +184,51 @@ test("report: when kv throws, the colo-wide Cache API gate coordinates isolates"
   }
 });
 
+test("report: a no-op Cache API (workers.dev) is no gate — admin stays silent, cron posts once", async () => {
+  resetInfraAlertMemoryForTests();
+  const posts: string[] = [];
+  // workers.dev: put resolves, match always misses.
+  const noopCache = { async match() { return undefined; }, async put() {} };
+  (globalThis as { caches?: unknown }).caches = { default: noopCache };
+  try {
+    const deps = {
+      postNote: async (t: string) => void posts.push(t),
+      kvClaim: async () => {
+        throw D1_OVERLOADED;
+      },
+    };
+    assert.equal(await reportInfraError(deps, "admin", D1_OVERLOADED, 100), null);
+    assert.equal(posts.length, 0);
+    resetInfraAlertMemoryForTests();
+    assert.equal(await reportInfraError(deps, "cron x", D1_OVERLOADED, 100), "d1_overloaded");
+    assert.equal(posts.length, 1);
+    assert.match(posts[0]!, /puede repetirse/);
+  } finally {
+    delete (globalThis as { caches?: unknown }).caches;
+  }
+});
+
+test("report: a burst of concurrent failures in one isolate posts ONE note", async () => {
+  resetInfraAlertMemoryForTests();
+  const posts: string[] = [];
+  const deps = {
+    postNote: async (t: string) => void posts.push(t),
+    // Slow claim that every caller would win: only the memory slot can dedupe.
+    kvClaim: async () => {
+      await new Promise<void>((r) => setTimeout(() => r(), 5));
+      return true;
+    },
+  };
+  const res = await Promise.all(
+    Array.from({ length: 8 }, () => reportInfraError(deps, "admin", D1_OVERLOADED, 100)),
+  );
+  assert.equal(res.filter((k) => k === "d1_overloaded").length, 1);
+  assert.equal(posts.length, 1);
+  // Admin scope reports the panel, not a dead bot.
+  assert.match(posts[0]!, /el panel está fallando/);
+  assert.doesNotMatch(posts[0]!, /NO está procesando/);
+});
+
 test("classify: WhatsApp token/auth failures are wa_auth (blocking), Messenger and 400s are not", () => {
   // services/wa.ts post(): `WA send failed (${status}) [${code}]: ${message}`.
   assert.equal(

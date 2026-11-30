@@ -129,6 +129,11 @@ async function cacheGate(kind: InfraKind, ttlSeconds: number): Promise<boolean |
     const key = `https://infra-alert.internal/${kind}`;
     if (await store.match(key)) return false;
     await store.put(key, new g.Response("1", { headers: { "Cache-Control": `max-age=${ttlSeconds}` } }));
+    // Read back: on *.workers.dev the Cache API is a silent no-op (match always
+    // misses, put resolves). Without this check every caller "won" the window —
+    // 2026-11-30: a burst of failing dashboard requests posted 8 <!here> in one
+    // second. A put that did not stick is no gate at all.
+    if (!(await store.match(key))) return null;
     return true;
   } catch {
     return null;
@@ -152,7 +157,14 @@ export function formatInfraAlert(
     meta_api: "La API de WhatsApp (Meta) está fallando",
     wa_auth: "El token de WhatsApp (Meta) no es válido",
   };
-  const effect = c.kind === "wa_auth" ? "el bot NO puede enviar mensajes" : "el bot NO está procesando mensajes";
+  // A failing dashboard request proves the panel is failing, not that leads
+  // are being dropped: the webhook/cron scopes report that themselves.
+  const effect =
+    c.kind === "wa_auth"
+      ? "el bot NO puede enviar mensajes"
+      : scope === "admin"
+        ? "el panel está fallando; el bot puede verse afectado"
+        : "el bot NO está procesando mensajes";
   return (
     `<!here> 🛑 *${title[c.kind]}* — ${effect} (${scope}).\n` +
     `Error: \`${c.detail}\`\n` +
@@ -179,6 +191,10 @@ export async function reportInfraError(
   // a claim attempt on every failing request from this isolate.
   const last = lastNoteAt.get(c.kind);
   if (last !== undefined && nowSec - last < INFRA_ALERT_THROTTLE_SECONDS) return null;
+  // Claim the isolate's slot BEFORE the first await: concurrent failures in one
+  // isolate (a dashboard view firing several requests at once) all passed the
+  // check above while the first was still awaiting its claim, and each posted.
+  lastNoteAt.set(c.kind, nowSec);
 
   let viaMemory = true;
   if (deps.kvClaim) {
