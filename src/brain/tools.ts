@@ -61,6 +61,12 @@ const sendReply: AnthropicTool = {
         description:
           "ONLY when the lead TOLD you their name in this conversation ('soy Luis', 'me llamo Ana', 'mi nombre es…') and it differs from — or is missing in — the <context> name: their name as they gave it (first name is fine). This corrects the CRM, which otherwise keeps their WhatsApp profile name. Omit in every other case; never guess it from the profile name.",
       },
+      class_for: {
+        type: "string",
+        enum: ["adult", "child"],
+        description:
+          "ONLY when the lead said in this conversation who the class is for ('es para mí', 'para adultos', 'tengo 20 años' → \"adult\"; 'es para mi hijo' → \"child\") and it differs from — or is missing in — the <context> qual.audience. Omit if they said nothing, or if both a parent and a child will train.",
+      },
       child_name: {
         type: "string",
         description: "ONLY when the lead told you the child's name in this conversation. Omit otherwise.",

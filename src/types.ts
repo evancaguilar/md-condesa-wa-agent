@@ -142,6 +142,9 @@ export type ProgramBand = "baby" | "mini" | "kids" | "teens" | "adults";
 
 /** Facts the model reports in send_reply (merged into Qualification). */
 export interface QualUpdate {
+  /** send_reply.class_for: who the class is for, as the lead said it. "adult"
+   *  clears the child-only facts (program-signal.mergeQualUpdate). */
+  audience?: Audience;
   child_name?: string;
   child_age_months?: number;
   preferred_days?: string[];
@@ -460,6 +463,23 @@ export interface ConvoContext {
    * byte-identical.
    */
   claimsCheckInstruction?: string;
+  /**
+   * Kill switches of the "what we believe follows the chat" package
+   * (services/chat-truth.ts, kv `profile_follows_chat` / `price_reask_line` /
+   * `moved_booking_retry`; missing key = ON, "0" = off). Loaded once per turn
+   * in buildBrainContext. Absent ⇒ every switch ON.
+   */
+  chatTruth?: ChatTruthSwitches;
+}
+
+/** See ConvoContext.chatTruth. */
+export interface ChatTruthSwitches {
+  /** send_reply.class_for + the adult backstop + declined-day revival persist. */
+  profile: boolean;
+  /** The second-price-ask <context> line. */
+  priceReask: boolean;
+  /** "Your class is moved" claims vs the recorded booking: guard + one retry. */
+  movedBooking: boolean;
 }
 
 /** Input to AirtablePort.bookTrial (also emitted inside a 'book' BrainResult). */

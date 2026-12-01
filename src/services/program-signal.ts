@@ -227,6 +227,13 @@ export type { QualUpdate } from "../types.js";
 export function mergeQualUpdate(current: Qualification, u: QualUpdate | undefined): Qualification | null {
   if (!u) return null;
   const next: Qualification = { ...current };
+  // "It's for a child" sets the audience and leaves the band to the age: a
+  // stale "adults" program (or an adult's own age read as a child's) goes.
+  if (u.audience === "kid") {
+    next.audience = "kid";
+    if (next.program === "adults") delete next.program;
+    if (typeof next.child_age_months === "number" && next.child_age_months >= ADULT_MONTHS) delete next.child_age_months;
+  }
   if (u.child_name && u.child_name.trim()) next.child_name = u.child_name.trim();
   if (typeof u.child_age_months === "number" && Number.isFinite(u.child_age_months) && u.child_age_months >= 0) {
     next.child_age_months = Math.round(u.child_age_months);
@@ -243,5 +250,27 @@ export function mergeQualUpdate(current: Qualification, u: QualUpdate | undefine
     next.preferred_days = (next.preferred_days ?? []).filter((d) => !u.declined_days!.includes(d));
     if (next.preferred_days.length === 0) delete next.preferred_days;
   }
-  return JSON.stringify(next) === JSON.stringify(current) ? null : next;
+  // "It's for an adult" wins over child facts in the same update: nothing the
+  // automations read may still describe a parent of a child.
+  const out = u.audience === "adult" ? asAdult(next) : next;
+  return JSON.stringify(out) === JSON.stringify(current) ? null : out;
+}
+
+/** 18 years: an age at or above it is the lead's own, never a child's. */
+const ADULT_MONTHS = 18 * 12;
+
+/** A discipline that only exists for children (Baby Fight Club, Mini Muay Thai, kids-only tags). */
+const CHILD_DISCIPLINE_RE = /baby|bfc|mini|kid|niñ|nin[oa]s|infantil|peque/i;
+
+/**
+ * Pure. The qualification of an ADULT student: audience adult, program
+ * adults, no child age / child name, no child-only discipline. Preferred and
+ * declined days, the adult's own discipline and goal are kept.
+ */
+export function asAdult(q: Qualification): Qualification {
+  const next: Qualification = { ...q, audience: "adult", program: "adults" };
+  delete next.child_age_months;
+  delete next.child_name;
+  if (next.discipline && CHILD_DISCIPLINE_RE.test(next.discipline)) delete next.discipline;
+  return next;
 }

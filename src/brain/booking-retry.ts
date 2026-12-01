@@ -13,6 +13,7 @@
 import type { BrainResult, ConvoContext, Language } from "../types.js";
 import { claimsBooking } from "../services/booking-claims.js";
 import { classifyEscalation } from "../services/slack-timeouts.js";
+import { longDateEs } from "./stated-date.js";
 
 /** Hard deadline for the corrective call(s), book_trial round trip included. */
 export const BOOKING_RETRY_TIMEOUT_MS = 20_000;
@@ -36,6 +37,13 @@ export interface BookingRetryGate {
   bookingEnabled: boolean;
   /** ms the brain turn has already spent. */
   elapsedMs: number;
+  /**
+   * The reply states the class on a date / hour that is NOT the recorded
+   * booking (booking-claims.movedBookingClaim) — "Tu clase ya quedó el
+   * miércoles 2 a las 7 am" with Monday 10 am on file. A recorded booking does
+   * not back that claim, so the retry runs anyway (2026-12-01).
+   */
+  movedClaim?: boolean;
 }
 
 /**
@@ -47,8 +55,11 @@ export interface BookingRetryGate {
  * human paths whatever the text says), and never when the turn budget is spent.
  */
 export function bookingRetryTimeoutMs(g: BookingRetryGate): number | null {
-  if (!g.bookingEnabled || g.bookedThisTurn || g.recordedBooking || g.staleReply) return null;
-  if (!claimsBooking(g.reply)) return null;
+  if (!g.bookingEnabled || g.bookedThisTurn || g.staleReply) return null;
+  if (g.movedClaim !== true) {
+    if (g.recordedBooking) return null;
+    if (!claimsBooking(g.reply)) return null;
+  }
   const reason = g.escalationReason ?? "";
   if (/^\s*(?:opt[_ -]?out|complaint)\b/i.test(reason)) return null;
   const esc = classifyEscalation(reason);
@@ -88,6 +99,53 @@ export function bookingRetryInstruction(lang: Language, reply: string): string {
   ].join("\n");
 }
 
+/** "lunes 30 de noviembre a las 10:00 am" (Spanish) / "Monday Nov 30 at 10:00 am". */
+function bookingWords(lang: Language, b: { trialDate?: string; trialTime?: string }): string {
+  if (!b.trialDate) return "";
+  const time = b.trialTime ? ` ${lang === "en" ? "at" : "a las"} ${time12(b.trialTime)}` : "";
+  return `${lang === "en" ? b.trialDate : longDateEs(b.trialDate)}${time}`;
+}
+
+function time12(hhmm: string): string {
+  const m = /^(\d{1,2}):(\d{2})/.exec(hhmm);
+  if (!m) return hhmm;
+  const h = Number(m[1]);
+  return `${h % 12 === 0 ? 12 : h % 12}:${m[2]} ${h < 12 ? "am" : "pm"}`;
+}
+
+/**
+ * Pure. The corrective block for a reply that MOVED the class in words only
+ * ("Tu clase ya quedó el miércoles 2 a las 7 am" while Monday 10 am is the
+ * recorded booking, no book_trial): book the new slot if the lead accepted
+ * it, else ask — never state a move that did not happen.
+ */
+export function movedBookingRetryInstruction(
+  lang: Language,
+  reply: string,
+  booking: { trialDate?: string; trialTime?: string },
+): string {
+  const q = quoteReply(reply);
+  const was = bookingWords(lang, booking);
+  if (lang === "en") {
+    return [
+      "<reintento_agendado>",
+      `Your previous reply tells the lead their class is now on another day or time («${q}») but their recorded booking is still ${was} and you did NOT call book_trial, so nothing moved.`,
+      "- If the lead asked to change it AND already accepted the new day and time, call book_trial NOW with that new class (it replaces the old one), then end with send_reply confirming it.",
+      "- If they have not accepted a new day and time yet, do NOT say it is moved: answer their question and ask in one short line whether we move it to that day and time, with send_reply.",
+      `- If you only meant to remind them of their class, name it exactly as booked (${was}).`,
+      "</reintento_agendado>",
+    ].join("\n");
+  }
+  return [
+    "<reintento_agendado>",
+    `Tu respuesta anterior le dice al lead que su clase ya quedó en otro día u hora («${q}») pero su reserva registrada sigue siendo el ${was} y NO llamaste book_trial, así que no se movió nada.`,
+    "- Si el lead pidió cambiarla Y ya aceptó el nuevo día y hora, llama book_trial AHORA con esa nueva clase (reemplaza la anterior) y termina con send_reply confirmándola.",
+    "- Si todavía no acepta un día y hora nuevos, NO digas que ya quedó: responde lo que preguntó y pregúntale en una línea si se la cambiamos a ese día y hora, con send_reply.",
+    `- Si solo querías recordarle su clase, nómbrala tal como está registrada (${was}).`,
+    "</reintento_agendado>",
+  ].join("\n");
+}
+
 /** What the corrective call produced (claude.ts maps its tool loop onto this). */
 export type BookingRetryRun =
   /** book_trial succeeded: `result` is the 'book' BrainResult (bookResult). */
@@ -116,13 +174,16 @@ export type BookingRetryEnding =
 export function resolveBookingRetry(
   firstDraft: BrainResult,
   run: BookingRetryRun,
+  /** Does a reply still make the unbacked claim? Default: any booking claim;
+   *  for a moved-class retry, a claim of a slot other than the recorded one. */
+  stillClaims: (message: string) => boolean = claimsBooking,
 ): { result: BrainResult; ending: BookingRetryEnding } {
   switch (run.kind) {
     case "booked":
       return { result: run.result, ending: "booked" };
     case "reply": {
       const r = run.result;
-      if ((r.action === "send" || r.action === "draft") && !claimsBooking(r.message)) {
+      if ((r.action === "send" || r.action === "draft") && !stillClaims(r.message)) {
         return { result: r, ending: "asked" };
       }
       if (r.action !== "send" && r.action !== "draft") return { result: firstDraft, ending: "no_reply" };
@@ -144,6 +205,8 @@ export interface BookingRetryEvent {
   /** Wall time of the corrective call(s). */
   ms: number;
   detail?: string;
+  /** The reply moved a recorded class in words (movedBookingRetryInstruction). */
+  moved?: true;
 }
 
 const ENDING_ES: Record<BookingRetryEnding, string> = {
@@ -158,7 +221,8 @@ const ENDING_ES: Record<BookingRetryEnding, string> = {
 /** Pure. The ONE ops_log line per retry. */
 export function bookingRetryNote(ev: BookingRetryEvent): string {
   const tail = ev.detail ? ` (${ev.detail.replace(/\s+/g, " ").slice(0, 120)})` : "";
-  return `🔁 Reintento de agendado ${ev.phone}: la respuesta prometía clase sin book_trial; reintento ${ENDING_ES[ev.ending]} en ${(ev.ms / 1000).toFixed(1)} s${tail}.`;
+  const what = ev.moved ? "movía la clase registrada a otro día/hora" : "prometía clase";
+  return `🔁 Reintento de agendado ${ev.phone}: la respuesta ${what} sin book_trial; reintento ${ENDING_ES[ev.ending]} en ${(ev.ms / 1000).toFixed(1)} s${tail}.`;
 }
 
 /** Pure. The ctx for the corrective call: same turn, instruction appended. */
