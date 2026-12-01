@@ -36,6 +36,7 @@ import { calendarLine, statedDateLine, weekdayOfYmd } from "./stated-date.js";
 import { dayCombos } from "./fact-guards.js";
 import { cdmxToEpoch } from "../cron/time.js";
 import { hasBuyIntent } from "../cron/nudge-signals.js";
+import { offerContextLines } from "../services/promo-eligibility.js";
 
 /**
  * Persona + hard policies. Stable across all turns (the KB is appended).
@@ -585,6 +586,24 @@ export function bfcPriceLine(ctx: Pick<ConvoContext, "contact" | "campaign" | "h
   return "precio Baby Fight Club: el lead pregunta precio y su programa es Baby Fight Club — aplica la «Excepción Baby Fight Club» del KB EN ESTA respuesta: da la inscripción y la membresía tal cual (sin el reencuadre de planes/promos, sin «lo vemos en la clase de prueba») y sigue agendando con día y hora concretos.";
 }
 
+/**
+ * Pure. Promo eligibility + lead-stage lines (services/promo-eligibility.ts):
+ * the "already came to the trial" line, one line per live promo saying whether
+ * THIS lead qualifies, and the "never say there are no promos" line when the
+ * lead's latest messages or their ad mention a promo nothing live covers.
+ * [] when ctx.offer is absent or there is nothing to say.
+ */
+export function offerLines(ctx: Pick<ConvoContext, "offer" | "history" | "adRef" | "recordedBooking">): string[] {
+  if (!ctx.offer) return [];
+  const run: string[] = [];
+  for (let i = ctx.history.length - 1; i >= 0 && ctx.history[i]!.direction === "in"; i--) run.unshift(ctx.history[i]!.body ?? "");
+  return offerContextLines(ctx.offer, {
+    leadText: run.join("\n"),
+    adText: `${ctx.adRef?.headline ?? ""} ${ctx.adRef?.body ?? ""}`,
+    hasBooking: !!ctx.recordedBooking,
+  });
+}
+
 export function buildContextBlock(
   ctx: ConvoContext,
   opts: { priceExperiment?: PriceExperimentConfig | null } = {},
@@ -745,6 +764,7 @@ export function buildContextBlock(
   if (priceTest.variant === "B") lines.push(...PRICE_VARIANT_B_LINES);
   const bfcPrice = bfcPriceLine(ctx);
   if (bfcPrice) lines.push(bfcPrice);
+  lines.push(...offerLines(ctx));
 
   // The lead asked to enrol / pay (2026-10-30, Luis Ortega: "quiero
   // inscribirme sin clase de prueba" got a Saturday trial pitch, then a

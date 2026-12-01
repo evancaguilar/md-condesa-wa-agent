@@ -52,6 +52,8 @@ import {
 import { accrueChatUsage } from "./usage.js";
 import { normalizeText } from "../pipeline/campaigns.js";
 import { cdmxDateStr } from "../cron/time.js";
+import { isExpired, isValidYmd } from "./kb-meta-core.js";
+import { readKbMeta, setSectionMeta } from "./kb-meta.js";
 import { CLIENT } from "../client.gen.js";
 
 // ---- request constants ----------------------------------------------------
@@ -84,6 +86,8 @@ export type Proposal =
       reason: string;
       prevTitle: string | null;
       prevContent: string | null;
+      /** Optional end date (YYYY-MM-DD, CDMX) → kv section meta on apply. */
+      endsOn?: string | null;
     }
   | {
       kind: "kb_delete";
@@ -170,6 +174,11 @@ const proposeKbEdit = {
       reason: {
         type: "string",
         description: "Why this change (shown to the human reviewer).",
+      },
+      ends_on: {
+        type: "string",
+        description:
+          "Optional. Last day the section applies, YYYY-MM-DD (Mexico City), for anything temporary (a promo, a holiday notice). The note is switched off automatically after that day. Omit for permanent corrections.",
       },
     },
     required: ["section_id", "title", "new_content", "reason"],
@@ -323,6 +332,7 @@ function block2Text(
   campaigns: Campaign[],
   schema: BaseSchema | null,
   rules: AirtableRule[],
+  endsOn: Record<string, string | undefined> = {},
 ): string {
   const overlay = assembleOverlay(sections);
   const tokens = estimateTokens(overlay);
@@ -333,7 +343,7 @@ function block2Text(
       : sections
           .map(
             (s) =>
-              `- id ${s.id} · sort ${s.sort} · ${s.enabled === 1 ? "activa" : "desactivada"} · "${s.title}"`,
+              `- id ${s.id} · sort ${s.sort} · ${s.enabled === 1 ? "activa" : "desactivada"}${endsOn[String(s.id)] ? ` · vence ${endsOn[String(s.id)]}` : ""} · "${s.title}"`,
           )
           .join("\n");
 
@@ -406,12 +416,14 @@ export async function runKbChat(
   env: Env,
   messages: ChatMessage[],
 ): Promise<KbChatResult> {
-  const [sections, campaigns, schema, rules] = await Promise.all([
+  const [sections, campaigns, schema, rules, meta] = await Promise.all([
     listKbSections(env.DB),
     listCampaigns(env.DB),
     getBaseSchema(env),
     listAirtableRules(env.DB),
+    readKbMeta(env.DB),
   ]);
+  const endsOn = Object.fromEntries(Object.entries(meta).map(([id, m]) => [id, m.endsOn]));
 
   const system: SystemBlock[] = [
     {
@@ -421,7 +433,7 @@ export async function runKbChat(
     },
     {
       type: "text",
-      text: block2Text(sections, campaigns, schema, rules),
+      text: block2Text(sections, campaigns, schema, rules, endsOn),
       cache_control: { type: "ephemeral", ttl: "1h" },
     },
   ];
@@ -488,6 +500,7 @@ export async function toProposal(
       reason: String(input.reason ?? ""),
       prevTitle,
       prevContent,
+      endsOn: isValidYmd(input.ends_on) ? input.ends_on : null,
     };
   }
 
@@ -685,6 +698,13 @@ async function applyKbEdit(
       reason: p.reason || null,
       source: "chat",
     });
+  }
+
+  // A proposed end date (validated again: a real day, not already past) joins
+  // the section's kv meta; the promo audience, if any, is kept.
+  if (p.endsOn && isValidYmd(p.endsOn) && !isExpired(p.endsOn, Math.floor(Date.now() / 1000))) {
+    const prevMeta = (await readKbMeta(env.DB))[String(section.id)];
+    await setSectionMeta(env.DB, section.id, { ...(prevMeta ?? {}), endsOn: p.endsOn, swept: undefined });
   }
 
   return { ok: true, kind: "kb_edit", section, overlayTokens };
