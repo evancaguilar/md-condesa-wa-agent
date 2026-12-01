@@ -7,7 +7,9 @@
 // the same overlay loader + real usage accrual as production.
 
 import { copySchema, copyStep, startCursor, tableCounts, type CopyCursor } from "../services/d1-copy.js";
-import { followupWriter, runBrainTurn } from "../pipeline/inbound.js";
+import { buildBrainContext, followupWriter, runBrainTurn } from "../pipeline/inbound.js";
+import { handleAiDraft } from "./ai-draft.js";
+import { writeStaffDraft } from "../brain/staff-draft.js";
 import { parsePreviewBody, runAiFollowupPreview } from "../services/ai-followup-preview.js";
 import { staleReplyFor } from "../cron/redrive.js";
 import {
@@ -966,6 +968,23 @@ export async function handleAdminApi(
 
   if (path === "/admin/api/media/remux-check" && method === "POST") {
     return handleMediaRemuxCheck(req, session);
+  }
+  // «✨ IA» (routes/ai-draft.ts, brain/staff-draft.ts): owner and staff ask the
+  // AI to write the next message. Returns text only — never sends, queues,
+  // books or changes the chat. 30 drafts per user per hour.
+  const aiDraftMatch = path.match(/^\/admin\/api\/conversations\/([^/]+)\/ai-draft$/);
+  if (aiDraftMatch && method === "POST") {
+    const loadOverlay = makeOverlayLoader(env.DB);
+    return handleAiDraft(req, env, decodeURIComponent(aiDraftMatch[1]!), session.user, {
+      buildCtx: (e, p, n) => buildBrainContext(e, p, n),
+      write: async (c, instruction) =>
+        writeStaffDraft(
+          { fetchImpl: fetch, apiKey: env.ANTHROPIC_API_KEY, kb: KB, overlay: await loadOverlay(), accrue: (u) => accrueChatUsage(env, u) },
+          c,
+          instruction,
+        ),
+      now: nowSec,
+    });
   }
   const convoMatch = path.match(
     /^\/admin\/api\/conversations\/([^/]+)(\/(pause|resume|status|reset|send|assign|read|unread|send-media|send-video|send-later|cancel-trial|booking\/parse|booking|reactivate))?$/,

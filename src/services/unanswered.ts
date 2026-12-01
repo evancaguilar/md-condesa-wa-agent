@@ -38,6 +38,8 @@ import { HOLDING_LINE, HOLDING_LINE_EN } from "./slack-timeouts.js";
 import { HOLDING_LINE_EN as HOLDING_LINE_EN_V2 } from "./holding-line.js";
 import { cdmxParts } from "../cron/time.js";
 import { OWED_MAX_AGE_SEC } from "./owed-approvals.js";
+import { promisesHumanContact } from "../pipeline/handoff.js";
+import { comparePriority, priorityBadge, priorityRank, type PriorityVerdict, type UnansweredPriority } from "./unanswered-priority.js";
 
 /** The lead must have waited this long before the row shows (live turn + approval flow first). */
 export const UNANSWERED_MIN_WAIT_SEC = 20 * 60;
@@ -65,8 +67,8 @@ export const UNANSWERED_SLACK_MAX_LINES = 15;
  * «Ya lo atendí» edits the cache in place, a reply clears within ≤ 5 min.
  */
 export const UNANSWERED_CACHE_TTL_SEC = 5 * 60;
-/** The cron reuses a panel-computed list this fresh instead of recomputing. */
-export const UNANSWERED_CRON_CACHE_TTL_SEC = 5 * 60;
+/** The cron reuses the shared list this fresh instead of recomputing (two ticks per quarter hour share one computation). */
+export const UNANSWERED_CRON_CACHE_TTL_SEC = 10 * 60;
 /** Truncation of the lead's message in the panel / Slack. */
 export const UNANSWERED_BODY_MAX = 160;
 
@@ -109,7 +111,11 @@ export function isHoldingMessage(m: TailMsg, holding: ReadonlySet<string>): bool
   if (m.direction === "in") return false;
   const meta = m.meta ?? "";
   if (/"holding"\s*:\s*(1|true)/.test(meta)) return true;
-  return holding.has((m.body ?? "").trim());
+  if (holding.has((m.body ?? "").trim())) return true;
+  // 2026-12-01: a BOT reply that promises a person will contact the lead
+  // ("nuestro gerente de ventas te va a contactar") is a placeholder too —
+  // the promise is owed by a human. A staff message is a human answer.
+  return m.direction === "out_bot" && promisesHumanContact(m.body);
 }
 
 /**
@@ -263,6 +269,10 @@ export type TailVerdict =
       last: TailMsg;
       /** Oldest unanswered inbound of the streak. */
       since: number;
+      /** Lead messages walked (need an answer, or an ack after our question), newest first. */
+      streak?: TailMsg[];
+      /** Our placeholders skipped in the walk (holding lines, acks, promises), newest first. */
+      placeholders?: TailMsg[];
     };
 
 /**
@@ -276,16 +286,22 @@ export function judgeTail(tail: readonly TailMsg[], holding: ReadonlySet<string>
   let last: TailMsg | null = null;
   let since: number | null = null;
   const acks: TailMsg[] = []; // skipped acknowledgements, newest first
+  const streak: TailMsg[] = [];
+  const placeholders: TailMsg[] = [];
   let answered = false;
   for (const m of tail) {
     if (m.direction !== "in") {
-      if (isHoldingMessage(m, holding)) continue;
+      if (isHoldingMessage(m, holding)) {
+        placeholders.push(m);
+        continue;
+      }
       // First real message from us. Acks right after our QUESTION are a yes
       // that needs action ("¿Te agendo el jueves?" → "Va").
       if (isQuestion(m.body) && acks.length) {
         if (!last) last = acks[0]!;
         const oldestAck = acks[acks.length - 1]!.ts;
         since = since === null ? oldestAck : Math.min(since, oldestAck);
+        streak.push(...acks);
       }
       answered = true;
       break;
@@ -300,8 +316,12 @@ export function judgeTail(tail: readonly TailMsg[], holding: ReadonlySet<string>
     // needs an answer
     if (!last) last = m;
     since = m.ts;
+    streak.push(m);
   }
-  if (last && since !== null) return { kind: "waiting", last, since };
+  if (last && since !== null) {
+    const from = since;
+    return { kind: "waiting", last, since, streak, placeholders: placeholders.filter((p) => p.ts >= from) };
+  }
   return { kind: answered ? "answered" : "quiet" };
 }
 
@@ -381,6 +401,10 @@ export interface UnansweredItem {
   /** Oldest unanswered inbound of the streak = "esperando desde". */
   since: number;
   reasons: UnansweredReason[];
+  /** unanswered-priority.ts class (absent on rows cached before 2026-12-01 = normal). */
+  priority?: UnansweredPriority;
+  /** Short Spanish reason for the class ("" for normal). */
+  priorityWhy?: string;
 }
 
 export interface CandidateFacts {
@@ -393,6 +417,8 @@ export interface CandidateFacts {
   hasPending: boolean;
   /** «Ya lo atendí» set for verdict.last.wamid. */
   handled: boolean;
+  /** classifyPriority over this chat (absent = normal). */
+  priority?: PriorityVerdict;
 }
 
 /**
@@ -450,10 +476,23 @@ export function selectUnanswered(
         latestApproval: r.latestApproval,
         since,
       }),
+      priority: r.priority?.priority ?? "normal",
+      priorityWhy: r.priority?.why ?? "",
     });
   }
-  out.sort((a, b) => b.lastTs - a.lastTs || (a.phone < b.phone ? -1 : 1));
-  return out.slice(0, o.limit ?? UNANSWERED_LIMIT);
+  return sortAndCap(out, o.limit ?? UNANSWERED_LIMIT);
+}
+
+/**
+ * Pure. The cap keeps the most urgent classes and, within a class, the
+ * freshest chats (a week-old silence must not crowd out today's); the list is
+ * then shown by class, longest wait first (2026-12-01).
+ */
+export function sortAndCap(items: readonly UnansweredItem[], limit: number = UNANSWERED_LIMIT): UnansweredItem[] {
+  const kept = [...items]
+    .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || b.lastTs - a.lastTs || (a.phone < b.phone ? -1 : 1))
+    .slice(0, limit);
+  return kept.sort(comparePriority);
 }
 
 // ---------------------------------------------------------------------------
@@ -488,10 +527,153 @@ export function inReminderWindow(now: number): boolean {
   return min >= UNANSWERED_SLACK_START_MIN && min < UNANSWERED_SLACK_END_MIN;
 }
 
-/** Pure. Items due for the Slack reminder (marker filtering is the caller's). */
+/** Pure. Classes whose reminders repeat (dinero / queja / promesa). */
+export function isUrgentItem(it: Pick<UnansweredItem, "priority">): boolean {
+  return it.priority === "dinero" || it.priority === "queja" || it.priority === "promesa";
+}
+
+/**
+ * Pure. Items due for the #wa-leads reminder by time (marker filtering is the
+ * caller's): waited >= 60 min; a normal chat only while its last message is
+ * < 24 h old (once per message, unchanged), an urgent one for as long as it is
+ * listed (the caller repeats it every UNANSWERED_REPEAT_SEC).
+ */
 export function dueForReminder(items: readonly UnansweredItem[], now: number): UnansweredItem[] {
   return items.filter(
-    (it) => now - it.since >= UNANSWERED_SLACK_AFTER_SEC && now - it.lastTs <= UNANSWERED_SLACK_LOOKBACK_SEC,
+    (it) =>
+      now - it.since >= UNANSWERED_SLACK_AFTER_SEC &&
+      (isUrgentItem(it) || now - it.lastTs <= UNANSWERED_SLACK_LOOKBACK_SEC),
+  );
+}
+
+/** Repeat cadence for urgent chats (owner alert + #wa-leads), staffed hours only. */
+export const UNANSWERED_REPEAT_SEC = 2 * 3600;
+/** Owner alert once an urgent chat has waited this long (inside staffed hours). */
+export const UNANSWERED_OWNER_ALERT_AFTER_SEC = 30 * 60;
+/** Lines in one owner alert before "+N más". */
+export const UNANSWERED_ALERT_MAX_LINES = 10;
+/** Twice-daily digest: chats that waited more than this many STAFFED seconds. */
+export const UNANSWERED_DIGEST_AFTER_STAFFED_SEC = 4 * 3600;
+/** Digest slots (CDMX minute of day they open; each runs once a day, until the next slot / 21:30). */
+export const UNANSWERED_DIGEST_SLOTS: ReadonlyArray<{ id: "am" | "pm"; startMin: number; endMin: number }> = [
+  { id: "am", startMin: 8 * 60 + 5, endMin: 15 * 60 },
+  { id: "pm", startMin: 15 * 60, endMin: UNANSWERED_SLACK_END_MIN },
+];
+
+/** kv marker: last owner alert for this silence (keyed by its start, so new messages don't re-alert). */
+export function unansweredAlertKey(phone: string, since: number): string {
+  return `unanswered_alert:${phone}:${since}`;
+}
+/** kv marker: the digest of this CDMX day + slot went out. */
+export function unansweredDigestKey(day: string, slot: "am" | "pm"): string {
+  return `unanswered_digest:${day}:${slot}`;
+}
+
+/**
+ * Pure. Which items get a #wa-leads line this tick. `lastPing` = epoch of the
+ * last reminder that listed the item's wamid (kv unansweredPingKey), absent =
+ * never. Normal chats: once per message. Urgent: again every 2 h.
+ */
+export function teamReminderBatch(
+  items: readonly UnansweredItem[],
+  now: number,
+  lastPing: ReadonlyMap<string, number>,
+): UnansweredItem[] {
+  return dueForReminder(items, now).filter((it) => {
+    const at = lastPing.get(unansweredPingKey(it.phone, it.wamid));
+    if (at === undefined) return true;
+    return isUrgentItem(it) && now - at >= UNANSWERED_REPEAT_SEC;
+  });
+}
+
+/**
+ * Pure. Urgent chats due for the #evan-alerts line: waited >= 30 min and never
+ * alerted for this silence, or alerted >= 2 h ago. Called only inside staffed
+ * hours, so the first tick after 08:00 picks up everything that piled up at
+ * night (the last alert was >= 10 h earlier).
+ */
+export function ownerAlertBatch(
+  items: readonly UnansweredItem[],
+  now: number,
+  lastAlert: ReadonlyMap<string, number>,
+): UnansweredItem[] {
+  return items.filter((it) => {
+    if (!isUrgentItem(it)) return false;
+    if (now - it.since < UNANSWERED_OWNER_ALERT_AFTER_SEC) return false;
+    const at = lastAlert.get(unansweredAlertKey(it.phone, it.since));
+    return at === undefined || now - at >= UNANSWERED_REPEAT_SEC;
+  });
+}
+
+/** Pure. Seconds of [from, to) that fall inside 08:00–21:30 CDMX. */
+export function staffedSecondsBetween(from: number, to: number): number {
+  if (to <= from) return 0;
+  const DAY_S = 86400;
+  const off = -6 * 3600; // CDMX, fixed UTC-6 (no DST since 2022)
+  let total = 0;
+  const firstDay = Math.floor((from + off) / DAY_S);
+  const lastDay = Math.floor((to + off) / DAY_S);
+  for (let d = firstDay; d <= lastDay; d++) {
+    const open = d * DAY_S - off + UNANSWERED_SLACK_START_MIN * 60;
+    const close = d * DAY_S - off + UNANSWERED_SLACK_END_MIN * 60;
+    total += Math.max(0, Math.min(to, close) - Math.max(from, open));
+  }
+  return total;
+}
+
+/** Pure. The digest slot open at `now` (CDMX), or null. */
+export function digestSlotAt(now: number): "am" | "pm" | null {
+  const p = cdmxParts(now);
+  const min = p.hour * 60 + p.minute;
+  return UNANSWERED_DIGEST_SLOTS.find((s) => min >= s.startMin && min < s.endMin)?.id ?? null;
+}
+
+/** Pure. Every listed chat that has waited more than 4 staffed hours, by class then wait. */
+export function digestItems(items: readonly UnansweredItem[], now: number): UnansweredItem[] {
+  return items
+    .filter((it) => staffedSecondsBetween(it.since, now) > UNANSWERED_DIGEST_AFTER_STAFFED_SEC)
+    .sort(comparePriority);
+}
+
+function itemLine(it: UnansweredItem, now: number, chat: (phone: string) => string | null, withReasons = true): string {
+  const who = it.name && it.name.trim() ? `*${it.name.trim()}* (${it.phone})` : `*${it.phone}*`;
+  const badge = priorityBadge(it.priority);
+  const why = withReasons && it.reasons.length ? ` — ${it.reasons.map(reasonLabel).join(", ")}` : "";
+  const pwhy = it.priorityWhy ? ` — ${it.priorityWhy}` : "";
+  const url = chat(it.phone);
+  return `• ${badge ? `${badge} · ` : ""}${who} — espera ${waitedLabel(now - it.since)} — «${truncateBody(it.lastBody, 100)}»${pwhy}${why}${url ? ` <${url}|💬 Abrir>` : ""}`;
+}
+
+/** Pure. ONE #evan-alerts line per tick for the urgent chats (no @here). */
+export function ownerAlertText(
+  items: readonly UnansweredItem[],
+  now: number,
+  links: { panel: string; chat: (phone: string) => string | null },
+): string {
+  const sorted = [...items].sort(comparePriority);
+  const shown = sorted.slice(0, UNANSWERED_ALERT_MAX_LINES);
+  const n = items.length;
+  return (
+    `📣 *${n} ${n === 1 ? "chat espera" : "chats esperan"} a una persona* (dinero, queja o le prometimos que alguien le escribe):\n` +
+    shown.map((it) => itemLine(it, now, links.chat, false)).join("\n") +
+    (n > shown.length ? `\n…y ${n - shown.length} más.` : "") +
+    `\n<${links.panel}|Abrir «Esperando respuesta»> — se repite cada 2 h (08:00–21:30) hasta que alguien conteste o marque «Ya lo atendí».`
+  );
+}
+
+/** Pure. The 08:05 / 15:00 digest (count first, <= 15 lines, panel link). */
+export function digestText(
+  items: readonly UnansweredItem[],
+  now: number,
+  links: { panel: string; chat: (phone: string) => string | null },
+): string {
+  const shown = items.slice(0, UNANSWERED_SLACK_MAX_LINES);
+  const n = items.length;
+  return (
+    `📋 *${n} ${n === 1 ? "chat lleva" : "chats llevan"} más de 4 h hábiles esperando a una persona*:\n` +
+    shown.map((it) => itemLine(it, now, links.chat)).join("\n") +
+    (n > shown.length ? `\n…y ${n - shown.length} más.` : "") +
+    `\n<${links.panel}|Ver «Esperando respuesta» en Aprobaciones> — contesta (✨ Responder con IA ayuda) o marca «Ya lo atendí».`
   );
 }
 
@@ -511,13 +693,8 @@ export function reminderText(
   now: number,
   links: { panel: string; chat: (phone: string) => string | null },
 ): string {
-  const shown = items.slice(0, UNANSWERED_SLACK_MAX_LINES);
-  const lines = shown.map((it) => {
-    const who = it.name && it.name.trim() ? `*${it.name.trim()}* (${it.phone})` : `*${it.phone}*`;
-    const why = it.reasons.length ? ` — ${it.reasons.map(reasonLabel).join(", ")}` : "";
-    const url = links.chat(it.phone);
-    return `• ${who} — espera ${waitedLabel(now - it.since)} — «${truncateBody(it.lastBody, 100)}»${why}${url ? ` <${url}|💬 Abrir>` : ""}`;
-  });
+  const shown = [...items].sort(comparePriority).slice(0, UNANSWERED_SLACK_MAX_LINES);
+  const lines = shown.map((it) => itemLine(it, now, links.chat));
   const more = items.length > shown.length ? `\n…y ${items.length - shown.length} más.` : "";
   const n = items.length;
   return (

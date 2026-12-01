@@ -38,7 +38,7 @@ import {
   postStaleApproveWarning,
 } from "../services/slack.js";
 import { DEFAULT_APPROVALS, timeoutPolicy } from "./slack-timeouts.js";
-import { staleDateIssue, staleDateLabel } from "./stale-dates.js";
+import { editedSendIssue, lateSendIssue, staleDateLabel } from "./stale-dates.js";
 import { CLIENT } from "../client.gen.js";
 
 /**
@@ -63,13 +63,30 @@ const OPTED_OUT: ApprovalResult = { ok: false, reason: "opted_out" };
 const STALE_DATE: ApprovalResult = { ok: false, reason: "stale_date" };
 
 /**
- * Pure. The stale-date label for a draft sent `now`, or null when it is fresh
- * enough (younger than approvals.staleCheckAfterMin) or still reads right.
+ * Pure. The stale-date label for a draft sent `now`, or null when it still
+ * reads right (stale-dates.ts lateSendIssue: a day change, a weekday that does
+ * not match "hoy"/"mañana", or a clock time already past are checked however
+ * young the draft; "less than 30 min away" only after approvals.staleCheckAfterMin).
  */
 export function lateDraftStaleLabel(draft: string, createdAt: number, now: number): string | null {
   const policy = timeoutPolicy(CLIENT.approvals ?? DEFAULT_APPROVALS);
-  if (now - createdAt < policy.staleCheckAfterSec) return null;
-  const issue = staleDateIssue(draft, createdAt, now);
+  const issue = lateSendIssue(draft, createdAt, now, policy.staleCheckAfterSec);
+  return issue ? staleDateLabel(issue) : null;
+}
+
+/**
+ * Pure. Same check for a staff edit (stale-dates.ts editedSendIssue): the
+ * sentences the edit kept from the draft are judged as the draft's, and the
+ * whole text gets the weekday check. Null = send it.
+ */
+export function editedStaleLabel(
+  edit: string,
+  draft: string | null | undefined,
+  createdAt: number,
+  now: number,
+): string | null {
+  const policy = timeoutPolicy(CLIENT.approvals ?? DEFAULT_APPROVALS);
+  const issue = editedSendIssue(edit, draft, createdAt, now, policy.staleCheckAfterSec);
   return issue ? staleDateLabel(issue) : null;
 }
 
@@ -328,9 +345,18 @@ export async function editAndSend(
   const a = await loadApproval(env, id);
   if (!a) return NOT_PENDING;
   // An unchanged "edit" is an approval: record it as one and keep it out of the
-  // edits log. Still sent through this path (not approveAndSend) so Editar stays
-  // the human override for the stale-date refusal.
+  // edits log. 2026-12-01: Editar is no longer a way around the stale-date
+  // refusal (two of the week's three «mañana sábado»-on-Saturday sends were
+  // edited drafts). Sentences the edit kept from the draft are judged as the
+  // draft's; a line the person rewrote is theirs (editedSendIssue).
   const noop = isNoopEdit(a.draft, finalText);
+  const stale = editedStaleLabel(finalText, a.draft, a.created_at, Math.floor(Date.now() / 1000));
+  if (stale) {
+    await postStaleApproveWarning(env, a, stale).catch((err) =>
+      console.error("[approvals] stale warning failed", id, err),
+    );
+    return STALE_DATE;
+  }
   const res = await claimAndSend(env, id, noop ? "approved" : "edited", finalText, finalText, opts);
   if (res.ok) {
     if (noop) {

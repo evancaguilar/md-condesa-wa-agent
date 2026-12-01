@@ -254,6 +254,8 @@ export async function runCron(env: Env, _ports: Ports): Promise<void> {
         env,
         {
           postTask: (t) => taskNote(cronDeps.slack, t),
+          // dinero / queja / promesa repeats + the 08:05 / 15:00 digest (2026-12-01).
+          postAlert: (t) => alertNote(cronDeps.slack, t, { kind: "approvals" }),
           panelUrl: dashboardUrl(env, "aprobaciones"),
           chatUrl: (phone) => dashboardChatUrl(env, phone),
         },
