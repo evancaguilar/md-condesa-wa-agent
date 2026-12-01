@@ -9,7 +9,8 @@ WhatsApp AI agent for MD Self Defense Academy Condesa (martial-arts gym, CDMX). 
 - **Cloudflare Worker** (TypeScript) + **D1** (`wa-agent-db`). Deployed by **git push to main** → Workers Builds CI. Live at https://md-condesa-wa-agent.evancaguilar.workers.dev
 - **ZERO runtime npm dependencies.** Raw `fetch` + WebCrypto only. Don't add packages.
 - Brain: `claude-sonnet-5` via raw fetch (src/brain/claude.ts). Two cached system blocks (persona+KB, then D1 overlay), 1h-TTL `cache_control`, `thinking: disabled`, NO temperature/top_p. Volatile data (time, contact) goes in a per-turn `<context>` block, never in system.
-- Inbound pipeline (src/pipeline/inbound.ts) gate order is contractual: dedupe → kill switch → opt-out → Reto course login (deterministic relay to md-condesa-site, src/pipeline/reto-login.ts) → campaign tagging → student → human override → crisis → campaign first-reply (instant pre-written welcome, no brain/approval) → debounce → brain → route.
+- Inbound pipeline (src/pipeline/inbound.ts) gate order is contractual: dedupe → kill switch → opt-out → Reto course login (deterministic relay to md-condesa-site, src/pipeline/reto-login.ts) → campaign tagging → student → human override → crisis → campaign first-reply (instant pre-written welcome, no brain/approval) → debounce → acknowledgement gate (src/pipeline/ack-gate.ts: repeated "ok / gracias" after one goodbye gets no turn) → brain → route.
+- Facts are enforced in code, not in prompt prose (release 2026-12-01, docs/STATUS.md): **claims check** (src/brain/claims-check.ts + schedule-claims.ts — a fast model lists what a reply says about classes, pure code judges it against the grid and the lead's stated limits, one corrective retry, else a ⚠️ draft); **follow-up gate** (src/cron/followup-gate.ts — the one send-time decision for every nudge); **promo eligibility + lead stage** as per-turn `<context>` lines (src/services/promo-eligibility.ts, lead-stage.ts; KB overlay notes carry an end date and a promo audience in kv `kb_section_meta`); **profile follows the chat** (src/services/chat-truth.ts); **no-show evidence gate** (src/cron/no-show-evidence.ts). Each has a kv kill switch (missing = on, "0" = off) listed in docs/STATUS.md. When the bot gets something wrong, extend one of these or add an eval case — do not add another rule to persona.md / intake.md.
 - Slack approval flow (src/services/slack.ts, approvals.ts): Aprobar/Editar/Tomar control. TRAINING_WHEELS=1 → every reply needs approval.
 - Cron (*/5 min): anti-no-show sequence, lead-nudge drips (day-1 + extended d2–d5), Airtable syncBookings + result watcher, approval timeouts. Quiet hours 21:30–08:00 CDMX for all unsolicited sends.
 - Bulk sends / blasts (docs/blasts.md): owner-only `/admin/api/blast/*` + dashboard tab Envíos; rows = `followups` kind `blast`, run registry in kv `blast_run:<id>`; drained 6/tick by src/cron/blasts.ts inside 09:00–21:00 CDMX under a daily cap, auto-pauses on template errors. Queue refuses templates Meta has not APPROVED (needs `WA_WABA_ID`).
@@ -30,6 +31,7 @@ WhatsApp AI agent for MD Self Defense Academy Condesa (martial-arts gym, CDMX). 
 3. Local wrangler CLI is logged into the WRONG Cloudflare account (fighterwebsites). `wrangler tail`/`d1 execute` fail with "not found" — use the Cloudflare dashboard (Workers → md-condesa-wa-agent → Logs) or ask Evan.
 4. Admin SPA is one big inline script — after editing admin.html, syntax-check it (`new Function(scriptBlock)`) before pushing; one syntax error bricks the whole dashboard.
 5. Pure logic goes in pure modules with unit tests (`node --test` via tsconfig.test.json; fake clocks for CDMX time math).
+6. Before any change to `persona.md`, `intake.md`, the KB overlay notes or `src/brain/`: `npm run evals` (docs/evals.md — the real brain against cases from confirmed mistakes; needs `ANTHROPIC_API_KEY` in the environment, about $0.40 a pass). A confirmed new mistake becomes a new case in `evals/cases/` (neutral fixture, no real names or numbers).
 
 ## Hard rules
 
@@ -48,6 +50,7 @@ npm run build                        # compile KB + client.gen
 npx wrangler deploy --dry-run        # bundle check
 git push                             # = deploy (Workers Builds)
 npm run chat                         # local brain REPL (needs ANTHROPIC_API_KEY inline, never saved)
+npm run evals                        # replay suite against the live model (docs/evals.md)
 curl -s https://md-condesa-wa-agent.evancaguilar.workers.dev/health
 ```
 
