@@ -30,7 +30,21 @@
 // template).
 
 import type { Contact, Env, ProgramBand } from "../types.js";
-import { getContact, kvGet, lastStaffMessageTs } from "../db/queries.js";
+import { getContact, kvGet, kvSetIfAbsent, lastStaffMessageTs, recentMessages } from "../db/queries.js";
+import {
+  NO_EVIDENCE,
+  NO_SHOW_EVIDENCE_SWITCH,
+  bookedClassBand,
+  cdmxDayStart,
+  decideNoShowTouch,
+  heldOpsNote,
+  heldTaskText,
+  noShowEvidence,
+  noShowHeldKey,
+  noShowResultState,
+  type HoldReason,
+  type NoShowEvidence,
+} from "./no-show-evidence.js";
 import { hasScheduledFollowupOfKind } from "../db/queries-admin.js";
 import { CLIENT } from "../client.gen.js";
 import { renderCopy } from "../client-config.js";
@@ -52,7 +66,7 @@ import {
 import { slotPhrase, type NextSlot } from "./next-slot.js";
 import { bookingRecordedKey } from "../services/booking-core.js";
 import { isCancelledTrial, trialCancelledKey } from "../pipeline/lead-cancel.js";
-import { classifyResult, isLostResult, normalizeResult, type BookingRecord } from "../services/airtable.js";
+import type { BookingRecord } from "../services/airtable.js";
 
 const HOUR = 3600;
 
@@ -285,6 +299,21 @@ export function computeNoShowSequence(trialEpoch: number, now: number): NoShowSt
   if (d2 > now) steps.push({ kind: "no_show_d2", dueAt: d2 });
   if (d7 > now) steps.push({ kind: "no_show_d7", dueAt: d7 });
   return steps;
+}
+
+/**
+ * The rows the result watcher arms on "No asistió" (pure). Unchanged unless the
+ * chain was HELD for lack of a mark (cron/no-show-evidence.ts): then, when the
+ * mark came so late that both reschedule touches (hoy and d2) are behind us,
+ * the d2 touch goes on the next tick (quiet-shifted) — unless the d7 goodbye is
+ * less than a day away — so a real no-show is delayed, never lost.
+ */
+export function noShowStepsForResult(trialEpoch: number, now: number, held: boolean): NoShowStep[] {
+  const steps = computeNoShowSequence(trialEpoch, now);
+  if (!held || steps.some((s) => s.kind === "no_show_hoy" || s.kind === "no_show_d2")) return steps;
+  const d7 = steps.find((s) => s.kind === "no_show_d7");
+  if (!d7 || d7.dueAt - now < DAY) return steps;
+  return [{ kind: "no_show_d2", dueAt: shiftOutOfQuiet(now) }, ...steps];
 }
 
 /** How long after class START the first no-show touch waits. */
@@ -637,7 +666,14 @@ export type PostTrialOutcome =
   /** `stopChain` ⇒ the remaining rows of this chain are pointless now.
    *  `note` ⇒ post this ops note (#bot-ops → D1 ops_log): the touch was skipped
    *  because a human holds the conversation (the chain itself continues). */
-  | { outcome: "cancelled"; stopChain?: boolean; task?: string; note?: string }
+  | {
+      outcome: "cancelled";
+      stopChain?: boolean;
+      task?: string;
+      note?: string;
+      /** Extra ops_log meta for `note` (a held no-show touch carries its reason). */
+      noteMeta?: Record<string, unknown>;
+    }
   | { outcome: "skipped_optout" }
   /** `missing` ⇒ Meta says the template does not exist (132001), i.e. it is not
    *  approved yet; anything else is our bug and `error` carries Graph's words.
@@ -676,21 +712,47 @@ export function noShowRecordGate(
   rec: BookingRecord | null,
   armedTrial: number | null,
 ): { send: boolean; why: string } {
-  if (!rec) return { send: false, why: "record_gone" };
-  if (!rec.trialDateTimeIso) return { send: false, why: "date_cleared" };
-  const t = Math.floor(Date.parse(rec.trialDateTimeIso) / 1000);
-  if (armedTrial !== null && Number.isFinite(t) && Math.abs(t - armedTrial) > 60) {
-    return { send: false, why: "moved" };
-  }
-  const action = classifyResult(rec.result);
-  if (action === "attended" || action === "enrolled") return { send: false, why: action };
-  if (isLostResult(rec.result)) return { send: false, why: "lost" };
-  if (normalizeResult(rec.result).includes("reprogram")) return { send: false, why: "rescheduled" };
-  return { send: true, why: "ok" };
+  // One source of truth since 2026-12-01: cron/no-show-evidence.ts.
+  const state = noShowResultState(rec, armedTrial);
+  return state === "empty" || state === "no_show" ? { send: true, why: "ok" } : { send: false, why: state };
 }
 
 function isNoShowKind(kind: FollowUpKindHere): boolean {
   return kind === NO_SHOW_KIND || (NO_SHOW_KINDS as readonly string[]).includes(kind);
+}
+
+/** Newest messages the no-show evidence read looks at (class day onward). */
+export const EVIDENCE_MSG_LIMIT = 50;
+
+/**
+ * A no-show touch held back for lack of a mark (cron/no-show-evidence.ts):
+ * nothing goes to the lead; the chain stops here (stopChain) and the kv
+ * marker tells the result watcher to revive it when staff mark "No asistió"
+ * (followups.ts reactToResult). ONE #wa-leads task per phone + class date
+ * (the same marker is the throttle); an ops_log line every time.
+ */
+async function holdNoShow(
+  env: Env,
+  row: { phone: string; kind: FollowUpKindHere },
+  contact: Contact,
+  trialEpoch: number,
+  record: BookingRecord | null | undefined,
+  why: HoldReason,
+  nowEpoch: number,
+): Promise<PostTrialOutcome> {
+  const lead = `${(contact.name ?? "").trim() || postTrialName(contact) || "Lead"} (${row.phone})`;
+  const band = bookedClassBand({ trialEpoch, record: record ?? null }, bandForContact(contact, null));
+  const first = await kvSetIfAbsent(
+    env.DB,
+    noShowHeldKey(row.phone, trialEpoch),
+    JSON.stringify({ kind: row.kind, why, at: nowEpoch }),
+  );
+  console.log(`[post-trial] ${row.kind} ${row.phone} held: ${why} (Resultado vacío)`);
+  const note = heldOpsNote(row.kind, lead, why, first);
+  const noteMeta = { reason: why, held: true, trial: trialEpoch };
+  return first
+    ? { outcome: "cancelled", stopChain: true, task: heldTaskText(lead, trialEpoch, band, why), note, noteMeta }
+    : { outcome: "cancelled", stopChain: true, note, noteMeta };
 }
 
 /** Strip the "|attempts:N" retry suffix so a note can be copied to new rows. */
@@ -729,7 +791,10 @@ export async function processPostTrial(
   // no-show touch (armed together with the booking) only messages since the
   // class started count — "ok, ahí nos vemos" the night before is not a stop.
   const since = row.kind === "no_show_hoy" && chain.trial !== null ? chain.trial : row.created_at;
-  if ((contact.last_inbound_at ?? 0) > since) {
+  const wroteSinceArmed = (contact.last_inbound_at ?? 0) > since;
+  // No-show rows decide this together with Airtable and the chat evidence
+  // below (an empty Resultado + "ya llegué" is a HOLD for staff, not a stop).
+  if (wroteSinceArmed && !noShow) {
     return { outcome: "cancelled", stopChain: true };
   }
   // A new class on the calendar makes the whole chain obsolete.
@@ -746,13 +811,35 @@ export async function processPostTrial(
     console.log(`[post-trial] ${row.kind} ${row.phone} stopped: lead cancelled that class in chat`);
     return { outcome: "cancelled", stopChain: true };
   }
-  // No-show chain: Airtable is the truth about whether they came.
-  if (noShow && chain.rec && /^rec/.test(chain.rec) && deps.getRecord) {
-    const rec = await deps.getRecord(env, chain.rec.split("#")[0] ?? chain.rec);
-    const gate = noShowRecordGate(rec, chain.trial);
-    if (!gate.send) {
-      console.log(`[post-trial] ${row.kind} ${row.phone} stopped: ${gate.why}`);
+  // No-show chain: Airtable is the truth about whether they came — and when it
+  // says nothing, the chat may (cron/no-show-evidence.ts, 2026-12-01).
+  let record: BookingRecord | null | undefined;
+  if (noShow) {
+    if (chain.rec && /^rec/.test(chain.rec) && deps.getRecord) {
+      record = await deps.getRecord(env, chain.rec.split("#")[0] ?? chain.rec);
+    }
+    const result = noShowResultState(record, chain.trial);
+    // ONE indexed read (idx_messages_phone_ts, ≤ 50 rows): the lead's messages
+    // since the start of the class day — only when Resultado is unmarked and
+    // the trial is known (legacy rows without a trial epoch send as before).
+    let evidence: NoShowEvidence = NO_EVIDENCE;
+    if ((result === "empty" || result === "unchecked") && chain.trial !== null) {
+      const msgs = await recentMessages(env.DB, row.phone, EVIDENCE_MSG_LIMIT, cdmxDayStart(chain.trial));
+      evidence = noShowEvidence(msgs, chain.trial);
+    }
+    const step = row.kind === "no_show_hoy" ? "hoy" : row.kind === "no_show_d7" ? "d7" : row.kind === "no_show_d2" ? "d2" : "d3";
+    const base = { step, result, evidence, leadWroteSinceArmed: wroteSinceArmed } as const;
+    let decision = decideNoShowTouch({ ...base, gateOn: true });
+    // Kill switch, read only on the (rare) hold path: "0" ⇒ the old behaviour.
+    if (decision.action === "hold" && (await kvGet(env.DB, NO_SHOW_EVIDENCE_SWITCH)) === "0") {
+      decision = decideNoShowTouch({ ...base, gateOn: false });
+    }
+    if (decision.action === "stop") {
+      console.log(`[post-trial] ${row.kind} ${row.phone} stopped: ${decision.why}`);
       return { outcome: "cancelled", stopChain: true };
+    }
+    if (decision.action === "hold" && chain.trial !== null) {
+      return holdNoShow(env, row, contact, chain.trial, record, decision.why, nowEpoch);
     }
   }
 
@@ -814,7 +901,9 @@ export async function processPostTrial(
     contact.campaign_id !== null && deps.campaignName
       ? await deps.campaignName(env, contact.campaign_id)
       : null;
-  const band = bandForContact(contact, campaign);
+  // The booked class decides adult vs parent wording, never a stale
+  // qualification (an adult with an old child age got "su peque", 2026-11).
+  const band = bookedClassBand({ trialEpoch: chain.trial, record: record ?? null }, bandForContact(contact, campaign));
   const lang = langOf(contact);
   const step: "hoy" | "d2" | "d7" | null = !noShow
     ? null

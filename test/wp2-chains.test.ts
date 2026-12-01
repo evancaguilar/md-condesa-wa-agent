@@ -650,11 +650,15 @@ test("override: a staff message BEFORE the class is outreach → no_show_hoy sti
   assert.deepEqual(r.armed, ["no_show_d2", "no_show_d7"]);
 });
 
+// Since 2026-12-01 a staff message after class with an EMPTY Resultado holds the
+// chain for staff (no-show-evidence.ts, tested below); these two keep covering
+// the override rule for a class the front desk marked "No asistió".
 test("override: a staff message AFTER the class → no_show_hoy skipped with an ops note, d2 / d7 still armed", async () => {
   const t = cdmxToEpoch(2026, 10, 27, 7, 0);
   const r = await runChainRow("no_show_hoy", {
     trial: t,
     now: t + 2 * H,
+    record: rec(t, "No asistió"),
     c: contact({ human_override_until: t + 365 * DAY }),
     staffAt: { ts: t + 90 * 60, direction: "out_human_echo" },
   });
@@ -695,6 +699,7 @@ test("override: d2 re-checks the same rule (pre-class staff message → sends; p
   const after = await runChainRow("no_show_d2", {
     trial: t,
     now,
+    record: rec(t, "No asistió"),
     c: contact({ human_override_until: t + 365 * DAY }),
     staffAt: { ts: cdmxToEpoch(2026, 10, 28, 18, 5), direction: "out_human" },
   });
@@ -744,8 +749,9 @@ test("post_trial_d3 / d6: free-form in window; unknown template skipped silently
     templateFails: true,
   });
   assert.deepEqual(skipped.res, { outcome: "cancelled" });
+  // A kid booked into a Kids hour (Tue 16:00) — the booked class decides the wording.
   const tpl = await runChainRow("post_trial_d6", {
-    trial: t,
+    trial: cdmxToEpoch(2026, 10, 6, 16, 0),
     now: cdmxToEpoch(2026, 10, 12, 11, 0),
     windowClosed: true,
     c: contact({ qualification: JSON.stringify({ child_age_months: 90 }) }),
@@ -887,7 +893,7 @@ test("baby d0: uses the child's name and the moving-together line (the …11-mon
 });
 
 test("legacy post_trial_d2 / d5 rows of a baby lead render baby copy and, window closed, the _baby d3 / d6 template", async () => {
-  const t = cdmxToEpoch(2026, 10, 6, 11, 0);
+  const t = cdmxToEpoch(2026, 10, 7, 13, 0); // Wed 13:00 — a Baby Fight Club hour
   const d2 = await runChainRow("post_trial_d2", { trial: t, now: cdmxToEpoch(2026, 10, 8, 11, 0), c: babyLead() });
   assert.equal(d2.res.outcome, "sent");
   assert.ok(d2.sent[0]!.includes("Baby Fight Club") && !/cuerpo/.test(d2.sent[0]!), d2.sent[0]);

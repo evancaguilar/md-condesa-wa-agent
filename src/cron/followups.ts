@@ -34,7 +34,9 @@ import {
   kvClaimIfAbsentOrOlder,
   recentMessages,
   cancelReminderRowsForRecord,
+  scheduleOrReviveFollowup,
 } from "../db/queries.js";
+import { noShowHeldKey } from "./no-show-evidence.js";
 import {
   bookingRecordedKey,
   bookingRecordedValue,
@@ -128,6 +130,7 @@ import {
   encodeCardNote,
   encodeChainNote,
   NO_SHOW_CHAIN_KINDS,
+  noShowStepsForResult,
   POST_TRIAL_CARD_KIND,
   processPostTrial,
   POST_TRIAL_ALL_KINDS,
@@ -860,7 +863,7 @@ async function processOne(
       }
       if (res.outcome === "cancelled" && res.note) {
         // Skipped because a human holds the conversation — never silently.
-        await deps.slack.postNote(res.note, { kind: "post_trial", meta: { phone: f.phone, followupKind: f.kind } });
+        await deps.slack.postNote(res.note, { kind: "post_trial", meta: { phone: f.phone, followupKind: f.kind, ...(res.noteMeta ?? {}) } });
       }
       if (res.outcome === "cancelled" && res.stopChain) {
         // They enrolled / wrote in / booked again: drop the rest of the chain
@@ -2090,14 +2093,27 @@ async function reactToResult(
     // phone + trial date: rows the booking already armed are left as they
     // are (INSERT OR IGNORE). Nothing is sent from here — every touch goes
     // out from its row, after re-reading the record (post-trial.ts).
-    for (const step of computeNoShowSequence(trialEpoch, nowSec())) {
-      await scheduleFollowup(env.DB, {
+    //
+    // A chain HELD for lack of a mark (cron/no-show-evidence.ts: the lead had
+    // confirmed / staff or the lead wrote after class, Resultado empty) left
+    // its rows 'cancelled', which INSERT OR IGNORE would never touch — the real
+    // no-show would get nothing. Held ⇒ revive the rows, and when the front
+    // desk marked so late that both reschedule touches (hoy, d2) are behind
+    // us, put the d2 touch ("te seguimos guardando tu día de prueba") on the
+    // next tick so the no-show is delayed, never lost.
+    const held = (await kvGet(env.DB, noShowHeldKey(phone, trialEpoch))) !== null;
+    const now = nowSec();
+    const steps = noShowStepsForResult(trialEpoch, now, held);
+    for (const step of steps) {
+      const input = {
         phone,
         kind: step.kind,
         dueAt: step.dueAt,
         airtableRecordId: chainKey("ns", trialEpoch),
         note: encodeChainNote({ rec: recordId, trial: trialEpoch }),
-      });
+      };
+      if (held) await scheduleOrReviveFollowup(env.DB, input);
+      else await scheduleFollowup(env.DB, input);
     }
   } else {
     // enrolled
