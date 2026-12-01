@@ -30,6 +30,12 @@ export const RESCUE_REVIEW_AFTER_SEC = 60 * 60;
 export const RESCUE_PER_TICK = 3;
 const CLAIM_PREFIX = "rescue:";
 
+/** kv claim of a rescued message — also written by a turn that chose silence on
+ *  purpose (pipeline/ack-gate.ts), so the rescue never "answers" it. */
+export function rescueClaimKey(wamid: string): string {
+  return CLAIM_PREFIX + wamid;
+}
+
 export interface RescueTurnOptions {
   forceReview?: boolean;
   stale?: { waitedHours: number; lastInboundCdmx: string };

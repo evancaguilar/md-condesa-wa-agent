@@ -102,6 +102,7 @@ import {
   type TrialResult,
 } from "../services/airtable.js";
 import { SILENT, policySkipNote, type LeadEngagement } from "./nudge-policy.js";
+import { gateStopKey, gateStopNoteText, type FollowupStopReason } from "./followup-gate.js";
 import { engagementByPhone } from "../db/nudge-engagement.js";
 import {
   processNudge,
@@ -474,10 +475,19 @@ interface TickCtx {
   engagement: (phone: string) => Promise<LeadEngagement>;
   /** Policy skips this tick, "<class> <kind>" → n (one aggregated ops note). */
   policySkips: Map<string, number>;
+  /** Follow-up gate stops this tick, "<reason> <kind>" → n (same ops note). */
+  gateStops?: Map<string, number>;
   /** Send-ceiling hits this tick, "<día|semana> <kind>" → n (one aggregated ops note). */
   ceilingHits?: Map<string, number>;
   /** AI follow-ups this tick: the per-tick budget + outcome counts (one aggregated ops note). */
   ai?: AiFollowupTick;
+}
+
+/** Count one follow-up gate stop for the tick's aggregated ops note. */
+function countGateStop(tick: TickCtx, reason: FollowupStopReason, kind: string): void {
+  tick.gateStops ??= new Map();
+  const key = gateStopKey(reason, kind);
+  tick.gateStops.set(key, (tick.gateStops.get(key) ?? 0) + 1);
 }
 
 /**
@@ -519,6 +529,7 @@ export async function runDueFollowups(
   const tick: TickCtx = {
     engagement: tickEngagement(env, due),
     policySkips: new Map(),
+    gateStops: new Map(),
     ceilingHits: new Map(),
     ai: newAiFollowupTick(),
   };
@@ -536,11 +547,16 @@ export async function runDueFollowups(
       await releaseFollowupClaim(env.DB, f.id);
     }
   }
-  // At most ONE ops_log line per tick for the engagement-policy skips.
-  const note = policySkipNote(tick.policySkips);
+  // At most ONE ops_log line per tick for the engagement-policy skips and the
+  // follow-up gate's stops (cron/followup-gate.ts).
+  const gateStops = tick.gateStops ?? new Map<string, number>();
+  const note = [policySkipNote(tick.policySkips), gateStopNoteText(gateStops)].filter(Boolean).join("\n") || null;
   if (note) {
     try {
-      await deps.slack.postNote(note, { kind: "followup", meta: Object.fromEntries(tick.policySkips) });
+      await deps.slack.postNote(note, {
+        kind: "followup",
+        meta: { ...Object.fromEntries(tick.policySkips), ...(gateStops.size ? { gate: Object.fromEntries(gateStops) } : {}) },
+      });
     } catch (err) {
       console.warn(`[followups] policy-skip note failed: ${String(err)}`);
     }
@@ -749,6 +765,7 @@ async function processOne(
         ...(deps.aiFollowup ? { writeFollowup: deps.aiFollowup } : {}),
         ...(tick ? { engagement: tick.engagement } : {}),
         ...(tick?.ai ? { aiTick: tick.ai } : {}),
+        ...(tick ? { onStop: (r: FollowupStopReason) => countGateStop(tick, r, f.kind) } : {}),
         onBuyIntent: async (_e, phone) => {
           await taskNote(deps.slack, 
             `<!here> 💳 ${phone} dijo que quiere pagar/inscribirse (o que ya pagó). Se canceló el seguimiento automático — atiéndelo un humano.`,
@@ -784,7 +801,7 @@ async function processOne(
         templateName: tpl,
         isWindowClosed: (err) => err instanceof WindowClosedError,
         campaignName: async (e, id) => (await getCampaign(e.DB, id))?.name ?? null,
-        ...(tick ? { engagement: tick.engagement } : {}),
+        ...(tick ? { engagement: tick.engagement, onStop: (r: FollowupStopReason) => countGateStop(tick, r, f.kind) } : {}),
       });
       if (res.outcome === "policy_skip") {
         // nudgePolicy: this step is not in the lead's class any more. Closed

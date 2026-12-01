@@ -9,7 +9,10 @@
 // is quiet-shifted (see ./quiet.ts). The old +6h middle step is no longer
 // scheduled (B3) but its kind survives for pending rows. gateOnOpenQuestion
 // additionally holds any nudge back while the bot's own question is still fresh.
-// Copy + program classification live in ./nudge-copy.ts.
+// Copy + program classification live in ./nudge-copy.ts. WHETHER a due row may
+// go out, and for which program, is ./followup-gate.ts (followupGate) — the one
+// place every stop lives since 2026-12-01; processNudge / processExtendedNudge
+// load its inputs and act on its verdict.
 //
 // Pure math (computeNudgeTimes, computeDayOnePlan, computeExtendedChain,
 // underNudgeCap) is unit-tested with fake clocks. armNudges/cancelNudges/
@@ -32,10 +35,9 @@ import { bookingRecordedKey, parseBookingRecordedMarker } from "../services/book
 import { bandFromQualification, slotMatchesBand } from "../services/age-band.js";
 import { SLOTS, type Slot } from "../brain/slots.gen.js";
 import { nextBandSlot, type NextSlot } from "./next-slot.js";
-import { ageConflictsWithProgram, hasBuyIntent, isDuplicateSend } from "./nudge-signals.js";
+import { ageConflictsWithProgram } from "./nudge-signals.js";
 import {
   cancelFollowupsByKinds,
-  hasAnyFollowupOfKind,
   hasScheduledFollowupOfKind,
   sentFollowupKinds,
 } from "../db/queries-admin.js";
@@ -68,7 +70,6 @@ import {
   type Program,
 } from "./nudge-copy.js";
 import { isKidsCampaign, leadDiscipline, weekdaySet, type CtaMode } from "./nudge-copy.js";
-import { bandFromAgeMonths } from "../services/age-band.js";
 import { conversationFacts, EMPTY_FACTS, type ConvoFacts, type ConvoMessage, type MinuteRange } from "./nudge-context.js";
 import { DEFERRAL_HOLD_SECONDS } from "../pipeline/decline.js";
 import {
@@ -102,6 +103,33 @@ import {
   type AiFollowupTick,
 } from "./ai-followup.js";
 import { parseAllTimes } from "../services/booking-claims.js";
+import {
+  CLEAR_STATE,
+  MAX_DEFER_WAIT_SECONDS,
+  PENDING_APPROVAL_DEFER_SECONDS,
+  bandForConversation,
+  contactForVerdict,
+  deferralVerdict,
+  duplicateStop,
+  followupGate,
+  gateState,
+  withChatStop,
+  withLeadDeferral,
+  type DeferralVerdict,
+  type FollowupState,
+  type FollowupStopReason,
+  type FollowupVerdict,
+} from "./followup-gate.js";
+
+// Moved to followup-gate.ts (2026-12-01); re-exported so callers + tests keep one surface.
+export {
+  MAX_DEFER_WAIT_SECONDS,
+  PENDING_APPROVAL_DEFER_SECONDS,
+  bandForConversation,
+  deferralVerdict,
+  withChatStop,
+};
+export type { DeferralVerdict };
 
 // Re-exported so followups.ts + tests keep a single import surface.
 export {
@@ -143,8 +171,8 @@ const HOUR = 3600;
 // can never both send): kv `nudge_d1_gap:<phone>` holds the last day-1 send.
 export const DAY1_MIN_GAP_SECONDS = 2 * HOUR;
 
-// A draft waiting in Aprobar holds every nudge back this long (re-checked).
-export const PENDING_APPROVAL_DEFER_SECONDS = 1 * HOUR;
+// A draft waiting in Aprobar holds every nudge back PENDING_APPROVAL_DEFER_SECONDS
+// (re-checked) — followup-gate.ts, re-exported below.
 
 
 // ---- program band → copy inputs (pure) ----
@@ -302,28 +330,6 @@ export function campaignTimeRanges(campaignName: string | null | undefined): Min
   return campaignName && MORNING_CAMPAIGN_RE.test(campaignName) ? [[0, 12 * 60]] : null;
 }
 
-/**
- * The lead's band with the conversation in it. A stated child age wins (it is
- * what the routing trusts); without one, "Adultos" / "para mí" (after any
- * child signal) is an adult whatever the campaign said (A261, A31, A265), a
- * teenager is Teens (B79), then the stored qualification, then the campaign
- * (a Teens ad is Teens, B68). Pure.
- */
-export function bandForConversation(
-  contact: Contact | null,
-  campaignName: string | null,
-  facts: ConvoFacts,
-): ProgramBand {
-  const q = parseQualification(contact);
-  if (typeof q.child_age_months === "number" && Number.isFinite(q.child_age_months)) {
-    return bandFromAgeMonths(q.child_age_months);
-  }
-  if (facts.adultSelf) return "adults";
-  const fromQ = bandFromQualification(q);
-  if (facts.teen && (fromQ === null || fromQ === "kids")) return "teens";
-  return fromQ ?? classifyProgram(contact, campaignName);
-}
-
 export interface NudgeCopyPlan extends BandCopyInputs {
   band: ProgramBand;
   facts: ConvoFacts;
@@ -337,18 +343,26 @@ export interface NudgeCopyPlan extends BandCopyInputs {
  * slot that respects declined/preferred days, dates ruled out, a defer date,
  * a time-of-day window, and slots an earlier nudge already proposed — or a
  * different close: ask the age (minor, age unknown), keep our own offer (the
- * bot just proposed a time), or the link (nothing fits). Pure.
+ * bot just proposed a time), or the link (nothing fits). `band` / `facts`:
+ * the follow-up gate's answer (followup-gate.ts) — absent ⇒ computed here as
+ * before. Pure.
  */
 export function planNudgeCopy(
   contact: Contact | null,
   campaignName: string | null,
   msgs: readonly ConvoMessage[],
   now: number,
-  opts: { proposedKeys?: ReadonlySet<string>; schedule?: readonly Slot[]; noSlot?: boolean } = {},
+  opts: {
+    proposedKeys?: ReadonlySet<string>;
+    schedule?: readonly Slot[];
+    noSlot?: boolean;
+    band?: ProgramBand;
+    facts?: ConvoFacts;
+  } = {},
 ): NudgeCopyPlan {
   const schedule = opts.schedule ?? SLOTS;
-  const facts = conversationFacts(msgs, now);
-  const band = bandForConversation(contact, campaignName, facts);
+  const facts = opts.facts ?? conversationFacts(msgs, now);
+  const band = opts.band ?? bandForConversation(contact, campaignName, facts);
   const c = copyInputsForBand(contact, campaignName, band, schedule);
   let cContact = c.contact;
   if (cContact && facts.discipline && band !== "baby" && band !== "mini") {
@@ -373,40 +387,6 @@ export function planNudgeCopy(
   return { ...c, contact: cContact, band, facts, slot, cta };
 }
 
-/** What a due nudge does about a deferral in the conversation. */
-export type DeferralVerdict = { act: "send" } | { act: "cancel" } | { act: "defer"; until: number };
-
-/** A deferral further out than this is not waited for: the chase just stops. */
-export const MAX_DEFER_WAIT_SECONDS = 21 * DAY;
-
-/**
- * Pure. Day-1 nudges never go out over a deferral ("la próxima semana",
- * "estoy de viaje", "les aviso"). Extended steps: after a SOFT deferral only
- * the chain's last step (the goodbye) is left, no sooner than
- * DEFERRAL_HOLD_SECONDS after it; after a dated deferral the step waits until
- * that date (10:00 CDMX), or is dropped when the date is > 21 days out.
- */
-export function deferralVerdict(
-  facts: ConvoFacts,
-  step: { day1: boolean; isFinal: boolean },
-  now: number,
-): DeferralVerdict {
-  const soft = facts.softDeferral;
-  const until = facts.deferUntil;
-  if (!soft && until === null) return { act: "send" };
-  if (step.day1) return { act: "cancel" };
-  if (soft) {
-    if (!step.isFinal) return { act: "cancel" };
-    const at = soft.ts + DEFERRAL_HOLD_SECONDS;
-    if (now < at) return { act: "defer", until: shiftOutOfQuiet(at) };
-  }
-  if (until !== null && until > now) {
-    if (until - now > MAX_DEFER_WAIT_SECONDS) return { act: "cancel" };
-    return { act: "defer", until: shiftOutOfQuiet(until + 10 * HOUR) };
-  }
-  return { act: "send" };
-}
-
 /**
  * Pure. Arm-time twin of deferralVerdict: null ⇒ arm normally. Otherwise no
  * day-1 rows; `goodbyeAt` is when the single goodbye goes (soft deferral), or
@@ -426,17 +406,6 @@ export function armHold(
     return { goodbyeAt: null, anchor: facts.deferUntil + 10 * HOUR - DAY };
   }
   return null;
-}
-
-/**
- * Pure. A SOFT chat stop (pipeline/handoff.ts: the lead said the schedule as a
- * whole does not fit) rides the deferral rules: no day-1 nudge, only the
- * chain's goodbye, ≥ 7 days later. A real deferral in the facts wins. Hard
- * stops never reach here — the callers cancel on them.
- */
-export function withChatStop(facts: ConvoFacts, stop: ChatStop | null): ConvoFacts {
-  if (stop?.level !== "soft" || facts.softDeferral) return facts;
-  return { ...facts, softDeferral: { ts: stop.ts, text: stop.text } };
 }
 
 /** Pure. Is `kind` the last step of the lead's chain (the goodbye)? */
@@ -549,24 +518,80 @@ export function hasBookingHistory(
 }
 
 /**
- * DB side of hasBookingHistory: one kv read + one indexed followups probe
- * (UNIQUE(phone, kind, …) autoindex). The followups probe fails SOFT — a
- * lookup error falls back to the marker alone, never blocks the drip outright.
+ * The attended chain (post-trial.ts ATTENDED_CHAIN_KINDS + its card): a row of
+ * any of these, in any status and of ANY age, means the lead came to the free
+ * class — "todavía no has agendado tu día gratuito" is never true again, so the
+ * 60-day "fresh lead again" window does not apply (2026-12-01).
  */
-export async function bookedBefore(env: Env, phone: string): Promise<boolean> {
+export const ATTENDED_KINDS = [
+  "post_trial_d0",
+  "post_trial_d2",
+  "post_trial_d3",
+  "post_trial_d5",
+  "post_trial_d6",
+  "post_trial_card",
+] as const;
+
+/** SQL of the booking-history probe (exported for the index-plan test). */
+export function bookingHistorySql(nKinds: number): string {
+  const ph = Array.from({ length: nKinds }, (_, i) => `?${i + 2}`).join(", ");
+  return `SELECT kind, MAX(due_at) AS last FROM followups WHERE phone = ?1 AND kind IN (${ph}) GROUP BY kind`;
+}
+
+/** Pure. Booking history from the per-kind latest due_at (bookingHistorySql rows). */
+export function bookingHistoryFrom(
+  rows: readonly { kind: string; last: number }[],
+  markerRaw: string | null,
+  now: number,
+): { bookedBefore: boolean; attended: boolean } {
+  const attendedSet = new Set<string>(ATTENDED_KINDS);
+  const attended = rows.some((r) => attendedSet.has(r.kind));
+  const recentRow = rows.some((r) => Number(r.last) >= now - BOOKING_HISTORY_WINDOW_SECONDS);
+  return { attended, bookedBefore: hasBookingHistory(markerRaw, recentRow, now) };
+}
+
+/**
+ * DB side of the booking history: one kv read + ONE indexed followups
+ * statement (phone + kind IN, UNIQUE(phone, kind, …) autoindex — the phone's
+ * own booking-kind rows only, a handful). Replaced hasAnyFollowupOfKind (same
+ * index, LIMIT 1) so "attended" can be told apart. The followups probe fails
+ * SOFT — a lookup error falls back to the marker alone, never blocks the drip.
+ */
+export async function bookingHistory(env: Env, phone: string): Promise<{ bookedBefore: boolean; attended: boolean }> {
   const now = Math.floor(Date.now() / 1000);
-  let row = false;
+  let rows: { kind: string; last: number }[] = [];
   try {
-    row = await hasAnyFollowupOfKind(
-      env.DB,
-      phone,
-      PAST_BOOKING_KINDS,
-      now - BOOKING_HISTORY_WINDOW_SECONDS,
-    );
+    const r = await env.DB.prepare(bookingHistorySql(PAST_BOOKING_KINDS.length))
+      .bind(phone, ...PAST_BOOKING_KINDS)
+      .all<{ kind: string; last: number }>();
+    rows = r.results ?? [];
   } catch (err) {
     console.warn(`[nudges] booking-history lookup failed for ${phone}: ${String(err)}`);
   }
-  return hasBookingHistory(await kvGet(env.DB, bookingRecordedKey(phone)), row, now);
+  return bookingHistoryFrom(rows, await kvGet(env.DB, bookingRecordedKey(phone)), now);
+}
+
+/** Booked (or attended) at any point that still counts. */
+export async function bookedBefore(env: Env, phone: string): Promise<boolean> {
+  const h = await bookingHistory(env, phone);
+  return h.bookedBefore || h.attended;
+}
+
+/**
+ * The contact-level half of the follow-up gate's inputs (followup-gate.ts
+ * FollowupState): kv `declined:<phone>` (PK), one indexed scheduled-booking
+ * probe, the booking history above. Every probe fails soft as before.
+ */
+export async function loadFollowupState(env: Env, contact: Contact | null, now: number): Promise<FollowupState> {
+  if (!contact || contact.status !== "lead" || (contact.human_override_until ?? 0) > now) {
+    // Decided by the contact row alone: no probes spent.
+    return { ...CLEAR_STATE, contact, now };
+  }
+  const phone = contact.phone;
+  const declined = await isDeclined(env.DB, phone);
+  const bookingLive = await hasScheduledFollowupOfKind(env.DB, phone, BOOKING_KINDS);
+  const h = bookingLive || declined ? { bookedBefore: false, attended: false } : await bookingHistory(env, phone);
+  return { contact, now, declined, bookingLive, attended: h.attended, bookedBefore: h.bookedBefore };
 }
 
 /**
@@ -946,6 +971,10 @@ export async function armNudges(env: Env, phone: string): Promise<void> {
   const stop = chatStop({ marker: await getHandoffMarker(env.DB, phone), recent: convo, now });
   if (stop?.level === "hard") return;
   facts = withChatStop(facts, stop);
+  // "Yo confirmo" / "luego te aviso" earlier in the thread, not taken back
+  // (followup-gate.ts withLeadDeferral): arm the same goodbye-only chain the
+  // send-time gate will allow.
+  facts = withLeadDeferral(facts, convo);
   const hold = armHold(facts, now);
   if (hold) {
     if (hold.goodbyeAt !== null) {
@@ -1120,6 +1149,8 @@ export interface DayOneDraft {
   proposedKeys: Set<string>;
   /** The chat moved past "you haven't booked" (pipeline/handoff.ts), or null. */
   chat: ChatStop | null;
+  /** The follow-up gate's answer (followup-gate.ts). The plan follows its band when it is a go. */
+  verdict: FollowupVerdict;
 }
 
 /**
@@ -1136,6 +1167,9 @@ export async function draftDayOne(
   contact: Contact,
   now: number,
   campaignNameOf?: (env: Env, campaignId: number) => Promise<string | null>,
+  /** The contact-level gate inputs (processNudge); absent ⇒ every probe clear
+   *  (the no-send preview runs its own pre-checks). */
+  gateInputs?: { state: FollowupState; pendingApproval: boolean; underCap: boolean | null },
 ): Promise<DayOneDraft> {
   const campaignName =
     contact.campaign_id !== null && campaignNameOf ? await campaignNameOf(env, contact.campaign_id) : null;
@@ -1147,35 +1181,49 @@ export async function draftDayOne(
   const inbound = recent.filter((m) => m.direction === "in").map((m) => m.body ?? "");
   const slotsRaw = await kvGet(env.DB, proposedSlotsKey(phone));
   const proposedKeys = parseProposedSlots(slotsRaw, now);
-  // Copy by AGE band (mini/teens included) and by what the lead SAID
-  // (discipline, adult/teen, days, time of day, deferrals — nudge-context.ts);
-  // the campaign name is only the last fallback.
-  const planned = planNudgeCopy(contact, campaignName, recent, now, { proposedKeys });
-  // Hand-off / private-class ask / schedule that does not fit (one kv read).
-  const chat = chatStop({ marker: await getHandoffMarker(env.DB, phone), recent, now });
-  const pre = { ...planned, facts: withChatStop(planned.facts, chat) };
+  // THE follow-up gate (followup-gate.ts): contact state, Aprobar, cap, buy
+  // intent, hand-off (one kv read), our own deferral, who the follow-up is for,
+  // the lead's deferral.
+  const handoffMarker = await getHandoffMarker(env.DB, phone);
+  const verdict = followupGate({
+    ...(gateInputs?.state ?? { ...CLEAR_STATE, contact, now }),
+    pendingApproval: gateInputs?.pendingApproval ?? false,
+    underCap: gateInputs?.underCap ?? null,
+    step: { day1: true, isFinal: false },
+    campaignName,
+    recent,
+    handoffMarker,
+  });
+  // Copy by the band the gate settled (what the lead SAID beats the stored
+  // qualification and the campaign), with the conversation's discipline, days,
+  // time of day; the campaign name is only the last fallback.
+  const go = verdict.verdict === "go" ? verdict : null;
+  const planContact = go ? contactForVerdict(contact, go) : contact;
+  const planned = planNudgeCopy(planContact, campaignName, recent, now, {
+    proposedKeys,
+    ...(go ? { band: go.band, facts: go.facts } : {}),
+  });
+  const chat = go ? go.chat : chatStop({ marker: handoffMarker, recent, now });
+  const pre = go ? planned : { ...planned, facts: withLeadDeferral(withChatStop(planned.facts, chat), recent) };
   const plan = ageConflictsWithProgram(pre.program, inbound) ? { ...pre, slot: null, cta: "link" as const } : pre;
   const fixedBody = nudgeCopy(plan.contact, kind, plan.campaignName, now, plan.schedule, { slot: plan.slot, cta: plan.cta });
   const outbound = recent.filter((m) => m.direction !== "in").map((m) => ({ body: m.body ?? "", ts: m.ts }));
-  return { contact, campaignName, recent, inbound, outbound, pre, plan, fixedBody, slotsRaw, proposedKeys, chat };
+  return { contact, campaignName, recent, inbound, outbound, pre, plan, fixedBody, slotsRaw, proposedKeys, chat, verdict };
 }
 
+/** What a day-1 draft's gate says, after the copy is written (adds the duplicate check). */
+export type DayOneStop = FollowupStopReason | "pending_approval" | "deferral";
+
 /**
- * Pure. The stops a day-1 nudge hits from its own draft, in processNudge's
- * order: buy intent (send-time signal), a hand-off (pipeline/handoff.ts
- * chatStop: marker, a promised human contact, a private-class ask), a
- * deferral ("la próxima semana", a schedule that does not fit,
- * "les aviso" — A271: 4 minutes after "salgo de viaje"), a duplicate of a
- * recent send. null ⇒ it may go out.
+ * Pure. The gate's verdict for a day-1 draft, then the duplicate-text check on
+ * the copy it produced. null ⇒ it may go out. Since the gate (2026-12-01) the
+ * reasons are the gate's closed list (the preview prints them as `stop:<reason>`;
+ * the old labels "handoff" / "deferral" are now handoff | contact_promised |
+ * asked_private and lead_deferred | schedule_declined | deferral).
  */
-export function dayOneStop(d: DayOneDraft, now: number): "buy_intent" | "handoff" | "deferral" | "duplicate" | null {
-  if (hasBuyIntent(d.inbound)) return "buy_intent";
-  // Handed to a human / a person was promised / asked for private classes:
-  // "todavía no has agendado" would contradict the chat (2026-11-30).
-  if (d.chat?.level === "hard") return "handoff";
-  if (deferralVerdict(d.pre.facts, { day1: true, isFinal: false }, now).act !== "send") return "deferral";
-  if (isDuplicateSend(d.fixedBody, d.outbound, now)) return "duplicate";
-  return null;
+export function dayOneStop(d: DayOneDraft, now: number): DayOneStop | null {
+  if (d.verdict.verdict !== "go") return d.verdict.reason;
+  return duplicateStop(d.fixedBody, d.outbound, now)?.reason ?? null;
 }
 
 /**
@@ -1251,43 +1299,43 @@ export async function processNudge(
     aiTick?: AiFollowupTick;
     /** Brain deadline override (tests). */
     aiTimeoutMs?: number;
+    /** The follow-up gate closed the row: its reason (the cron counts them for
+     *  the one aggregated ops_log line per tick). */
+    onStop?: (reason: FollowupStopReason) => void;
   },
 ): Promise<"sent" | "cancelled" | "skipped_optout" | NudgeDeferred> {
   const contact = await getContact(env.DB, phone);
-  if (!contact) return "cancelled";
-  if (contact.status === "opted_out") return "skipped_optout";
-  if (contact.status !== "lead") return "cancelled";
-
   const now = nowSec();
-  if (contact.human_override_until && contact.human_override_until > now) {
-    return "cancelled";
+  // THE follow-up gate (followup-gate.ts). Contact state first — opted out,
+  // not a lead, human override, declined, a booking live / attended / booked
+  // before — without reading the conversation.
+  const state = await loadFollowupState(env, contact, now);
+  const early = gateState(state);
+  if (early) {
+    deps.onStop?.(early.reason);
+    return early.reason === "opted_out" ? "skipped_optout" : "cancelled";
   }
-  if (await hasScheduledFollowupOfKind(env.DB, phone, BOOKING_KINDS)) {
-    return "cancelled";
-  }
-  // Booked at any point (a passed trial, an attended one): "todavía no has
-  // agendado" would be false.
-  if (await bookedBefore(env, phone)) {
-    return "cancelled";
-  }
-  // A draft for this lead is waiting in Aprobar: a nudge now would talk over
-  // the reply staff is about to approve. Wait, don't cancel.
-  if (await hasPendingApproval(env, phone)) {
-    return { outcome: "deferred", retryAt: pendingApprovalRetryAt(now) };
-  }
+  // A draft for this lead waiting in Aprobar (the gate defers), the day-1 cap.
+  const pendingApproval = await hasPendingApproval(env, phone);
   const kvKey = nudgeCountKey(phone);
   const kv = await kvGet(env.DB, kvKey);
-  if (!underNudgeCap(kv, now)) return "cancelled";
 
-  // Plan + fixed copy (read-only; shared with the AI follow-up preview).
-  const d = await draftDayOne(env, phone, kind, contact, now, deps.campaignName);
+  // Plan + fixed copy + the gate's verdict (read-only; shared with the AI follow-up preview).
+  const d = await draftDayOne(env, phone, kind, contact!, now, deps.campaignName, {
+    state,
+    pendingApproval,
+    underCap: underNudgeCap(kv, now),
+  });
+  if (d.verdict.verdict === "wait") return { outcome: "deferred", retryAt: d.verdict.retryAt };
   const stop = dayOneStop(d, now);
   if (stop === "buy_intent") {
     // Wants to pay / enrol: a class push is the wrong message. Hand to a human.
     await deps.onBuyIntent?.(env, phone);
+  }
+  if (stop) {
+    if (stop !== "pending_approval" && stop !== "deferral") deps.onStop?.(stop);
     return "cancelled";
   }
-  if (stop) return "cancelled";
   const { plan: c, fixedBody: body, slotsRaw } = d;
   const slotsKey = proposedSlotsKey(phone);
 
@@ -1385,6 +1433,8 @@ export async function processExtendedNudge(
     engagement?: (phone: string) => Promise<LeadEngagement>;
     /** Drip policy; absent ⇒ the shipped client.mjs `nudgePolicy`. */
     policy?: NudgePolicy;
+    /** The follow-up gate closed the row: its reason (aggregated per tick). */
+    onStop?: (reason: FollowupStopReason) => void;
   },
 ): Promise<
   | { outcome: "sent" }
@@ -1399,20 +1449,16 @@ export async function processExtendedNudge(
    *  Graph text verbatim into the Slack note instead of being laundered. */
   | { outcome: "template_missing"; template: string; missing: boolean; error: string }
 > {
-  const contact = await getContact(env.DB, phone);
-  if (!contact) return { outcome: "cancelled" };
-  if (contact.status === "opted_out") return { outcome: "skipped_optout" };
-  if (contact.status !== "lead") return { outcome: "cancelled" };
+  const contactRow = await getContact(env.DB, phone);
   const now = nowSec();
-  if (contact.human_override_until && contact.human_override_until > now) {
-    return { outcome: "cancelled" };
+  // THE follow-up gate (followup-gate.ts), contact-state half first.
+  const state = await loadFollowupState(env, contactRow, now);
+  const early = gateState(state);
+  if (early) {
+    deps.onStop?.(early.reason);
+    return { outcome: early.reason === "opted_out" ? "skipped_optout" : "cancelled" };
   }
-  if (await hasScheduledFollowupOfKind(env.DB, phone, BOOKING_KINDS)) {
-    return { outcome: "cancelled" };
-  }
-  if (await bookedBefore(env, phone)) {
-    return { outcome: "cancelled" };
-  }
+  const contact = contactRow!;
   // A d7 row armed while the flag was on, after it was switched off: drop it.
   const day7 = CLIENT.features.nudgeDay7 === true;
   if (kind === DAY7_KIND && !day7) return { outcome: "cancelled" };
@@ -1433,39 +1479,48 @@ export async function processExtendedNudge(
       return { outcome: "policy_skip", engagement: engagementClass(engagement) };
     }
   }
-  if (await hasPendingApproval(env, phone)) {
-    return { outcome: "deferred", retryAt: pendingApprovalRetryAt(now) };
-  }
-
+  const pendingApproval = await hasPendingApproval(env, phone);
   const campaignName =
     contact.campaign_id !== null
       ? await deps.campaignName(env, contact.campaign_id)
       : null;
   const recent = await recentMessages(env.DB, phone, 30, now - 7 * DAY);
-  if (hasBuyIntent(recent.filter((m) => m.direction === "in").map((m) => m.body ?? ""))) {
+  const convo = recent.map((m) => ({ direction: m.direction, body: m.body, ts: m.ts }));
+  // The rest of the gate: Aprobar (wait), buy intent, hand-off (marker: one kv
+  // read; also race-proof twin of applyHandoff's cancel), our own deferral,
+  // who the step is for, and the lead's deferral — after "les aviso" / "yo
+  // confirmo" / "los horarios no me quedan" only the goodbye is left, ≥ 7 days
+  // later; after "la próxima semana" the step waits for that date.
+  const isFinal = isFinalStep(kind, chainNow);
+  const verdict = followupGate({
+    ...state,
+    pendingApproval,
+    underCap: null,
+    step: { day1: false, isFinal },
+    campaignName,
+    recent: convo,
+    handoffMarker: await getHandoffMarker(env.DB, phone),
+  });
+  if (verdict.verdict === "wait") return { outcome: "deferred", retryAt: verdict.retryAt };
+  if (verdict.verdict === "stop") {
+    deps.onStop?.(verdict.reason);
     return { outcome: "cancelled" };
   }
-  const convo = recent.map((m) => ({ direction: m.direction, body: m.body, ts: m.ts }));
   const slotsKey = proposedSlotsKey(phone);
   const slotsRaw = await kvGet(env.DB, slotsKey);
-  const c = planNudgeCopy(contact, campaignName, convo, now, { proposedKeys: parseProposedSlots(slotsRaw, now) });
-  // The chat moved past "you haven't booked" (pipeline/handoff.ts): handed to
-  // a human, a person was promised to contact the lead, or the lead asked for
-  // private classes ⇒ the step is dropped. Race-proof twin of applyHandoff's
-  // cancel, and it needs no marker (rows queued before the hold existed).
-  const chat = chatStop({ marker: await getHandoffMarker(env.DB, phone), recent: convo, now });
-  if (chat?.level === "hard") return { outcome: "cancelled" };
-  // Deferral (nudge-context.ts): after "les aviso" — or "los horarios no me
-  // quedan" — only the goodbye is left, ≥ 7 days later; after "la próxima
-  // semana" the step waits for that date.
-  const isFinal = isFinalStep(kind, chainNow);
-  const dv = deferralVerdict(withChatStop(c.facts, chat), { day1: false, isFinal }, now);
-  if (dv.act === "cancel") return { outcome: "cancelled" };
-  if (dv.act === "defer") return { outcome: "deferred", retryAt: dv.until };
+  const c = planNudgeCopy(contactForVerdict(contact, verdict), campaignName, convo, now, {
+    proposedKeys: parseProposedSlots(slotsRaw, now),
+    band: verdict.band,
+    facts: verdict.facts,
+  });
   const program = c.program;
   const body = extendedCopy(c.contact, kind, program, now, c.schedule, c.campaignName, day7, { slot: c.slot, cta: c.cta });
   const outbound = recent.filter((m) => m.direction !== "in").map((m) => ({ body: m.body ?? "", ts: m.ts }));
-  if (isDuplicateSend(body, outbound, now)) return { outcome: "cancelled" };
+  const dup = duplicateStop(body, outbound, now);
+  if (dup) {
+    deps.onStop?.(dup.reason);
+    return { outcome: "cancelled" };
+  }
 
   // One extended nudge per CDMX day. Losing the claim used to cancel the row
   // for good; now it just waits for tomorrow's 08:00.

@@ -1,6 +1,6 @@
 // Inbound pipeline. Gate order is EXACTLY as architecture.md §Inbound pipeline:
 // dedupe → kill switch → opt-out → reto login → campaign tagging → promo button → student → human override
-// → crisis → campaign first-reply → 8s debounce → brain → route reply.
+// → crisis → campaign first-reply → 8s debounce → acknowledgement gate → brain → route reply.
 // Brain/Slack/Airtable arrive as injected ports.
 
 import type {
@@ -103,6 +103,7 @@ import { applyDecline, clearDecline, getDeclineMarker } from "../services/declin
 import { isRetoLoginRequest, retoLoginConfigured } from "./reto-login.js";
 import { requestRetoLogin } from "../services/reto-login.js";
 import { hasBuyIntent } from "../cron/nudge-signals.js";
+import { skipAcknowledgementTurn } from "./ack-gate.js";
 import { compileSafetyPatterns, matchesSafety } from "./safety.js";
 import { sendText, WindowClosedError } from "../services/send.js";
 import { afterBookingConfirmed, personalizeBookingConfirmation } from "../services/cuestionario.js";
@@ -1214,6 +1215,18 @@ export async function runBrainTurn(
   });
   if (!built) return;
   const { ctx: brainCtx, history } = built;
+
+  // 6b. Acknowledgement gate (pipeline/ack-gate.ts): a burst of pure "ok /
+  // gracias / Amén / 👍" after we already said goodbye once gets no brain turn
+  // and no reply. Not on welcome / hint / override-check turns. Uses the
+  // history just read (kill switch kv ack_gate_enabled read only on a skip).
+  if (
+    await skipAcknowledgementTurn(env.DB, { history, msg, nowSec, turn: { justSentWelcome, ...(opts ?? {}) } }, (p) =>
+      armNudges(env, p),
+    )
+  ) {
+    return;
+  }
 
   const result = await ports.brain.respond(brainCtx);
   // The 8s debounce is check-then-act: two inbound messages a few seconds

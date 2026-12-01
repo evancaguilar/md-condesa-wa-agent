@@ -312,6 +312,69 @@ export function deferUntilInText(text: string | null | undefined, msgTs: number)
   return null;
 }
 
+// ---- the lead keeps the next step ("yo confirmo", 2026-12-01) ----------------
+//
+// "Me interesaría más por las 8 pm. Yo confirmo posterior mi asistencia" …
+// "No sería hoy" got "Veo que todavía no has agendado tu día gratuito" two
+// hours later: detectDeferral (pipeline/decline.ts) has no "I'll confirm
+// later" phrasing, and the soft deferral was only read from the lead's LAST
+// burst, so "No sería hoy" hid the earlier "yo confirmo".
+
+const CONFIRM_LATER_PATTERNS: RegExp[] = [
+  // "yo confirmo", "yo te confirmo" — not "yo confirmo que sí", "yo confirmo mi asistencia"
+  /^(?:(?:ok|va|sale|si|bueno|gracias|perfecto|vale) )*yo (?:te |les |le |lo |la )?confirmo\b(?! que\b| mi asistencia\b| la asistencia\b)/,
+  // "confirmo posterior", "te confirmo después / luego / más tarde / en la semana"
+  /\b(?:confirmo|confirmamos|aviso|avisamos) (?:despues|luego|mas tarde|al rato|posterior|posteriormente|mas adelante|en la semana|en unos dias|en un rato)\b/,
+  // "te confirmo mañana" (a pronoun: "confirmo asistencia para mañana" confirms NOW)
+  /\b(?:te|les|le|lo|la) (?:confirmo|confirmamos) manana\b/,
+  // "luego te confirmo", "después les confirmo", "más tarde confirmo"
+  /\b(?:luego|despues|mas tarde|al rato|posteriormente|mas adelante|en cuanto pueda|cuando pueda|cuando sepa) (?:yo )?(?:te |les |le |lo |la )?(?:confirmo|confirmamos|confirmare|confirmaremos)\b/,
+  // future tense is always later: "te confirmaré", "les confirmamos mañana" handled above
+  /\b(?:te |les |le |lo |la )?(?:confirmare|confirmaremos)\b/,
+];
+
+/** Pure. The lead says THEY will confirm later ("yo confirmo", "te confirmo después"). Statements only. */
+export function confirmLaterInText(text: string | null | undefined): boolean {
+  const stated = statementText(text ?? "");
+  return stated
+    .split(". ")
+    .some((c) => {
+      const n = normalizeText(c);
+      return n !== "" && CONFIRM_LATER_PATTERNS.some((re) => re.test(n));
+    });
+}
+
+/** The lead re-engaged after deferring: a question, a booking word, a day or a clock time. */
+const REENGAGE_RE =
+  /\b(?:agend|apart|reserv|inscrib|me late|nos vemos|ahi estare|alli estare|si voy|voy a ir|quiero (?:ir|venir|probar|agendar|la clase|el lugar)|puedo (?:ir|el|hoy|manana)|podemos (?:ir|el))/;
+
+function reengages(body: string): boolean {
+  if (/[?¿]/.test(body)) return true;
+  const n = normalizeText(body);
+  if (!n) return false;
+  if (REENGAGE_RE.test(n)) return true;
+  if (namesClockTime(body)) return true;
+  return daysInText(body).preferred !== null;
+}
+
+/**
+ * Pure. A deferral by the LEAD anywhere in the thread (detectDeferral's
+ * phrasings or "yo confirmo"), still standing: no later message of the lead
+ * re-engages (a question, a booking word, a weekday or a clock time). "No
+ * sería hoy" / "ok gracias" after "yo te confirmo" leave it standing.
+ */
+export function leadDeferralInThread(msgs: readonly ConvoMessage[]): { ts: number; text: string } | null {
+  const sorted = [...msgs].filter((m) => m.direction === "in").sort((a, b) => a.ts - b.ts);
+  let out: { ts: number; text: string } | null = null;
+  for (const m of sorted) {
+    const body = m.body ?? "";
+    if (!body.trim()) continue;
+    if (detectDeferral(body) || confirmLaterInText(body)) out = { ts: m.ts, text: body.slice(0, 160) };
+    else if (out && reengages(body)) out = null;
+  }
+  return out;
+}
+
 // ---- our own last offer -------------------------------------------------------
 
 /** "7 am", "6:00 pm", "a las 4", "13:00" — a concrete clock time in our text. */
