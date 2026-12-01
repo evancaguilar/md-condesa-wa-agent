@@ -242,6 +242,8 @@ import { fetchMediaResponse } from "../services/media.js";
 import { flagOptOutInAirtable } from "../services/lead-sync.js";
 import { parseRule, ruleSummaryEs } from "../services/airtable-rules.js";
 import { assembleOverlay, estimateTokens } from "../brain/overlay.js";
+import { readKbMeta, setSectionMeta } from "../services/kb-meta.js";
+import { applyMetaInput, decorateSections } from "../services/kb-meta-core.js";
 import {
   adTextForMatch,
   firstReplyFor,
@@ -2374,19 +2376,23 @@ async function handleApprovalsHistory(env: Env, url: URL): Promise<Response> {
 // ---- KB ----
 
 async function handleKbGet(env: Env): Promise<Response> {
-  const sections = await listKbSections(env.DB);
+  const [sections, meta] = await Promise.all([listKbSections(env.DB), readKbMeta(env.DB)]);
   return json({
     base: { version: kbBaseVersion(), text: KB },
-    sections,
+    // + endsOn / promo / expired / expiryLabel / stale (services/kb-meta-core.ts)
+    sections: decorateSections(sections, meta, nowSec()),
     overlayTokens: estimateTokens(assembleOverlay(sections)),
   });
 }
 
 async function handleKbCreate(req: Request, env: Env): Promise<Response> {
-  const body = await readJson<{ title?: string; content?: string; sort?: number }>(req);
+  const body = await readJson<{ title?: string; content?: string; sort?: number; endsOn?: unknown; promo?: unknown }>(req);
   const title = (body.title ?? "").trim();
   const content = body.content ?? "";
   if (!title) return json({ error: "title_required" }, 400);
+  // End date / promo audience (kv meta map): validated before anything is written.
+  const metaIn = applyMetaInput(undefined, { endsOn: body.endsOn, promo: body.promo }, { nowSec: nowSec(), enabling: true });
+  if (!metaIn.ok) return json({ error: metaIn.error }, 400);
 
   const sections = await listKbSections(env.DB);
   // Cap check against a synthetic new section (id -1 never collides).
@@ -2408,16 +2414,27 @@ async function handleKbCreate(req: Request, env: Env): Promise<Response> {
     content,
     sort: body.sort,
   });
+  const metaChanged = metaIn.meta.endsOn !== undefined || metaIn.meta.promo !== undefined;
+  if (metaChanged) await setSectionMeta(env.DB, section.id, metaIn.meta);
   await insertKbRevision(env.DB, {
     sectionId: section.id,
     action: "create",
     title: section.title,
     content: section.content,
     prevContent: null,
+    reason: metaChanged ? metaReason(metaIn.meta) : null,
     source: "manual",
   });
   const after = await listKbSections(env.DB);
-  return json({ section, overlayTokens: estimateTokens(assembleOverlay(after)) });
+  return json({
+    section: decorateSections([section], { [String(section.id)]: metaIn.meta }, nowSec())[0],
+    overlayTokens: estimateTokens(assembleOverlay(after)),
+  });
+}
+
+/** Revision note for an end-date / promo change ("Vence el 2026-11-30 · promo: attended"). */
+function metaReason(m: { endsOn?: string; promo?: string }): string {
+  return `Vence el ${m.endsOn ?? "—"} · promo: ${m.promo ?? "no"}`;
 }
 
 async function handleKbUpdate(req: Request, env: Env, id: number): Promise<Response> {
@@ -2429,6 +2446,8 @@ async function handleKbUpdate(req: Request, env: Env, id: number): Promise<Respo
     content?: string;
     sort?: number;
     enabled?: number | boolean;
+    endsOn?: unknown;
+    promo?: unknown;
   }>(req);
 
   const enabled =
@@ -2437,6 +2456,14 @@ async function handleKbUpdate(req: Request, env: Env, id: number): Promise<Respo
       : body.enabled === true || body.enabled === 1
         ? 1
         : 0;
+
+  // End date / promo audience. Switching ON a section whose end date already
+  // passed is refused (ends_on_past) — set a new date or clear it first.
+  const metaMap = await readKbMeta(env.DB);
+  const prevMeta = metaMap[String(id)];
+  const metaTouched = body.endsOn !== undefined || body.promo !== undefined;
+  const metaIn = applyMetaInput(prevMeta, { endsOn: body.endsOn, promo: body.promo }, { nowSec: nowSec(), enabling: enabled === 1 });
+  if (!metaIn.ok) return json({ error: metaIn.error }, 400);
 
   // Cap check against the projected post-update section.
   const sections = await listKbSections(env.DB);
@@ -2458,6 +2485,7 @@ async function handleKbUpdate(req: Request, env: Env, id: number): Promise<Respo
     enabled,
   });
   if (!section) return json({ error: "not_found" }, 404);
+  if (metaTouched) await setSectionMeta(env.DB, id, metaIn.meta);
 
   await insertKbRevision(env.DB, {
     sectionId: id,
@@ -2465,16 +2493,21 @@ async function handleKbUpdate(req: Request, env: Env, id: number): Promise<Respo
     title: section.title,
     content: section.content,
     prevContent: prev.content,
+    reason: metaTouched ? metaReason(metaIn.meta) : null,
     source: "manual",
   });
   const after = await listKbSections(env.DB);
-  return json({ section, overlayTokens: estimateTokens(assembleOverlay(after)) });
+  return json({
+    section: decorateSections([section], { [String(id)]: metaIn.meta }, nowSec())[0],
+    overlayTokens: estimateTokens(assembleOverlay(after)),
+  });
 }
 
 async function handleKbDelete(env: Env, id: number): Promise<Response> {
   const prev = await getKbSection(env.DB, id);
   if (!prev) return json({ error: "not_found" }, 404);
   await deleteKbSection(env.DB, id);
+  await setSectionMeta(env.DB, id, null).catch(() => {});
   await insertKbRevision(env.DB, {
     sectionId: id,
     action: "delete",

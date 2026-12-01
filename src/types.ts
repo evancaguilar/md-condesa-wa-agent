@@ -446,6 +446,13 @@ export interface ConvoContext {
    * cached system blocks, tools and thinking config stay byte-identical.
    */
   bookingRetryInstruction?: string;
+  /**
+   * Lead stage (attended a trial and not enrolled?) + the live promo sections
+   * with their audience, loaded per turn (services/lead-stage.ts
+   * loadOfferContext). Drives the per-turn promo / "already came" lines
+   * (brain/prompt.ts offerLines). Absent ⇒ no such lines.
+   */
+  offer?: import("./services/promo-eligibility.js").OfferContext;
 }
 
 /** Input to AirtablePort.bookTrial (also emitted inside a 'book' BrainResult). */

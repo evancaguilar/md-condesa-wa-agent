@@ -6,9 +6,8 @@
 import type { AirtablePort, BookingFailureNotifier, BrainPort } from "../types.js";
 import { KB } from "../kb.js";
 import { createBrain, type AccrueUsage } from "./claude.js";
-import { assembleOverlay } from "./overlay.js";
 import type { BookingRetryEvent } from "./booking-retry.js";
-import { listKbSections } from "../db/queries-admin.js";
+import { loadLiveOverlay } from "../services/kb-meta.js";
 
 export { createBrain } from "./claude.js";
 export type { BrainDeps, AccrueUsage } from "./claude.js";
@@ -33,8 +32,10 @@ export function createBrainWithKb(deps: {
  * Build the overlay loader for a given D1 binding: reads the live kb_sections
  * and assembles the second cached system block. Injected as `loadOverlay` into
  * createBrainWithKb so overlay edits take effect on the next brain turn without
- * a redeploy. Returns "" when there are no enabled sections.
+ * a redeploy. Returns "" when there are no enabled sections. A section whose
+ * end date (kv `kb_section_meta`, services/kb-meta-core.ts) has passed is
+ * skipped at once, before the cron sweep switches it off.
  */
 export function makeOverlayLoader(db: D1Database): () => Promise<string> {
-  return async () => assembleOverlay(await listKbSections(db));
+  return () => loadLiveOverlay(db, Math.floor(Date.now() / 1000));
 }

@@ -156,6 +156,8 @@ import {
   transcribe,
 } from "../services/media.js";
 import { lookupAdMeta } from "../services/ad-meta.js";
+import { noteCampaignMiss } from "../services/campaign-miss.js";
+import { loadOfferContext } from "../services/lead-stage.js";
 import { attributionFor, decorateBookingLinks } from "../services/booking-link.js";
 import {
   googleClickKey,
@@ -539,6 +541,12 @@ export async function processInbound(
         );
       }
     }
+  }
+  // 3b'. An ad the bot has no campaign for: one owner note per ad per CDMX day
+  // (services/campaign-miss.ts). Off the reply path; nothing changes for the lead.
+  if (msg.referral && matchedCampaign === null) {
+    const referral = msg.referral;
+    ctx.waitUntil(noteCampaignMiss(env.DB, ports.slack, referral, Math.floor(Date.now() / 1000)));
   }
 
   let contact = await getContact(env.DB, msg.phone);
@@ -1138,6 +1146,9 @@ export async function buildBrainContext(
     console.error("[inbound] recordedBooking read failed", phone, err);
   }
 
+  // Lead stage + live promos for the per-turn offer lines (services/lead-stage.ts).
+  const offer = await loadOfferContext(env.DB, fresh, nowSec);
+
   const cdmx = cdmxNow();
   const brainCtx: ConvoContext = {
     phone,
@@ -1156,6 +1167,7 @@ export async function buildBrainContext(
     ...(o.turn?.reschedule ? { reschedule: true } : {}),
     ...(o.turn?.leadCancel ? { leadCancel: o.turn.leadCancel } : {}),
     ...(o.turn?.originAnswer ? { originAnswer: o.turn.originAnswer } : {}),
+    ...(offer ? { offer } : {}),
   };
 
   return { ctx: brainCtx, history };

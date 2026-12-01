@@ -13,6 +13,7 @@ import type { Env, Ports } from "../types.js";
 import { getPendingApprovals } from "../db/queries.js";
 import { makeAirtablePort } from "../services/airtable.js";
 import { runDueFollowups, syncBookings, syncStudents } from "./followups.js";
+import { runKbExpirySweep } from "../services/kb-meta.js";
 import { runBudgetReport } from "./budget.js";
 import { maybeRunEditTuning } from "../services/edit-tuner.js";
 import { runBookingRecon } from "./booking-recon.js";
@@ -209,6 +210,11 @@ export async function runCron(env: Env, _ports: Ports): Promise<void> {
   // Every tick: due followups + approval timeouts. Isolate failures so one
   // subsystem can't starve the others.
   await safe("runDueFollowups", () => runDueFollowups(env, cronDeps));
+  // Dated KB overlay notes (services/kb-meta.ts): 1 kv read per tick; switches
+  // off a note whose end day passed (+ revision + one owner note, once).
+  await safe("kbExpirySweep", () =>
+    runKbExpirySweep(env, { postNote: (t, o) => cronDeps.slack.postNote(t, o), postAlert: (t, o) => alertNote(cronDeps.slack, t, o) }, nowEpoch),
+  );
   // One-shot outage redrive (src/cron/redrive.ts, kv-guarded): leads whose
   // last message went unanswered during the 2026-10-06 D1 outage get a brain
   // draft in Aprobar, a few per tick, review-only.

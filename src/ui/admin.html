@@ -2526,23 +2526,38 @@ function tokenMeterHtml(tok){
     +'<span style="'+(tok>=2000?'color:var(--red);font-weight:700':(tok>=1200?'color:var(--amber);font-weight:700':'color:var(--muted)'))+'">'+tok+' / 2000 tokens</span></div>'
     +'<div class="meter '+cls+'" style="margin-top:6px"><i style="width:'+pct+'%"></i></div></div>';
 }
+// Promo audience (services/kb-meta-core.ts PROMO_AUDIENCES): who the promo is for — code decides per lead.
+var KB_PROMO_OPTS=[["","No es promo"],["all","Promo: para todos"],["attended","Promo: vino a su prueba y no se inscribió"],["new","Promo: aún no ha venido"],["team","Promo: la maneja el equipo"]];
+function kbPromoLabel(v){ for(var i=0;i<KB_PROMO_OPTS.length;i++){ if(KB_PROMO_OPTS[i][0]===v) return KB_PROMO_OPTS[i][1]; } return ""; }
 function kbSectionCard(s){
   var enabled=s.enabled*1===1 || s.enabled===true;
+  var promoSel='<select class="field kb-promo" style="margin-top:4px">'+KB_PROMO_OPTS.map(function(o){
+    return '<option value="'+o[0]+'"'+((s.promo||"")===o[0]?" selected":"")+'>'+esc(o[1])+'</option>';
+  }).join("")+'</select>';
+  var badges=(enabled?'<span class="chip green">Activa</span>':'<span class="chip">Inactiva</span>')
+    +(s.expiryLabel?' <span class="chip '+(s.expired?"red":"blue")+'">'+esc(s.expiryLabel)+'</span>':"")
+    +(s.promo?' <span class="chip gold">'+esc(kbPromoLabel(s.promo))+'</span>':"")
+    +(s.stale?' <span class="chip dim" title="Sin cambios en más de 45 días: revisa que siga siendo cierta">revisar</span>':"");
   return '<div class="card" id="kbs-'+s.id+'" data-id="'+s.id+'">'
     +'<input class="field kb-title" style="margin-top:0;font-weight:700" value="'+esc(s.title)+'">'
     +'<textarea class="field kb-content">'+esc(s.content)+'</textarea>'
+    +'<div class="row" style="flex-wrap:wrap;gap:8px;margin-top:8px;align-items:flex-end">'
+    +'<label class="lab" style="flex:1 1 140px;min-width:0">Vence el (vacío = sin fecha)<input class="field kb-ends" type="date" value="'+esc(s.endsOn||"")+'" style="margin-top:4px"></label>'
+    +'<label class="lab" style="flex:2 1 200px;min-width:0">¿Es promo? ¿Para quién?'+promoSel+'</label>'
+    +'</div>'
     +'<div class="row" style="flex-wrap:wrap;margin-top:10px">'
     +'<button class="btn gold sm kb-save">Guardar</button>'
     +'<button class="btn sm kb-toggle">'+(enabled?"Desactivar":"Activar")+'</button>'
     +'<button class="btn red sm kb-del">Eliminar</button>'
-    +(enabled?'<span class="chip green">Activa</span>':'<span class="chip">Inactiva</span>')
+    +badges
     +'</div></div>';
 }
 function wireKbSection(s){
   var card=el("kbs-"+s.id); if(!card) return;
   var enabled=s.enabled*1===1 || s.enabled===true;
   q(".kb-save",card).onclick=function(){
-    saveKbSection(s.id,{title:q(".kb-title",card).value,content:q(".kb-content",card).value});
+    saveKbSection(s.id,{title:q(".kb-title",card).value,content:q(".kb-content",card).value,
+      endsOn:q(".kb-ends",card).value||null,promo:q(".kb-promo",card).value||null});
   };
   q(".kb-toggle",card).onclick=function(){ saveKbSection(s.id,{enabled:enabled?0:1}); };
   q(".kb-del",card).onclick=function(){
@@ -2552,6 +2567,9 @@ function wireKbSection(s){
 }
 function handleOverlayError(e){
   if(e.data && e.data.error==="overlay_too_large"){ toast("El overlay es demasiado grande (máx 2000 tokens)","err"); return true; }
+  if(e.data && e.data.error==="ends_on_past"){ toast("La fecha de «Vence el» ya pasó: pon una fecha nueva (o bórrala) antes de activarla","err"); return true; }
+  if(e.data && e.data.error==="bad_ends_on"){ toast("Fecha de «Vence el» inválida","err"); return true; }
+  if(e.data && e.data.error==="bad_promo"){ toast("Tipo de promo inválido","err"); return true; }
   return false;
 }
 async function saveKbSection(id,patch){
@@ -2699,7 +2717,8 @@ function proposalCard(p,i,j){
     body='<div class="diff"><span class="del">- '+esc(p.prevTitle||p.title||"(sección)")+'</span></div>';
   } else {
     var nc = p.new_content!=null?p.new_content:p.content;
-    body='<div><b>'+esc(p.title||p.prevTitle||"")+'</b></div>'+lineDiff(p.prevContent,nc);
+    body='<div><b>'+esc(p.title||p.prevTitle||"")+'</b></div>'+lineDiff(p.prevContent,nc)
+      +(p.endsOn?'<div class="muted sm" style="margin-top:6px">Vence el '+esc(p.endsOn)+' (se desactiva sola después de ese día)</div>':"");
   }
   return '<div class="card" id="prop-'+i+'-'+j+'" style="max-width:100%;margin:6px 0">'
     +'<div class="chip gold">'+esc(label)+'</div>'
