@@ -318,7 +318,12 @@ const PART_NARROW: Record<PartOfDay, [number, number]> = {
   afternoon: [13 * 60, 18 * 60 + 59],
   evening: [19 * 60, 23 * 60 - 1],
 };
-const PART_ES: Record<PartOfDay, string> = { morning: "en la mañana", afternoon: "en la tarde", evening: "en la noche" };
+/** The part of day a class start hour belongs to (morning < 12:00 ≤ afternoon < 18:00 ≤ evening). */
+function partOfHour(hhmm: string): PartOfDay {
+  const m = MIN(hhmm);
+  return m < 12 * 60 ? "morning" : m < 18 * 60 ? "afternoon" : "evening";
+}
+const PART_ES: Record<PartOfDay, string> ={ morning: "en la mañana", afternoon: "en la tarde", evening: "en la noche" };
 
 interface ResolvedDay {
   label: string;
@@ -505,12 +510,22 @@ export function validateClaims(claims: readonly ScheduleClaim[], ctx: ClaimLeadC
       // "Solo hay Jiu-Jitsu a las 7" / "solo trabajamos en la mañana".
       if (claim.exclusive && (claim.time || claim.partOfDay)) {
         const others: string[] = [];
-        for (const d of days) {
+        // "Solo trabajamos por la mañana entre semana (7-10 am)": the extractor
+        // returns the range's start hour, no discipline, no part of day. An
+        // exclusive hour with no discipline is about the WHOLE day's hours:
+        // read it as the part of day that hour falls in (2026-12-01).
+        const part: PartOfDay | null =
+          claim.partOfDay ?? (claim.time && claim.disciplines.length === 0 ? partOfHour(claim.time) : null);
+        for (let di = 0; di < days.length; di++) {
+          const d = days[di]!;
           if (d.closed) continue;
-          const rows = d.rows.filter((s) => s.trial !== false && okDenial(s, claim, ctx));
+          const cd = claim.days[di];
+          // Today's classes already over are not "also there" ("hoy solo queda la de las 7 pm").
+          const past = (s: Slot) =>
+            cd?.kind === "date" && cd.ymd === ctx.todayYmd && ctx.nowMin !== undefined && MIN(s.time) <= ctx.nowMin;
+          const rows = d.rows.filter((s) => s.trial !== false && okDenial(s, claim, ctx) && !past(s));
           let extra: Slot[];
-          if (claim.time) {
-            if (claim.disciplines.length === 0) continue;
+          if (claim.time && claim.disciplines.length > 0) {
             extra = rows.filter(
               (s) =>
                 s.time === claim.time &&
@@ -518,7 +533,8 @@ export function validateClaims(claims: readonly ScheduleClaim[], ctx: ClaimLeadC
                 !twinCovered(s, rows, claim.disciplines),
             );
           } else {
-            const [a, b] = PART_WIDE[claim.partOfDay!];
+            if (!part) continue;
+            const [a, b] = PART_WIDE[part];
             extra = rows.filter(
               (s) =>
                 (MIN(s.time) < a || MIN(s.time) > b) &&
@@ -736,6 +752,45 @@ export function claimsRetryInstruction(lang: Language, reply: string, issues: re
   ].join("\n");
 }
 
+/** A copy-guard note without its "⚠️" lead and approver tail ("Verifica antes de aprobar."). */
+function guardNoteForModel(note: string): string {
+  return oneLine(
+    note
+      .replace(/^\s*⚠️\s*/u, "")
+      .replace(/\s*(?:Verifica|Quítalo|Corrige la fecha)\s+antes de aprobar\.?\s*$/u, ""),
+    400,
+  );
+}
+
+/**
+ * Pure. The corrective block for a reply a COPY guard demoted to a ⚠️ draft
+ * (guardUnverifiedSlotClaim / guardFactClaims / guardBookingDateClaim —
+ * 2026-12-01, work package J). Rides in the same per-turn slot as the claims
+ * retry (ConvoContext.claimsCheckInstruction), last in <context>. The guard
+ * may be wrong (a correct reply phrased so a regex misread it), so the model
+ * either fixes the fact or rewrites the reply unambiguously.
+ */
+export function guardRetryInstruction(lang: Language, reply: string, notes: readonly string[]): string {
+  const q = oneLine(reply, 300).replace(/[«»]/g, "");
+  const lines = notes.slice(0, 4).map((n) => `- ${guardNoteForModel(n)}`);
+  if (lang === "en") {
+    return [
+      "<revision_guardia>",
+      `Your previous reply («${q}») was NOT sent: the automatic checker stopped it with this note:`,
+      ...lines,
+      "If the note is right, correct that fact. If your reply was already right, rewrite it so it cannot be misread: one option per sentence, each with its day, hour and discipline together, and no talk of places, spots or capacity. End with send_reply. Do not mention that you corrected anything.",
+      "</revision_guardia>",
+    ].join("\n");
+  }
+  return [
+    "<revision_guardia>",
+    `Tu respuesta anterior («${q}») NO se envió: el revisor automático la detuvo con esta nota:`,
+    ...lines,
+    "Si la nota tiene razón, corrige ese dato. Si tu respuesta ya era correcta, reescríbela para que no se pueda malinterpretar: una opción por oración, cada una con su día, hora y disciplina juntos, y sin hablar de lugares, cupo o disponibilidad. Termina con send_reply. No menciones que corregiste algo.",
+    "</revision_guardia>",
+  ].join("\n");
+}
+
 /** Pure. The ⚠️ reason a draft carries when the claims check could not fix it. */
 export function claimsDraftReason(issues: readonly ClaimIssue[]): string {
   return `⚠️ Horario que no coincide con el calendario real: ${issues.map((i) => oneLine(i.note, 400)).join(" ")} Verifica antes de aprobar.`;
@@ -749,7 +804,11 @@ export type ClaimsCheckEnding =
   | "error"
   | "no_reply"
   | "no_retry" // no budget / human-path reply → ⚠️ draft without a retry
-  | "booking_warned"; // a booking confirmation → confirmationWarning (human path)
+  | "booking_warned" // a booking confirmation → confirmationWarning (human path)
+  // Copy-guard self-correction (guardRetryInstruction), one per turn:
+  | "guard_fixed" // the rewrite passed every guard and replaced the ⚠️ draft
+  | "guard_booked" // the rewrite booked a (validated) class
+  | "guard_held"; // tripped a guard again / timeout / error / no send_reply → original ⚠️ draft
 
 export interface ClaimsCheckEvent {
   phone: string;
@@ -770,12 +829,16 @@ const ENDING_ES: Record<ClaimsCheckEnding, string> = {
   no_reply: "sin send_reply → borrador ⚠️ para humano",
   no_retry: "sin reintento (tiempo/ruta humana) → borrador ⚠️",
   booking_warned: "confirmación de reserva → aviso al aprobador",
+  guard_fixed: "el bot se corrigió solo y pasó los filtros",
+  guard_booked: "el bot se corrigió y agendó una clase válida",
+  guard_held: "sigue detenido → borrador ⚠️ original para humano",
 };
 
-/** Pure. The ONE ops_log line per catch. */
+/** Pure. The ONE ops_log line per catch (claims check or copy-guard self-correction). */
 export function claimsCheckNote(ev: ClaimsCheckEvent): string {
-  const claimed = ev.issues.map((i) => oneLine(i, 220)).join(" | ");
+  const claimed = ev.issues.map((i) => oneLine(i.replace(/^\s*⚠️\s*/u, ""), 220)).join(" | ");
   const sent = ev.sent ? ` Se envió: «${oneLine(ev.sent, 220)}».` : "";
   const tail = ev.detail ? ` (${oneLine(ev.detail, 120)})` : "";
-  return `🕒 Revisión de horarios ${ev.phone}: ${claimed} → ${ENDING_ES[ev.ending]} en ${(ev.ms / 1000).toFixed(1)} s.${sent}${tail}`;
+  const head = ev.ending.startsWith("guard_") ? "🛡️ Autocorrección de guardia" : "🕒 Revisión de horarios";
+  return `${head} ${ev.phone}: ${claimed} → ${ENDING_ES[ev.ending]} en ${(ev.ms / 1000).toFixed(1)} s.${sent}${tail}`;
 }

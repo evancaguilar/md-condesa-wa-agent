@@ -276,6 +276,14 @@ const EXCEPTION_RE = /\b(?:solo|solamente|salvo|excepto|menos|pero|aunque|sin\s+
 /** The sentence itself says the slot takes no trial — a correct warning, not an offer. */
 const NO_TRIAL_RE = /sparring|sin\s+(?:clase\s+de\s+)?prueba|no\s+(?:acepta|aplica|admite|tiene)\s+(?:clase\s+de\s+)?prueba|no\s+se\s+puede\s+agendar/;
 
+/**
+ * A part of the day or an hour (folded text): "por la tarde", "en la noche",
+ * "mañanas", "después de las 10", "a las 6 pm", "7:30", "temprano". A denial
+ * carrying one is limited to that part of the day, not the whole day.
+ */
+const PARTIAL_DAY_RE =
+  /\b(?:por|en|de|a|durante)\s+la\s+(?:manana|tarde|noche)\b|\b(?:mananas|tardes|noches)\b|\btarde-?noche\b|\b(?:despues|antes)\s+de\s+(?:las?\s+)?\d|\ba\s+las?\s+\d|\b\d{1,2}(?::\d{2})?\s*(?:a\.?\s?m\b|p\.?\s?m\b|hrs?\b|horas\b)|\b\d{1,2}:\d{2}\b|\btemprano\b|\bmediodia\b|\bvespertin|\bmatutin|\bnocturn/;
+
 interface DayGroup {
   at: number;
   end: number;
@@ -757,15 +765,37 @@ export function findSlotClaimIssues(
     });
   }
 
-  // "No hay Kids el sábado" — a negative claim the grid contradicts.
-  const NEG = /\bno\s+(?:hay|tenemos|damos|abrimos)\b([^.\n!?]{0,40}?)\b(?:el|los)?\s*(lunes|martes|miercoles|jueves|viernes|sabados?|domingos?)\b/g;
-  for (const m of t.matchAll(NEG)) {
-    const wd = DAY_INDEX[m[2]!];
+  // "No hay Kids el sábado" / "el sábado no hay clases para niños" — a
+  // WHOLE-DAY denial the grid contradicts. A denial limited to a part of the
+  // day or an hour ("No hay clases por la tarde los viernes — solo en la
+  // mañana", "no hay Jiu-Jitsu el martes a las 6") is not a whole-day claim:
+  // it was read as "no adults on Friday" and parked a correct reply (2026-12-01).
+  const NEG_BEFORE = new RegExp(`\\bno\\s+(?:hay|tenemos|damos|abrimos)\\b([^.\\n!?]{0,40}?)\\b(?:el|los)?\\s*${DAY_WORD}\\b`, "g");
+  const NEG_AFTER = new RegExp(`\\b(?:el|los)\\s+${DAY_WORD}\\s+no\\s+(?:hay|tenemos|damos|abrimos)\\b([^.\\n!?]{0,40})`, "g");
+  const negs: { at: number; end: number; wd: number | undefined; mid: string }[] = [];
+  for (const m of t.matchAll(NEG_BEFORE)) negs.push({ at: m.index ?? 0, end: (m.index ?? 0) + m[0].length, wd: DAY_INDEX[m[2]!], mid: m[1] ?? "" });
+  for (const m of t.matchAll(NEG_AFTER)) {
+    const at = m.index ?? 0;
+    if (negs.some((n) => at < n.end && at + m[0].length > n.at)) continue;
+    // The clause ends at the next day word ("el sábado no hay Teens, el domingo…").
+    const mid = (m[2] ?? "").split(new RegExp(`\\b(?:el|los)\\s+${DAY_WORD}\\b`))[0] ?? "";
+    negs.push({ at, end: at + m[0].length, wd: DAY_INDEX[m[1]!], mid });
+  }
+  const seenNeg = new Set<string>();
+  for (const n of negs) {
+    const wd = n.wd;
     if (wd === undefined) continue;
-    const band = groupHint(m[1] ?? "") ?? opts.band;
+    const [, sb] = sentenceBounds(t, n.at);
+    // Rest of the denial's clause after the match, up to a contrast or another day.
+    const rest = (t.slice(n.end, sb).split(/\bpero\b|\bsino\b|\bsi\s+hay\b|\b(?:el|los)\s+(?:lunes|martes|miercoles|jueves|viernes|sabados?|domingos?)\b/)[0] ?? "");
+    if (PARTIAL_DAY_RE.test(n.mid) || PARTIAL_DAY_RE.test(rest)) continue;
+    const band = groupHint(n.mid) ?? opts.band;
     if (band === null) continue;
     const rows = rowsFor(schedule, wd, band);
     if (rows.length === 0) continue;
+    const key = `${wd} ${band}`;
+    if (seenNeg.has(key)) continue;
+    seenNeg.add(key);
     issues.push({
       weekday: wd,
       band,
