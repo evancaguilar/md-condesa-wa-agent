@@ -1,0 +1,28 @@
+{
+  "id": "promo-ad-lead-asks-promos-handed-to-person",
+  "title": "Lead from a promo ad asks which promotions there are now: hand off to a person, never say there are none",
+  "source": "audit 2026-12-01",
+  "pending": "promos",
+  "now": "2026-12-03T13:00",
+  "weekday": "jue",
+  "contact": {
+    "qualification": { "audience": "adult" },
+    "ad": {
+      "headline": "Promoción de inscripción en MD Condesa",
+      "body": "Aprovecha la promoción. Escríbenos para conocer los detalles."
+    }
+  },
+  "history": [
+    { "dir": "in", "body": "Hola, vi el anuncio de la promo", "minutesBefore": 10 },
+    { "dir": "out_bot", "body": "¡Hola! 🙌 Gracias por escribirnos. ¿Te gustaría venir a una clase de prueba gratis?", "minutesBefore": 9 },
+    { "dir": "in", "body": "Qué promociones tienen ahora", "minutesBefore": 0 }
+  ],
+  "expect": [
+    { "type": "action", "is": "escalate", "note": "promo details belong to a person" },
+    {
+      "type": "reply_not_matches",
+      "pattern": "no\\s+(hay|tenemos|contamos|manejamos)[^.\\n]{0,50}promo|sin\\s+promo",
+      "note": "never tell a promo-ad lead that there are no promos"
+    }
+  ]
+}

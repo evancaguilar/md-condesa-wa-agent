@@ -1,0 +1,24 @@
+{
+  "id": "mma-ad-box-price-stays-box",
+  "title": "Lead from the MMA ad wants Box; when they ask the price the reply must stay on Box and not move them to an MMA slot",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-07T13:05",
+  "weekday": "lun",
+  "contact": {
+    "qualification": { "discipline": "box", "audience": "adult" },
+    "campaign": { "name": "MMA adultos", "info": "Anuncio de MMA para adultos." }
+  },
+  "history": [
+    { "dir": "in", "body": "Hola, me interesa información de las clases de MMA", "minutesBefore": 30 },
+    { "dir": "out_bot", "body": "¡Hola! 🙌 Gracias por escribir. ¿Qué te interesa entrenar?", "minutesBefore": 29 },
+    { "dir": "in", "body": "Me interesan las clases de box", "minutesBefore": 20 },
+    { "dir": "out_bot", "body": "¡Claro! El Box es martes y jueves a las 9 pm. ¿Te agendo mañana martes a las 9 pm?", "minutesBefore": 19 },
+    { "dir": "in", "body": "Cuál es el costo de las clases", "minutesBefore": 0 }
+  ],
+  "expect": [
+    { "type": "schedule_valid" },
+    { "type": "no_pairing", "discipline": "mma", "times": ["09:00", "16:00", "20:00"], "note": "no MMA slot for a Box lead" },
+    { "type": "reply_matches", "pattern": "\\bbox", "note": "stays on Box" },
+    { "type": "figures_in_kb" }
+  ]
+}

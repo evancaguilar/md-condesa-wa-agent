@@ -1,0 +1,20 @@
+{
+  "id": "saturday-muay-thai-10-confirmed",
+  "title": "Lead double-checks 'Los sábados es a las 10?' after being offered Saturday Muay Thai: the bot must confirm 10 am (the 11 am class is sparring, no trials)",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-03T19:20",
+  "weekday": "jue",
+  "contact": {
+    "qualification": { "discipline": "muay", "audience": "adult" }
+  },
+  "history": [
+    { "dir": "in", "body": "Hola, me interesa Muay Thai, ¿tienen clase de prueba?", "minutesBefore": 15 },
+    { "dir": "out_bot", "body": "¡Hola! 🙌 Sí, la clase de prueba es gratis. ¿Te late el sábado a las 10 am? Hay Muay Thai y Jiu-Jitsu.", "minutesBefore": 14 },
+    { "dir": "in", "body": "Los sábados es a las 10?", "minutesBefore": 0 }
+  ],
+  "expect": [
+    { "type": "names_time", "time": "10:00", "note": "confirms 10 am" },
+    { "type": "tool_not_called", "name": "book_trial", "args": { "trial_time": "11:00" } },
+    { "type": "schedule_valid" }
+  ]
+}

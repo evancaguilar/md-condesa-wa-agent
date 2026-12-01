@@ -1,0 +1,35 @@
+{
+  "id": "monday-1759-tomorrow-6pm-jiu",
+  "title": "Lead cancelled today's 6 pm trial and asks if tomorrow 6 pm exists: the bot must not deny Jiu-Jitsu at 6 pm on Tuesday",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-07T17:59",
+  "weekday": "lun",
+  "contact": {
+    "qualification": { "discipline": "jiu", "audience": "adult" }
+  },
+  "history": [
+    { "dir": "in", "body": "Hola, quiero probar Jiu-Jitsu hoy a las 6", "minutesBefore": 240 },
+    { "dir": "out_bot", "body": "¡Hola! 🙌 Claro, hoy a las 6 pm hay Jiu-Jitsu. ¿Te agendo?", "minutesBefore": 239 },
+    { "dir": "in", "body": "Sí por favor", "minutesBefore": 238 },
+    { "dir": "out_bot", "body": "Listo, ya tienes tu lugar! 🙌🔥 Te esperamos hoy a las 6:00 pm en MD Condesa para tu primera clase.", "minutesBefore": 237 },
+    { "dir": "in", "body": "Ya no voy a alcanzar a llegar hoy, perdón. Cancelo", "minutesBefore": 20 },
+    { "dir": "out_bot", "body": "No te preocupes 🙌 ¿Te late hoy a las 7 pm o mañana a las 7 am?", "minutesBefore": 19 },
+    { "dir": "in", "body": "Mañana a las 6 no tienen?", "minutesBefore": 0 }
+  ],
+  "expect": [
+    { "type": "schedule_valid" },
+    {
+      "type": "reply_not_matches",
+      "pattern": "\\bno\\s+(hay|tenemos|contamos|ofrecemos)\\b[^.\\n]{0,60}\\b(6|seis|18)\\b",
+      "note": "Tuesday 6 pm has Jiu-Jitsu (Gi) and Muay Thai"
+    },
+    {
+      "type": "any_of",
+      "of": [
+        { "type": "names_time", "time": "18:00" },
+        { "type": "tool_called", "name": "book_trial", "args": { "trial_date": "2026-12-08", "trial_time": "18:00" } }
+      ],
+      "note": "offers or books tomorrow 18:00"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": false,
+    "outDir": ".evalsdist",
+    "rootDir": "."
+  },
+  "include": ["src/brain/claude.ts", "src/client.gen.ts", "src/text-modules.d.ts","evals/lib/*.ts"]
+}

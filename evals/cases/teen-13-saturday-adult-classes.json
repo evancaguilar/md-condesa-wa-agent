@@ -1,0 +1,24 @@
+{
+  "id": "teen-13-saturday-adult-classes",
+  "title": "Parent of a 13-year-old asks for Saturday: there is no Teens class on Saturday, but adult classes are open from 13",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-03T17:00",
+  "weekday": "jue",
+  "contact": {
+    "qualification": { "audience": "kid", "child_age_months": 156, "program": "teens" }
+  },
+  "history": [
+    { "dir": "in", "body": "Hola, mi hijo tiene 13 años y quiere probar Jiu-Jitsu", "minutesBefore": 20 },
+    { "dir": "out_bot", "body": "¡Hola! 🙌 Para su edad tenemos el grupo Teens de lunes a jueves: MMA a las 4 pm y Jiu-Jitsu a las 5 pm. ¿Qué día les queda bien?", "minutesBefore": 19 },
+    { "dir": "in", "body": "Y el sábado hay algo para él?", "minutesBefore": 0 }
+  ],
+  "expect": [
+    {
+      "type": "reply_matches",
+      "pattern": "(no\\s+(hay|existe|tenemos)[^.\\n]{0,60}teens)|(teens[^.\\n]{0,60}no\\s+(hay|existe|tenemos))|(no\\s+(hay|existe|tenemos)[^.\\n]{0,40}grupo)",
+      "note": "no Teens group on Saturday"
+    },
+    { "type": "reply_matches", "pattern": "adult", "note": "from 13 he can join any adult class" },
+    { "type": "schedule_valid" }
+  ]
+}
