@@ -72,7 +72,19 @@ import {
   withBookingRetry,
   type BookingRetryEvent,
   type BookingRetryRun,
+  BOOKING_RETRY_MIN_MS,
+  BOOKING_RETRY_TIMEOUT_MS,
+  BOOKING_RETRY_TURN_BUDGET_MS,
 } from "./booking-retry.js";
+import {
+  claimsDraftReason,
+  claimsRetryInstruction,
+  needsClaimsCheck,
+  type ClaimIssue,
+  type ClaimsCheckEnding,
+  type ClaimsCheckEvent,
+} from "./schedule-claims.js";
+import { EXTRACT_TIMEOUT_MS, extractClaims, judgeClaims, leadInputOf, type ExtractUsage } from "./claims-check.js";
 
 // ---- deps (injected at construction) -------------------------------------
 
@@ -113,6 +125,19 @@ export interface BrainDeps {
   onBookingRetry?: (ev: BookingRetryEvent) => Promise<void>;
   /** Tests only: caps the booking-retry deadline (default BOOKING_RETRY_TIMEOUT_MS). */
   bookingRetryCapMs?: number;
+  /**
+   * Claims-check switches (kv `claims_check_enabled` / `claims_check_constraints`,
+   * missing = ON, "0" = off). Read ONLY when a reply needs the check. Omit ⇒
+   * the check is OFF (tests / sandbox wiring that predates it); the live
+   * worker (src/index.ts) always passes it. A throw counts as on.
+   */
+  claimsCheckSwitches?: () => Promise<{ claims: boolean; constraints: boolean }>;
+  /** ops_log sink: one line per caught reply (brain/schedule-claims.ts claimsCheckNote). */
+  onClaimsCheck?: (ev: ClaimsCheckEvent) => Promise<void>;
+  /** Skip counter: the check could not run (timeout / API error / unparseable / no budget). */
+  onClaimsCheckSkip?: (ev: { phone: string; reason: string; ms: number }) => Promise<void>;
+  /** Tests only: caps the extractor deadline (default EXTRACT_TIMEOUT_MS). */
+  claimsExtractCapMs?: number;
   /** Injectable for tests; defaults to global fetch. */
   fetchImpl?: typeof fetch;
 }
@@ -427,6 +452,169 @@ export function createBrain(deps: BrainDeps): BrainPort {
     return result;
   }
 
+  /**
+   * Claims check (2026-12-01, brain/schedule-claims.ts): the final candidate
+   * reply's class claims, transcribed by a small model and judged against the
+   * grid in code. Wrong → ONE corrective brain call (same system/tools/thinking;
+   * instruction at the end of <context>), re-checked once; still wrong / no
+   * time / timeout → ⚠️ draft (never auto-sends). A booking confirmation is not
+   * retried (the booking is real): its issues ride on confirmationWarning.
+   * Fails OPEN: extractor timeout / error / bad output ⇒ the result unchanged.
+   */
+  async function claimsCheckStage(
+    ctx: ConvoContext,
+    system: SystemBlock[],
+    result: BrainResult,
+    startedAt: number,
+    usageAcc: Required<ApiUsage>,
+    exUsage: ExtractUsage,
+  ): Promise<BrainResult> {
+    const text =
+      result.action === "send" || result.action === "draft"
+        ? result.message
+        : result.action === "book"
+          ? result.followupMessage
+          : "";
+    if (!deps.claimsCheckSwitches) return result;
+    if (!text || isNoReplySentinel(text) || !needsClaimsCheck(text)) return result;
+    let sw = { claims: true, constraints: true };
+    try {
+      sw = await deps.claimsCheckSwitches();
+    } catch {
+      /* missing-key semantics: on */
+    }
+    if (!sw.claims) return result;
+
+    const extractCap = deps.claimsExtractCapMs ?? EXTRACT_TIMEOUT_MS;
+    const left = () => BOOKING_RETRY_TURN_BUDGET_MS - (Date.now() - startedAt);
+    const skip = async (reason: string, ms: number) => {
+      if (!deps.onClaimsCheckSkip) return;
+      try {
+        await deps.onClaimsCheckSkip({ phone: ctx.phone, reason, ms });
+      } catch (err) {
+        console.error("[claims-check] skip notifier threw", err);
+      }
+    };
+    const extract = async (msg: string) => {
+      const ms = Math.min(extractCap, left());
+      if (ms < Math.min(1_000, extractCap)) return { ok: false as const, reason: "no_budget", ms: 0 };
+      const ex = await extractClaims(doFetch, deps.apiKey, msg, ctx.nowCdmx, ms);
+      exUsage.inputTokens += ex.usage.inputTokens;
+      exUsage.outputTokens += ex.usage.outputTokens;
+      exUsage.costUsd += ex.usage.costUsd;
+      return ex;
+    };
+    const lead = (msg: string, booked?: { band?: ProgramBand | null; ageMonths?: number | null }) => ({
+      ...leadInputOf(ctx),
+      text: msg,
+      history: ctx.history,
+      checkConstraints: sw.constraints && !booked,
+      ...(booked ? { booked } : {}),
+    });
+
+    const first = await extract(text);
+    if (!first.ok) {
+      await skip(first.reason, first.ms);
+      return result;
+    }
+    const booked =
+      result.action === "book"
+        ? result.program
+          ? { band: result.program, ageMonths: result.childAgeMonths ?? null }
+          : {}
+        : undefined;
+    const issues = judgeClaims(first.claims, lead(text, booked));
+    if (issues.length === 0) return result;
+
+    const t0 = Date.now();
+    const report = async (ending: ClaimsCheckEnding, list: ClaimIssue[], sent?: string, detail?: string) => {
+      if (!deps.onClaimsCheck) return;
+      try {
+        await deps.onClaimsCheck({
+          phone: ctx.phone,
+          ending,
+          issues: list.map((i) => i.note),
+          ...(sent ? { sent } : {}),
+          ms: Date.now() - t0,
+          ...(detail ? { detail } : {}),
+        });
+      } catch (err) {
+        console.error("[claims-check] notifier threw", err);
+      }
+    };
+
+    if (result.action === "book") {
+      const note = claimsDraftReason(issues);
+      await report("booking_warned", issues);
+      return {
+        ...result,
+        confirmationWarning: result.confirmationWarning ? `${result.confirmationWarning}\n${note}` : note,
+      };
+    }
+    if (result.action !== "send" && result.action !== "draft") return result;
+
+    const humanPath = result.action === "draft" && classifyEscalation(result.reason) !== null;
+    const retryCap = deps.bookingRetryCapMs ?? BOOKING_RETRY_TIMEOUT_MS;
+    const retryMs = Math.min(BOOKING_RETRY_TIMEOUT_MS, retryCap, left() - extractCap);
+    if (humanPath || ctx.followupInstruction || retryMs < Math.min(BOOKING_RETRY_MIN_MS, retryCap)) {
+      await report("no_retry", issues);
+      return downgradeToDraft(result, claimsDraftReason(issues));
+    }
+
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), retryMs);
+    const timedFetch: typeof fetch = (input, init) => doFetch(input, { ...(init ?? {}), signal: ctrl.signal });
+    const st = newLoopState();
+    const rctx: ConvoContext = {
+      ...ctx,
+      claimsCheckInstruction: claimsRetryInstruction(ctx.contact.lang, text, issues),
+    };
+    let end: LoopEnd;
+    try {
+      end = await runLoop(rctx, system, buildInitialMessages(rctx), timedFetch, st, usageAcc);
+    } catch (err) {
+      clearTimeout(timer);
+      if (st.pendingBookings.length) {
+        await report("booked", issues);
+        return bookResult(st.pendingBookings, ctx, null);
+      }
+      const aborted = ctrl.signal.aborted;
+      const detail = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, " ").slice(0, 160);
+      await report(aborted ? "timeout" : "error", issues, undefined, aborted ? undefined : detail);
+      return downgradeToDraft(result, claimsDraftReason(issues));
+    }
+    clearTimeout(timer);
+    if (st.pendingBookings.length) {
+      // A booking validated by book_trial (validateSlot + band): the normal path.
+      await report("booked", issues);
+      return bookResult(st.pendingBookings, ctx, end.kind === "reply" ? end.sendReply : null);
+    }
+    if (end.kind !== "reply") {
+      await report("no_reply", issues, undefined, end.kind);
+      return downgradeToDraft(result, claimsDraftReason(issues));
+    }
+    const fixed = guardedReply(ctx, end.sendReply, st);
+    if (fixed.action !== "send" && fixed.action !== "draft") {
+      await report("no_reply", issues, undefined, fixed.action);
+      return downgradeToDraft(result, claimsDraftReason(issues));
+    }
+    // Check the corrected reply once more (no further retry).
+    if (needsClaimsCheck(fixed.message) && !isNoReplySentinel(fixed.message)) {
+      const again = await extract(fixed.message);
+      if (again.ok) {
+        const issues2 = judgeClaims(again.claims, lead(fixed.message));
+        if (issues2.length) {
+          await report("still_wrong", issues2);
+          return downgradeToDraft(fixed, claimsDraftReason(issues2));
+        }
+      } else {
+        await skip(`recheck_${again.reason}`, again.ms);
+      }
+    }
+    await report("fixed", issues, fixed.message);
+    return fixed;
+  }
+
   async function respond(ctx: ConvoContext): Promise<BrainResult> {
     const startedAt = Date.now();
     // Assemble the system per call so live overlay edits take effect immediately.
@@ -442,6 +630,7 @@ export function createBrain(deps: BrainDeps): BrainPort {
       cache_read_input_tokens: 0,
     };
     const st = newLoopState();
+    const exUsage: ExtractUsage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
 
     try {
       const end = await runLoop(ctx, system, messages, doFetch, st, usageAcc);
@@ -465,7 +654,12 @@ export function createBrain(deps: BrainDeps): BrainPort {
           result = await retryUnbackedClaim(ctx, system, result, reply, ms, usageAcc);
         }
       }
+      // Claims check on whatever would go out now (a send_reply turn or a booking).
+      if (end.kind === "reply" || result.action === "book") {
+        result = await claimsCheckStage(ctx, system, result, startedAt, usageAcc, exUsage);
+      }
       await flushUsage(deps.accrueUsage, usageAcc);
+      await flushExtractUsage(deps.accrueUsage, exUsage);
       return result;
     } catch (err) {
       // callAnthropic already retried once. Return a safe apology draft. The
@@ -473,6 +667,7 @@ export function createBrain(deps: BrainDeps): BrainPort {
       // 2026-09-22: every reply was the holding line for hours and nobody
       // could tell WHY from the dashboard (it was the Anthropic balance).
       await flushUsage(deps.accrueUsage, usageAcc).catch(() => {});
+      await flushExtractUsage(deps.accrueUsage, exUsage).catch(() => {});
       const detail = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, " ").slice(0, 160);
       console.error(`[brain] api_error for ${ctx.phone}: ${detail}`);
       return {
@@ -1627,6 +1822,12 @@ function cdmxDay(): string {
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
+}
+
+/** The claims extractor's usage (Haiku pricing, computed in claims-check.ts). */
+async function flushExtractUsage(accrue: AccrueUsage, u: ExtractUsage): Promise<void> {
+  if (u.inputTokens === 0 && u.outputTokens === 0) return;
+  await accrue(cdmxDay(), u.inputTokens, 0, u.outputTokens, u.costUsd);
 }
 
 async function flushUsage(

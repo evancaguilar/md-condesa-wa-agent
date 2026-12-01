@@ -20,6 +20,7 @@ import { makeAirtablePort } from "./services/airtable.js";
 import { sendText } from "./services/send.js";
 import { makeBookingFailureNotifier } from "./services/booking-alerts.js";
 import { bookingRetryNote } from "./brain/booking-retry.js";
+import { claimsCheckNote } from "./brain/schedule-claims.js";
 import {
   makeSlackPort,
   postNote,
@@ -57,6 +58,34 @@ function makePorts(env: Env): Ports {
         level: ev.ending === "booked" || ev.ending === "asked" ? "info" : "warn",
         meta: { phone: ev.phone, ending: ev.ending, ms: ev.ms },
       }),
+    // Claims check (brain/schedule-claims.ts). Switches: ONE kv batch (two
+    // primary-key reads), only on replies that name times/days/denials.
+    claimsCheckSwitches: async () => {
+      const [a, b] = await env.DB.batch<{ value: string }>([
+        env.DB.prepare(`SELECT value FROM kv WHERE key = 'claims_check_enabled'`),
+        env.DB.prepare(`SELECT value FROM kv WHERE key = 'claims_check_constraints'`),
+      ]);
+      return {
+        claims: a?.results?.[0]?.value !== "0",
+        constraints: b?.results?.[0]?.value !== "0",
+      };
+    },
+    onClaimsCheck: (ev) =>
+      postNote(env, claimsCheckNote(ev), {
+        kind: "claims_check",
+        level: ev.ending === "fixed" || ev.ending === "booked" ? "info" : "warn",
+        meta: { phone: ev.phone, ending: ev.ending, ms: ev.ms },
+      }),
+    // Skip counter: one kv upsert per skipped check (timeout / API error / bad output).
+    onClaimsCheckSkip: async (ev) => {
+      await env.DB.prepare(
+        `INSERT INTO kv(key, value) VALUES(?1, '1')
+         ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`,
+      )
+        .bind(`claims_check_skips:${new Date(Date.now() - 6 * 3600_000).toISOString().slice(0, 10)}`)
+        .run();
+      console.warn(`[claims-check] skipped for ${ev.phone}: ${ev.reason} (${ev.ms} ms)`);
+    },
   });
   const slack = makeSlackPort(env);
 
