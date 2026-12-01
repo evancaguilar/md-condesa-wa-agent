@@ -66,6 +66,7 @@ import {
   WEEKDAY_NAMES_ES,
 } from "./stated-date.js";
 import { cleanDayKeys } from "../services/program-signal.js";
+import { contactForThisTurn } from "../services/chat-truth.js";
 import { CLIENT } from "../client.gen.js";
 import { classifyEscalation } from "../services/slack-timeouts.js";
 import {
@@ -356,18 +357,20 @@ export function createBrain(deps: BrainDeps): BrainPort {
 
   /** A send_reply with no booking this loop, through every copy guard. */
   function guardedReply(ctx: ConvoContext, sendReply: ToolUseContent, st: LoopState): BrainResult {
+    const first = sendResult(sendReply, st.pendingFollowup);
+    // The schedule / fact guards judge the copy against the profile as THIS
+    // turn leaves it (class_for, a child's age, the lead's own "es para mí"),
+    // not the stale stored one.
+    const tctx = turnProfileCtx(ctx, first);
     return guardFactClaims(
       guardMovedBookingClaim(
         guardBookingDateClaim(
-          guardUnverifiedSlotClaim(
-            guardUnbackedBookingClaim(sendResult(sendReply, st.pendingFollowup), ctx.recordedBooking),
-            ctx,
-          ),
+          guardUnverifiedSlotClaim(guardUnbackedBookingClaim(first, ctx.recordedBooking), tctx),
           ctx,
         ),
         ctx,
       ),
-      ctx,
+      tctx,
     );
   }
 
@@ -520,8 +523,9 @@ export function createBrain(deps: BrainDeps): BrainPort {
       exUsage.costUsd += ex.usage.costUsd;
       return ex;
     };
+    const tctx = turnProfileCtx(ctx, result);
     const lead = (msg: string, booked?: { band?: ProgramBand | null; ageMonths?: number | null }) => ({
-      ...leadInputOf(ctx),
+      ...leadInputOf(tctx),
       text: msg,
       history: ctx.history,
       checkConstraints: sw.constraints && !booked,
@@ -1885,6 +1889,18 @@ function cdmxDay(): string {
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
+}
+
+/**
+ * Pure. `ctx` with the contact as this turn leaves it (services/chat-truth.ts
+ * contactForThisTurn): the reply's own profile fields and the lead's
+ * unambiguous adult words applied to the stored qualification. Same object
+ * back when nothing changes.
+ */
+export function turnProfileCtx(ctx: ConvoContext, res: BrainResult): ConvoContext {
+  const update = res.action === "send" || res.action === "draft" ? res.qualUpdate : undefined;
+  const contact = contactForThisTurn(ctx.contact, update, ctx.history, ctx.chatTruth?.profile !== false);
+  return contact === ctx.contact ? ctx : { ...ctx, contact };
 }
 
 /** The claims extractor's usage (Haiku pricing, computed in claims-check.ts). */

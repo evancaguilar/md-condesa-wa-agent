@@ -15,7 +15,7 @@ import { saysAdult } from "../brain/prompt.js";
 import { adultInText } from "../cron/nudge-context.js";
 import { setQualification } from "../db/queries.js";
 import { childAgeMonthsFromText } from "./age-band.js";
-import { programSignalFromText } from "./program-signal.js";
+import { mergeQualUpdate, programSignalFromText } from "./program-signal.js";
 
 // ---- kill switches -----------------------------------------------------------
 
@@ -125,6 +125,34 @@ export function profileUpdateForTurn(
   if (u && (typeof u.child_age_months === "number" || u.child_name)) return u;
   if (leadSaysAdult(leadBodies)) return { ...(u ?? {}), audience: "adult" };
   return u;
+}
+
+/**
+ * Pure. The contact as THIS turn will leave it: the reply's own profile fields
+ * (class_for, child age…) and the lead's unambiguous adult words, applied to
+ * the stored qualification exactly as routeResult will persist them. The
+ * schedule guards judge a reply against this instead of the stale stored
+ * profile — on the very turn the profile flips (adult on a Baby Fight Club ad;
+ * "es para mi hijo de 8" on an adult profile) a correct reply was being
+ * demoted to a ⚠️ draft because its hours "do not exist" for the old band.
+ */
+export function contactForThisTurn<C extends Pick<Contact, "qualification">>(
+  contact: C,
+  update: QualUpdate | undefined,
+  history: readonly Pick<StoredMessage, "direction" | "body">[] | undefined,
+  enabled = true,
+): C {
+  const u = profileUpdateForTurn(update, leadRunBodies(history), enabled);
+  if (!u) return contact;
+  let current: Qualification = {};
+  try {
+    const parsed: unknown = contact.qualification ? JSON.parse(contact.qualification) : {};
+    if (parsed && typeof parsed === "object") current = parsed as Qualification;
+  } catch {
+    /* unreadable stored profile: start from empty */
+  }
+  const merged = mergeQualUpdate(current, u);
+  return merged ? { ...contact, qualification: JSON.stringify(merged) } : contact;
 }
 
 // ---- 2. a declined day the lead now asks about -------------------------------
