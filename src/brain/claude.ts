@@ -680,13 +680,20 @@ export async function callAnthropic(
      *  above effort high, and thinking-disabled on opus risks tool calls
      *  leaking into text — pass adaptive when overriding to opus. */
     model?: string;
+    /** output_config.format (structured outputs) — only sent when provided.
+     *  The nightly auditor passes a json_schema (cron/audit-findings.ts). */
+    outputFormat?: unknown;
   },
 ): Promise<ApiResponse> {
+  const outputConfig = {
+    ...(opts?.effort ? { effort: opts.effort } : {}),
+    ...(opts?.outputFormat ? { format: opts.outputFormat } : {}),
+  };
   const body = JSON.stringify({
     model: opts?.model ?? MODEL,
     max_tokens: maxTokens,
     thinking: opts?.thinking ?? { type: "disabled" },
-    ...(opts?.effort ? { output_config: { effort: opts.effort } } : {}),
+    ...(Object.keys(outputConfig).length ? { output_config: outputConfig } : {}),
     system,
     tools,
     messages,
