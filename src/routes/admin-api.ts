@@ -3364,6 +3364,8 @@ async function handleSandbox(req: Request, env: Env): Promise<Response> {
     accrueUsage: (day, inTok, cachedTok, outTok, cost) =>
       accrueUsage(env.DB, day, inTok, cachedTok, outTok, cost),
     loadOverlay: makeOverlayLoader(env.DB),
+    // The sandbox answers like the live bot: the claims check runs (no log sink).
+    claimsCheckSwitches: async () => ({ claims: true, constraints: true }),
   });
 
   const result = await brain.respond(convoCtx);

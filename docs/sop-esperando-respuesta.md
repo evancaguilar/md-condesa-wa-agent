@@ -58,7 +58,7 @@ Si el asunto se resolvió por otro lado (llamada, en recepción), toca **«☑�
 
 ## Avisos antes de enviar
 
-- **«Revisar antes de enviar»**: si el mensaje trae un horario que no existe o una promo que no le aplica a esa persona, el panel te avisa antes de mandarlo. **Corregir** te regresa al texto; **Enviar de todos modos** lo manda tal cual. Úsalo solo si estás seguro.
+- **«Revisa antes de enviar»**: si el mensaje trae un horario que no existe o una promo que no le aplica a esa persona, el panel te avisa antes de mandarlo. **Corregir** te regresa al texto; **Enviar de todos modos** lo manda tal cual. Úsalo solo si estás seguro.
 - **Fecha vencida**: si un borrador dice «mañana sábado» y ya es sábado, o «hoy a las 11» y ya pasaron las 11, el panel no lo deja aprobar. Corrige el día o la hora y vuelve a enviar.
 
 ## Asistencia a clases de prueba

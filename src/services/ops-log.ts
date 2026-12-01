@@ -38,6 +38,7 @@ export const OPS_KINDS = [
   "optout",
   "panel",
   "post_trial",
+  "presend",
   "redrive",
   "reto",
   "sales_audio",
