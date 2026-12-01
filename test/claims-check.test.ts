@@ -307,9 +307,31 @@ test("constraints: after 6:30 pm offered 9 am → flagged with options that fit;
   assert.deepEqual(mixed, []);
 });
 
+test("constraints: leaves work at 8 pm, offered the 8 pm Jiu-Jitsu → flagged; Box at 9 pm and the weekend fit", () => {
+  const c = cons({ timeRanges: [[20 * 60 + 30, 24 * 60]], label: "que puede después de las 8:30 pm" }); // "salgo a las 8 pm"
+  const bad = constraintIssues(claims(TODAY, raw({ days: ["2026-12-01"], time: "20:00", ds: ["jiu"], q: "hoy a las 8 pm Jiu-Jitsu" })), c, NOON_LEAD);
+  assert.equal(bad.length, 1);
+  // No later Jiu-Jitsu exists, so the options come from the whole adult grid.
+  assert.match(bad[0]!.note, /9:00 pm Boxing/);
+  // A Saturday class is a fine offer for someone whose limit is the work day.
+  const sat = constraintIssues(claims(TODAY, raw({ days: ["2026-12-05"], time: "10:00", ds: ["jiu"] })), c, NOON_LEAD);
+  assert.deepEqual(sat, []);
+  // Box at 9 pm on Tuesday fits as is.
+  assert.deepEqual(constraintIssues(claims(TODAY, raw({ days: ["2026-12-01"], time: "21:00", ds: ["box"] })), c, NOON_LEAD), []);
+});
+
 test("constraints: nothing on the grid fits → the reply is explaining, not flagged", () => {
-  const c = cons({ timeRanges: [[20 * 60 + 30, 24 * 60]] }); // "salgo a las 8 pm" + Jiu-Jitsu only
+  // After 10 pm on weekdays and no weekends: no class exists for that.
+  const c = cons({ timeRanges: [[22 * 60, 24 * 60]], declinedWeekdays: [5, 6] });
   assert.deepEqual(constraintIssues(claims(TODAY, raw({ days: ["2026-12-01"], time: "20:00", ds: ["jiu"] })), c, NOON_LEAD), []);
+});
+
+test("constraints: child leaves school at 4, offered Mini Muay Thai Monday 3:15 pm → flagged with Saturday 1:15 pm", () => {
+  const c = cons({ timeRanges: [[16 * 60 + 30, 24 * 60]], label: "que puede después de las 4:30 pm" });
+  const mini = lead("mini", { nowMin: 12 * 60, ageMonths: 48 });
+  const bad = constraintIssues(claims(TODAY, raw({ days: ["2026-12-07"], time: "15:15", ds: ["muay"], q: "el lunes a las 3:15 pm" })), c, mini);
+  assert.equal(bad.length, 1);
+  assert.match(bad[0]!.note, /1:15 pm/);
 });
 
 test("constraints: «solo lunes» offered Thursday; works at 8 am offered 7+8 back to back", () => {

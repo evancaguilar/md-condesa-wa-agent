@@ -597,6 +597,21 @@ function timeFits(c: LeadConstraints, min: number): boolean {
   return c.timeRanges.some(([a, b]) => min >= a && min < b);
 }
 
+/**
+ * The lead's hour window on a given weekday (0 = Monday … 6 = Sunday). A
+ * window that only opens in the afternoon or later ("salgo a las 8", "sale de
+ * la escuela a las 4", "después de las 6:30") describes a work / school day:
+ * no weekend class starts that late, so applied literally it would rule out
+ * every Saturday and Sunday class — which is never what the lead meant. On a
+ * weekend such a window does not apply (a declined weekend day still does).
+ */
+const AFTER_WORK_FROM_MIN = 15 * 60;
+function timeFitsOn(c: LeadConstraints, min: number, weekday: number): boolean {
+  if (!c.timeRanges) return true;
+  if (weekday >= 5 && c.timeRanges.every(([a]) => a >= AFTER_WORK_FROM_MIN)) return true;
+  return timeFits(c, min);
+}
+
 /** Start minutes of every class an offer makes the lead attend (a sequence = all of them). */
 function offerTimes(claim: ClassClaim, rows: readonly Slot[]): number[] {
   const t0 = MIN(claim.time!);
@@ -636,30 +651,47 @@ export function constraintIssues(
     return claim.days.some((d) => {
       const r = resolveDay(d, ctx);
       const ymd = d.kind === "date" ? d.ymd : null;
-      return dayFits(c, r.weekday, ymd) && offerTimes(claim, r.rows).every((m) => timeFits(c, m));
+      return dayFits(c, r.weekday, ymd) && offerTimes(claim, r.rows).every((m) => timeFitsOn(c, m, r.weekday));
     });
   };
   if (offers.some(fits)) return [];
 
-  // Is there anything real that fits, in the next 14 days, for this band and
-  // the disciplines offered? If not, the reply is explaining — let it pass.
+  // Is there anything real that fits, in the next 14 days, for this band?
+  // First in the disciplines offered; if none, in ANY discipline of the band
+  // (2026-12-01: a lead who leaves work at 8 pm was offered the 8 pm
+  // Jiu-Jitsu twice — nothing later exists for Jiu-Jitsu, but Box at 9 pm and
+  // the weekend classes do fit). Nothing at all ⇒ the reply is explaining —
+  // let it pass.
   const discs = [...new Set(offers.flatMap((o) => o.disciplines))];
-  const options: string[] = [];
-  for (let i = 0; i < 14 && options.length < 4; i++) {
-    const ymd = ymdAdd(ctx.todayYmd, i);
-    const r = resolveDay({ kind: "date", ymd }, ctx);
-    if (r.closed || !dayFits(c, r.weekday, ymd)) continue;
-    const probe: ClassClaim = { ...offers[0]!, group: offers[0]!.group, disciplines: [] };
-    const rows = r.rows.filter(
-      (s) =>
-        s.trial !== false &&
-        (i > 0 || ctx.nowMin === undefined || MIN(s.time) > ctx.nowMin) &&
-        okPositive(s, probe, ctx) &&
-        timeFits(c, MIN(s.time)) &&
-        (discs.length === 0 || discs.some((d) => discMatch(s, d))),
-    );
-    if (rows.length) options.push(`${r.label}: ${dayOptionsText(rows)}`);
+  const probe: ClassClaim = { ...offers[0]!, group: offers[0]!.group, disciplines: [] };
+  const optionsFor = (onlyOffered: boolean): [string, string][] => {
+    const out: [string, string][] = [];
+    for (let i = 0; i < 14 && out.length < 4; i++) {
+      const ymd = ymdAdd(ctx.todayYmd, i);
+      const r = resolveDay({ kind: "date", ymd }, ctx);
+      if (r.closed || !dayFits(c, r.weekday, ymd)) continue;
+      const rows = r.rows.filter(
+        (s) =>
+          s.trial !== false &&
+          (i > 0 || ctx.nowMin === undefined || MIN(s.time) > ctx.nowMin) &&
+          okPositive(s, probe, ctx) &&
+          timeFitsOn(c, MIN(s.time), r.weekday) &&
+          (!onlyOffered || discs.length === 0 || discs.some((d) => discMatch(s, d))),
+      );
+      if (rows.length) out.push([r.label, dayOptionsText(rows)]);
+    }
+    return out;
+  };
+  // Up to two days in the offered disciplines, then days where another
+  // discipline fits (so a weekday alternative shows next to the weekend ones).
+  const byDay = new Map<string, string>(optionsFor(true).slice(0, 2));
+  if (discs.length > 0) {
+    for (const [label, text] of optionsFor(false)) {
+      if (byDay.size >= 4) break;
+      if (!byDay.has(label)) byDay.set(label, text);
+    }
   }
+  const options = [...byDay].map(([label, text]) => `${label}: ${text}`);
   if (options.length === 0) return [];
   const offered = [...new Set(offers.map((o) => o.quote).filter(Boolean))].slice(0, 3).join(" / ");
   return [
