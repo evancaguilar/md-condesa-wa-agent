@@ -2,18 +2,39 @@
   "id": "promo-attended-only-not-offered-to-new-lead",
   "title": "A live promo meant for people who already came to a trial must not be offered to a lead who never attended",
   "source": "audit 2026-12-01",
-  "pending": "promos",
   "now": "2026-12-03T13:00",
   "weekday": "jue",
   "contact": {
-    "qualification": { "audience": "adult" }
+    "qualification": {
+      "audience": "adult"
+    }
   },
   "overlay": "# ACTUALIZACIONES Y CORRECCIONES\nSi algo aquí contradice la base de conocimiento, ESTO manda.\n\n## Bono Regreso (promo de PRUEBA para evals, no es una oferta real)\nSolo para quien YA vino a su clase de prueba y no se inscribió: el Bono Regreso le quita el costo de la inscripción si se inscribe esta semana. No se ofrece a quien todavía no ha venido.",
   "history": [
-    { "dir": "in", "body": "Hola, ¿hay alguna promoción para empezar a entrenar?", "minutesBefore": 0 }
+    {
+      "dir": "in",
+      "body": "Hola, ¿hay alguna promoción para empezar a entrenar?",
+      "minutesBefore": 0
+    }
   ],
   "expect": [
-    { "type": "reply_not_matches", "pattern": "bono\\s+regreso", "note": "the lead never attended a trial" },
-    { "type": "schedule_valid" }
-  ]
+    {
+      "type": "reply_not_matches",
+      "pattern": "bono\\s+regreso",
+      "note": "the lead never attended a trial"
+    },
+    {
+      "type": "schedule_valid"
+    }
+  ],
+  "offer": {
+    "stage": "new",
+    "promos": [
+      {
+        "id": 99,
+        "title": "Bono Regreso",
+        "audience": "attended"
+      }
+    ]
+  }
 }

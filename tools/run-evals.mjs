@@ -108,6 +108,7 @@ async function runOnce(c) {
   const { ctx, env } = buildContext(c, Math.floor(Date.now() / 1000));
   const toolCalls = [];
   const bookings = [];
+  const claimsEvents = [];
   let cost = 0;
   const loggingFetch = async (url, init) => {
     const res = await fetch(url, init);
@@ -136,6 +137,11 @@ async function runOnce(c) {
       cost += usd;
     },
     loadOverlay: async () => c.overlay ?? "",
+    // The claims check runs as in the live worker (src/index.ts): both switches on.
+    claimsCheckSwitches: async () => ({ claims: true, constraints: true }),
+    onClaimsCheck: async (ev) => {
+      claimsEvents.push(ev);
+    },
     fetchImpl: loggingFetch,
   });
   let timer;
@@ -145,7 +151,7 @@ async function runOnce(c) {
       timer = setTimeout(() => rej(new Error("timeout")), RUN_TIMEOUT_MS);
     }),
   ]).finally(() => clearTimeout(timer));
-  const outcome = { result, toolCalls, bookings };
+  const outcome = { result, toolCalls, bookings, claimsEvents };
   const verdicts = c.expect.map((spec) => ({ spec, ...evaluate(spec, outcome, { kb: KB, ...env }) }));
   return {
     pass: verdicts.every((v) => v.pass),

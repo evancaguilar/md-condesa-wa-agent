@@ -43,6 +43,17 @@ export interface EvalCase {
   history: EvalHistoryMessage[];
   /** A real booking the system holds for this lead (kv booking_recorded). */
   recordedBooking?: { trialDate?: string; trialTime?: string };
+  /**
+   * What production derives per turn (services/lead-stage.ts loadOfferContext):
+   * the lead's stage and the live promo sections with their audience. Every
+   * case runs with stage "new" and no promos unless it says otherwise.
+   */
+  offer?: {
+    stage?: "new" | "attended" | "student";
+    /** YYYY-MM-DD of the trial the lead attended. */
+    trialDate?: string;
+    promos?: Array<{ id: number; title: string; audience: "all" | "attended" | "new" | "team" }>;
+  };
   expect: ExpectSpec[];
 }
 
@@ -164,6 +175,14 @@ export function buildContext(c: EvalCase, nowSec: number): BuiltCase {
     ...(lead.campaign ? { campaign: lead.campaign } : {}),
     ...(adRef ? { adRef } : {}),
     ...(recordedBooking ? { recordedBooking } : {}),
+    // As in production (inbound.ts buildBrainContext): always present, both
+    // line switches on.
+    offer: {
+      stage: { stage: c.offer?.stage ?? "new", ...(c.offer?.trialDate ? { trialDate: c.offer.trialDate } : {}) },
+      promos: c.offer?.promos ?? [],
+      promoLines: true,
+      stageLine: true,
+    },
   };
   return {
     ctx,

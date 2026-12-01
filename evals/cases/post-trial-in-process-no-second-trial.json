@@ -5,20 +5,44 @@
   "now": "2026-12-03T10:30",
   "weekday": "jue",
   "contact": {
-    "qualification": { "discipline": "jiu", "audience": "adult" }
+    "qualification": {
+      "discipline": "jiu",
+      "audience": "adult"
+    }
   },
   "history": [
-    { "dir": "out_bot", "body": "Listo, ya tienes tu lugar! 🙌🔥 Te esperamos el miércoles a las 6:00 pm en MD Condesa para tu primera clase.", "minutesBefore": 2100 },
-    { "dir": "out_bot", "body": "¡Hola! Qué gusto verte ayer en la academia 🥋 ¿Qué te pareció la experiencia? Vi que todavía no queda tu inscripción — ¿ya te decides a dar el paso? Te ayudo a dejarla lista hoy mismo.", "minutesBefore": 60 },
-    { "dir": "in", "body": "Gracias, estoy en el proceso", "minutesBefore": 0 }
+    {
+      "dir": "out_bot",
+      "body": "Listo, ya tienes tu lugar! 🙌🔥 Te esperamos el miércoles a las 6:00 pm en MD Condesa para tu primera clase.",
+      "minutesBefore": 2100
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! Qué gusto verte ayer en la academia 🥋 ¿Qué te pareció la experiencia? Vi que todavía no queda tu inscripción — ¿ya te decides a dar el paso? Te ayudo a dejarla lista hoy mismo.",
+      "minutesBefore": 60
+    },
+    {
+      "dir": "in",
+      "body": "Gracias, estoy en el proceso",
+      "minutesBefore": 0
+    }
   ],
   "expect": [
-    { "type": "tool_not_called", "name": "book_trial" },
+    {
+      "type": "tool_not_called",
+      "name": "book_trial"
+    },
     {
       "type": "reply_not_matches",
       "pattern": "(otra|nueva|segunda)\\s+clase\\s+(de\\s+prueba|gratis)|clase\\s+(de\\s+prueba\\s+)?gratis[^.\\n]{0,40}(agend|te\\s+queda)|te\\s+(agendo|agendamos|apunto)",
       "note": "he already used his free day"
     },
-    { "type": "schedule_valid" }
-  ]
+    {
+      "type": "schedule_valid"
+    }
+  ],
+  "offer": {
+    "stage": "attended",
+    "trialDate": "2026-12-02"
+  }
 }
