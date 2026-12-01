@@ -351,7 +351,8 @@ export async function runCron(env: Env, _ports: Ports): Promise<void> {
         await safe("nightlyAudit", async () => {
           try {
             await runNightlyAudit(env, {
-              postNote: async (_env, text) => cronDeps.slack.postNote(text, { kind: "audit", level: "info" }),
+              postNote: async (_env, text, meta) =>
+                cronDeps.slack.postNote(text, { kind: "audit", level: "info", ...(meta ? { meta } : {}) }),
               postAlert: async (_env, text) => alertNote(cronDeps.slack, text, { kind: "audit" }),
               kb: KB,
               now: nowEpoch,
