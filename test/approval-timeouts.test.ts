@@ -43,10 +43,18 @@ function fakeDb(kv: Record<string, string> = {}): D1Database {
           kv[k] = String(binds[1]);
           return { results: [], meta: { changes: 1 } };
         }
+        if (sql.includes("UPDATE kv SET value = CAST(value AS INTEGER) + 1")) {
+          // kvIncrementIfBelow(key, limit): the auto-send daily cap.
+          const k = String(binds[0]);
+          const n = Number(kv[k] ?? 0);
+          if (n >= Number(binds[1])) return { results: [], meta: { changes: 0 } };
+          kv[k] = String(n + 1);
+          return { results: [], meta: { changes: 1 } };
+        }
         if (sql.startsWith("INSERT OR IGNORE INTO kv")) {
           const k = String(binds[0]);
           if (k in kv) return { results: [], meta: { changes: 0 } };
-          kv[k] = String(binds[1]);
+          kv[k] = binds.length > 1 ? String(binds[1]) : "0"; // kvIncrementIfBelow seeds a literal 0
         }
         return { results: [], meta: { changes: 1 } };
       },
@@ -532,9 +540,40 @@ test("runApprovalTimeouts: a CONFIDENT overnight draft (≥ 75 %) sends 15 min l
     assert.deepEqual(log.resolved, [{ id: 42, status: "auto_sent" }]);
     assert.equal(sendLog.sends[0]!.body, row.draft);
   }
-  // 70 % is safe by day but not confident enough for the night: it waits.
+  // 70 % with the night-parity lane OFF (kv night_best_bet = "0"): it waits for 08:00.
   {
     const { queries, log } = makeQueries([row], { lastInboundAt: FRI_7PM - 30 });
+    const { deps, log: sendLog } = makeDeps();
+    await runApprovalTimeouts(envWith(withSureness(70, { night_best_bet: "0" })), queries, { ...deps, now: at });
+    assert.deepEqual(log.resolved, []);
+    assert.equal(sendLog.sends.length, 0);
+  }
+  // 2026-12-01 night parity (lane ON, the default): a plain reply to a lead who
+  // wrote 16 min ago goes out like it would by day.
+  {
+    const { queries, log } = makeQueries([row], { lastInboundAt: FRI_7PM - 30 });
+    const { deps, log: sendLog } = makeDeps();
+    const db = withSureness(70);
+    await runApprovalTimeouts(envWith(db), queries, { ...deps, now: at });
+    assert.deepEqual(log.resolved, [{ id: 42, status: "auto_sent" }]);
+    assert.equal(sendLog.sends.length, 1);
+    // …and it took one of the day's auto-send slots.
+    const day = new Date((at - 6 * 3600) * 1000).toISOString().slice(0, 10);
+    assert.equal(await db.prepare("SELECT value FROM kv WHERE key = ?1").bind(`auto_send_count:${day}`).first<{ value: string }>().then((r) => r?.value), "1");
+  }
+  // The daily auto-send cap is full: it waits for 08:00.
+  {
+    const { queries, log } = makeQueries([row], { lastInboundAt: FRI_7PM - 30 });
+    const { deps, log: sendLog } = makeDeps();
+    const day = new Date((at - 6 * 3600) * 1000).toISOString().slice(0, 10);
+    await runApprovalTimeouts(envWith(withSureness(70, { [`auto_send_count:${day}`]: "100" })), queries, { ...deps, now: at });
+    assert.deepEqual(log.resolved, []);
+    assert.equal(sendLog.sends.length, 0);
+  }
+  // A draft that claims a booking never goes at night.
+  {
+    const booked = approval({ created_at: FRI_7PM, slack_ts: "1700000000.000001", draft: "¡Listo! Ya quedó agendada tu clase 🙌" });
+    const { queries, log } = makeQueries([booked], { lastInboundAt: FRI_7PM - 30 });
     const { deps, log: sendLog } = makeDeps();
     await runApprovalTimeouts(envWith(withSureness(70)), queries, { ...deps, now: at });
     assert.deepEqual(log.resolved, []);

@@ -61,6 +61,7 @@ import {
   type EscalationTaskState,
   type EscalationKind,
   type TimeoutApprovalView,
+  NIGHT_BESTBET_KV,
 } from "./slack-timeouts.js";
 import {
   awaitingReplyKey,
@@ -78,9 +79,11 @@ import { greetingName } from "../cron/display-name.js";
 import { nameParam, tpl } from "./template-params.js";
 import type { BookingCapture, HumanSendSource } from "./booking-claims.js";
 import { autoModeEndLabel, getAutoModeUntil } from "./auto-mode.js";
-import { AUTO_SEND_DAILY_CAP, isAutoSendEnabled } from "./auto-send.js";
+import { AUTO_SEND_DAILY_CAP, isAutoSendEnabled, releaseAutoSendSlot, tryClaimAutoSendSlot } from "./auto-send.js";
+import { claimsBooking } from "./booking-claims.js";
+import { cdmxDateStr } from "../cron/time.js";
 import { claimApproval, getCampaign } from "../db/queries-admin.js";
-import { staleDateIssue, staleDateLabel } from "./stale-dates.js";
+import { lateSendIssue, staleDateLabel } from "./stale-dates.js";
 import { declinedKey, parseDeclineMarker } from "../pipeline/decline.js";
 import type { Proposal } from "./kb-editor.js";
 import { CLIENT } from "../client.gen.js";
@@ -1109,6 +1112,8 @@ export async function runApprovalTimeouts(
   const newestInbound = queries.newestInbound ?? defaultNewestInbound;
   const pending = await queries.getPendingApprovals(env.DB);
   const botEnabled = pending.length > 0 ? await isBotEnabled(env.DB) : true;
+  // Night parity lane (slack-timeouts.ts): missing kv = ON, "0" = off.
+  const nightBestBet = pending.length > 0 ? (await kvGet(env.DB, NIGHT_BESTBET_KV)) !== "0" : false;
   const toEscalate: EscalationLine[] = [];
   let regenerated = 0;
 
@@ -1141,6 +1146,8 @@ export async function runApprovalTimeouts(
         botEnabled,
         optedOut: contact?.status === "opted_out",
         overrideActive: !!contact?.human_override_until && contact.human_override_until > now,
+        nightBestBet,
+        bookingClaim: !!a.draft && claimsBooking(a.draft),
       };
       // The rest only matters once the row can come due (min wait), so young
       // rows cost no extra reads.
@@ -1191,8 +1198,10 @@ export async function runApprovalTimeouts(
       }
       // Stale relative dates: a late send re-reads hoy / mañana / clock times.
       let staleLabel: string | null = null;
-      if (decision.kind === "bestbet" && now - a.created_at >= policy.staleCheckAfterSec) {
-        const issue = staleDateIssue(a.draft, a.created_at, now);
+      // Every age (2026-12-01): a night best-bet goes out 15 min after the
+      // draft, under the 20-min threshold, and can still cross midnight.
+      if (decision.kind === "bestbet") {
+        const issue = lateSendIssue(a.draft, a.created_at, now, policy.staleCheckAfterSec);
         if (issue) {
           staleLabel = staleDateLabel(issue);
           decision = { kind: "regenerate", id: a.id, phone: a.phone, why: "no_answer" };
@@ -1245,12 +1254,21 @@ export async function runApprovalTimeouts(
           await markDiscardedCard(env, a);
         }
       } else if (decision.kind === "bestbet") {
+        // Night lane: one of the day's auto-send slots first (the same cap as
+        // the instant lane). No room ⇒ the draft waits for 08:00 as before.
+        const night = decision.night === true;
+        const day = cdmxDateStr(now);
+        if (night && !(await tryClaimAutoSendSlot(env.DB, day))) continue;
         // Claim FIRST (atomic, pending-only) so a human tapping Aprobar in the
         // same second wins and the lead never gets the draft twice.
-        if (!(await queries.claimApproval(env.DB, a.id, "auto_sent", a.draft))) continue;
+        if (!(await queries.claimApproval(env.DB, a.id, "auto_sent", a.draft))) {
+          if (night) await releaseAutoSendSlot(env.DB, day);
+          continue;
+        }
         try {
           await deps.sendText(env, a.phone, a.draft);
         } catch (err) {
+          if (night) await releaseAutoSendSlot(env.DB, day).catch(() => {});
           if (err instanceof WindowClosedError) {
             // decideTimeout checked the window, but it can close in between.
             await resolveApproval(env.DB, a.id, "expired");

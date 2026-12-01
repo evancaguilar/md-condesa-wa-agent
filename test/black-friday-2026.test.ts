@@ -84,6 +84,7 @@ test("Black Friday: a hand-off tap answered only by the ack is still waiting", (
   // A staff reply does.
   const staff = { wamid: "w4", direction: "out_human", body: "Te paso las promos", ts: 130, meta: null };
   assert.equal(judgeTail([staff, ack, tap], holding).kind, "answered");
-  // Without the ack texts the old behavior (answered) shows the bug.
-  assert.equal(judgeTail([ack, tap], holdingTexts()).kind, "answered");
+  // 2026-12-01: even without the ack list the ack reads as a promise that a
+  // person writes (promisesHumanContact), so it stays a placeholder.
+  assert.equal(judgeTail([ack, tap], holdingTexts()).kind, "waiting");
 });

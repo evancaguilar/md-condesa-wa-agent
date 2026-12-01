@@ -961,6 +961,7 @@ async function openChat(phone){
     +'<div id="trialCancelWrap"></div>'
     +'<div id="actsBackdrop"></div>'
     +'<div class="row convoacts" id="convoActions"></div>'
+    +'<div id="aiWarn" class="hidden" style="margin-top:8px;flex:none;padding:8px 10px;border-left:3px solid var(--gold);border-radius:8px;background:rgba(212,175,55,.08)"></div>'
     +'<div class="composer" id="chatComposer">'
     +'<button class="btn only-m" id="chatPlus" title="Adjuntar, grabar o programar" aria-label="Adjuntar, grabar o programar">＋</button>'
     +'<div class="ctools" id="chatTools">'
@@ -969,6 +970,7 @@ async function openChat(phone){
     +'<button class="btn ic" id="chatCam" data-tl="Video" title="Grabar video">🎥</button>'
     +(savedVideoList().length && chanOf(phone)==="wa"?'<button class="btn ic" id="chatVid" data-tl="Guardados" title="Enviar un video guardado">📹</button>':'')
     +'<button class="btn" id="chatLater" data-tl="Programar" title="Programar envío">⏰</button>'
+    +'<button class="btn" id="chatAi" data-tl="IA" title="Pedirle a la IA que escriba el mensaje (tú lo revisas y lo envías)">✨<span class="hide-m"> IA</span></button>'
     +'</div>'
     +'<input type="file" id="chatFile" accept="image/jpeg,image/png,image/webp,video/mp4,application/pdf" style="display:none">'
     +'<input type="file" id="chatCamFile" accept="video/*" capture="user" style="display:none">'
@@ -988,6 +990,12 @@ async function openChat(phone){
     +'<input type="datetime-local" class="field" id="laterAt" style="margin-top:6px">'
     +'<button class="btn gold sm" id="laterGo" style="margin-top:6px">Programar</button>'
     +'<div class="muted sm" style="margin-top:4px">Se envía el texto del recuadro. Se cancela solo si el lead escribe antes, y necesita la ventana de 24h abierta a esa hora.</div>'
+    +'</div>'
+    +'<div class="editbox hidden" id="aiBox" style="margin-top:8px;flex:none">'
+    +'<div class="muted sm" style="margin-bottom:6px">✨ La IA escribe el mensaje en el recuadro; tú lo revisas y lo envías. No envía nada sola.</div>'
+    +'<textarea class="field" id="aiInstr" rows="2" maxlength="600" placeholder="¿Qué quieres decirle? (opcional)"></textarea>'
+    +'<div class="row" style="margin-top:6px;gap:6px"><button class="btn gold sm" id="aiGo">Escribir</button>'
+    +'<button class="btn sm" id="aiClose">Cerrar</button></div>'
     +'</div>'
     +'<div class="windowhint hidden" id="windowHint">Ventana de 24h cerrada — se reabre cuando el lead escriba.</div>'
     +'</div>';
@@ -1039,6 +1047,9 @@ async function openChat(phone){
   qa("#vidBox [data-vid]").forEach(function(b){ b.onclick=function(){ chatSendSavedVideo(b); }; });
   el("chatLater").onclick=function(){ el("laterBox").classList.toggle("hidden"); };
   el("laterGo").onclick=scheduleChatMsg;
+  el("chatAi").onclick=function(){ var b=el("aiBox"); if(b && !b.classList.contains("hidden")) b.classList.add("hidden"); else openAiBox(); };
+  el("aiGo").onclick=runAiDraft;
+  el("aiClose").onclick=function(){ el("aiBox").classList.add("hidden"); };
   qa("#laterBox [data-later]").forEach(function(b){
     b.onclick=function(){
       var inp=el("laterAt");
@@ -1052,6 +1063,40 @@ async function openChat(phone){
     }
   });
   await detailTick(true);
+  // «✨ Responder con IA» from Aprobar → Esperando respuesta: open with the box up.
+  if(aiOpenFor && String(phone).replace(/\D/g,"")===aiOpenFor && chatState.phone===phone){ aiOpenFor=null; openAiBox(); }
+}
+// ---------- ✨ IA: the AI writes the message, a person reviews and sends ----------
+var aiOpenFor=null;
+function openAiBox(){
+  var b=el("aiBox"); if(!b) return;
+  b.classList.remove("hidden");
+  var i=el("aiInstr"); if(i){ try{ i.focus(); }catch(e){} }
+}
+async function runAiDraft(){
+  var phone=chatState.phone; if(!phone || chatState.aiBusy) return; // a second click while one runs does nothing
+  var go=el("aiGo"), instr=el("aiInstr"), warn=el("aiWarn");
+  chatState.aiBusy=true;
+  if(go){ go.disabled=true; go.innerHTML='<span class="spin"></span> Escribiendo…'; }
+  if(warn){ warn.classList.add("hidden"); warn.innerHTML=""; }
+  var r=null;
+  try{
+    r=await api("/conversations/"+encodeURIComponent(phone)+"/ai-draft",{method:"POST",body:{instruction:instr?instr.value:""}});
+  }catch(e){
+    var msg=(e.data && e.data.error) ? e.data.error : (e.status===429 ? "Límite de borradores por hora" : "No se pudo escribir el borrador");
+    toast(msg,"err");
+  }
+  chatState.aiBusy=false;
+  if(go){ go.disabled=false; go.textContent="Escribir"; }
+  if(!r || !r.ok || chatState.phone!==phone) return;
+  var ta=el("chatTa");
+  if(ta){ ta.value=r.draft||""; growTa(ta); try{ ta.focus(); }catch(e){} }
+  var ws=r.warnings||[];
+  if(warn && ws.length){
+    warn.innerHTML='<div class="sm" style="font-weight:700;margin-bottom:4px">Revisa antes de enviar:</div>'+ws.map(function(w){ return '<div class="sm" style="white-space:pre-wrap">'+esc(w)+'</div>'; }).join("");
+    warn.classList.remove("hidden");
+  }
+  var b=el("aiBox"); if(b) b.classList.add("hidden");
 }
 async function detailTick(full){
   var phone=chatState.phone; if(!phone) return;
@@ -1551,6 +1596,7 @@ async function sendChatMsg(){
     return;
   }
   ta.value=""; growTa(ta);
+  if(el("aiWarn")){ el("aiWarn").classList.add("hidden"); el("aiWarn").innerHTML=""; }
   if(r && r.message){ appendMessages([r.message], true); }
   renderChatHeader(); // paused state changed (takeover)
   loadChats();
@@ -2287,6 +2333,7 @@ async function resolveOwed(it,kind,text){
   else if(st==="window_closed"){ toast("Ventana de 24h cerrada: usa el otro WhatsApp","err"); owedAt=0; loadOwed(); }
   else if(st==="opted_out"){ toast("El lead está dado de baja","err"); removeOwedCard(it.id); }
   else if(st==="empty_draft"){ toast("No hay borrador: usa Responder","err"); }
+  else if(st==="stale_date"){ toast("El texto dice hoy/mañana o una hora que ya no aplica: corrige el día/hora y envía","err"); }
   else toast("No se pudo enviar","err");
 }
 async function markOwedDone(it){
@@ -2329,20 +2376,30 @@ async function loadWaiting(){
   waitKey=key;
   if(!items.length){ box.innerHTML=""; return; }
   box.innerHTML='<h2 style="margin:22px 0 4px">💬 Esperando respuesta <span class="muted sm">('+items.length+')</span></h2>'
-    +'<div class="muted sm" style="margin-bottom:10px">El lead escribió último y nadie le ha contestado (≥ 20 min). Ábrelo y contesta, o marca «Ya lo atendí» si ya se resolvió por fuera o no hace falta respuesta.</div>'
+    +'<div class="muted sm" style="margin-bottom:10px">El lead escribió último y nadie le ha contestado (≥ 20 min). Primero dinero, quejas y promesas de contacto; luego por tiempo de espera. Contesta (✨ Responder con IA te escribe el borrador) o marca «Ya lo atendí» si ya se resolvió por fuera.</div>'
     +items.map(waitCard).join("");
   items.forEach(function(it,i){ wireWaitCard(it,i); });
 }
+// Priority (services/unanswered-priority.ts): the server already sorts by class, then wait.
+var WAIT_PRIO={
+  dinero:{chip:'<span class="chip red">💸 Dinero</span>',color:"var(--red)"},
+  queja:{chip:'<span class="chip red">😠 Queja</span>',color:"var(--red)"},
+  promesa:{chip:'<span class="chip amber">🤝 Prometimos contacto</span>',color:"var(--amber)"},
+  alumno:{chip:'<span class="chip gold">🎓 Alumno</span>',color:"var(--blue)"}
+};
 function waitCard(it,i){
   var chips=(it.reasons||[]).map(function(r){ var f=WAIT_REASON[r.code]; return f?f(r):""; }).join("");
   if(!chips) chips='<span class="chip dim">Sin respuesta del bot</span>';
-  return '<div class="card" id="wait-'+i+'" style="border-left:3px solid var(--blue)">'
+  var pr=WAIT_PRIO[it.priority]||null;
+  return '<div class="card" id="wait-'+i+'" style="border-left:3px solid '+(pr?pr.color:"var(--blue)")+'">'
     +'<div class="between"><div style="font-weight:700">'+esc(nameOr(it.name,it.phone))+' '+chanChip(it.phone)+'</div>'
     +'<div class="muted sm">espera '+esc(waitedFor(it.since))+'</div></div>'
     +'<div class="muted sm">'+esc(fmtPhone(it.phone))+'</div>'
-    +'<div class="chips" style="margin-top:6px">'+chips+'</div>'
+    +'<div class="chips" style="margin-top:6px">'+(pr?pr.chip:"")+chips+'</div>'
+    +(it.priorityWhy?'<div class="sm" style="margin-top:6px">'+esc(it.priorityWhy)+'</div>':'')
     +'<div class="bub in" style="max-width:100%;margin:8px 0 10px">'+esc(it.lastBody||"")+'</div>'
     +'<div class="row acts" style="flex-wrap:wrap">'
+    +'<button class="btn gold sm" data-w="ai">✨ Responder con IA</button>'
     +'<button class="btn sm" data-w="chat">💬 Ver chat</button>'
     +'<button class="btn gold sm" data-w="done">☑️ Ya lo atendí</button></div>'
     +'</div>';
@@ -2353,6 +2410,7 @@ function wireWaitCard(it,i){
     var a=b.getAttribute("data-w");
     b.onclick=function(){
       if(a==="chat"){ location.hash="#chats/"+String(it.phone||"").replace(/\D/g,""); }
+      else if(a==="ai"){ aiOpenFor=String(it.phone||"").replace(/\D/g,""); location.hash="#chats/"+aiOpenFor; }
       else if(a==="done") markWaitDone(it,card);
     };
   });
@@ -2395,6 +2453,7 @@ async function resolveAppr(id,kind,text){
   }else if(st==="not_pending"){ toast("Ya resuelta (probablemente desde Slack)"); removeCard(id); }
   else if(st==="window_closed"){ toast("Ventana de 24h cerrada","err"); removeCard(id); }
   else if(st==="empty_draft"){ toast("No hay borrador: usa Responder","err"); }
+  else if(st==="stale_date"){ toast("El texto dice hoy/mañana o una hora que ya no aplica: corrige el día/hora y envía","err"); }
   else toast("No se pudo procesar","err");
 }
 

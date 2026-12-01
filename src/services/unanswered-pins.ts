@@ -11,6 +11,7 @@
 // Pure; the route (admin-api.ts) does the point reads.
 
 import type { UnansweredItem } from "./unanswered.js";
+import { comparePriority } from "./unanswered-priority.js";
 
 export const UNANSWERED_PINS_KEY = "unanswered_pins";
 /** Pins kept at once (each costs three point reads per panel poll). */
@@ -82,7 +83,7 @@ export function pinIsLive(f: PinFacts): boolean {
 /**
  * Pure. The rule-based list plus the live pins: a pinned chat already listed
  * only gains the `pinned` reason; the rest are appended as their own rows.
- * Newest last-message first, like the rule-based list.
+ * Same order as the rule-based list: class, then longest wait.
  */
 export function mergePinned(items: readonly UnansweredItem[], pinned: readonly PinFacts[]): UnansweredItem[] {
   const live = pinned.filter(pinIsLive);
@@ -104,8 +105,10 @@ export function mergePinned(items: readonly UnansweredItem[], pinned: readonly P
       lastTs: m.ts,
       since: m.ts,
       reasons: [{ code: "pinned", note: f.pin.note }],
+      priority: "normal",
+      priorityWhy: "",
     });
   }
-  out.sort((a, b) => b.lastTs - a.lastTs || (a.phone < b.phone ? -1 : 1));
+  out.sort(comparePriority);
   return out;
 }

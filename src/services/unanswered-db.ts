@@ -10,25 +10,41 @@
 //   2. for chats not answered in (1): the last UNANSWERED_TAIL_LIMIT messages
 //      (idx_messages_phone_ts, json_each of the phones);
 //   3. newest approval + "any pending" per waiting phone (idx_pending_approvals_phone);
-//   4. «Ya lo atendí» / «Sin responder» done markers (kv primary key);
+//   4. «Ya lo atendí» / «Sin responder» done markers + the priority facts
+//      (hand-off marker, decline stop, the approval's reason kind) — one kv
+//      primary-key IN query, ≤ 4 rows per waiting chat;
 //   5. bot_enabled (one kv row).
 // The panel shares ONE kv-cached result for UNANSWERED_CACHE_TTL_SEC across
-// every open browser; the cron reuses it when fresh and otherwise computes a
-// 24 h list (smaller scan) for the Slack reminder.
+// every open browser; the cron reuses it when fresh and otherwise computes the
+// same 7-day list and writes it back to the shared cache (2026-12-01: urgent
+// chats repeat past 24 h and the twice-daily digest covers the whole list).
 
 import type { Env } from "../types.js";
-import { isBotEnabled, kvGet, kvSet } from "../db/queries.js";
+import { isBotEnabled, kvGet, kvSet, kvSetIfAbsent } from "../db/queries.js";
 import { CLIENT } from "../client.gen.js";
 import { handoffAckTexts } from "../pipeline/promo-button.js";
+import { cdmxDateStr } from "../cron/time.js";
+import { handoffKey, parseHandoffMarker } from "../pipeline/handoff.js";
+import { declinedKey, parseDeclineMarker } from "../pipeline/decline.js";
+import { reasonKindKey } from "./approvals.js";
+import { classifyPriority } from "./unanswered-priority.js";
 import {
   isInOwedList,
+  digestItems,
+  digestSlotAt,
+  digestText,
   dueForReminder,
   holdingTexts,
   inReminderWindow,
   judgeTail,
+  ownerAlertBatch,
+  ownerAlertText,
   parseCache,
   reminderText,
   selectUnanswered,
+  teamReminderBatch,
+  unansweredAlertKey,
+  unansweredDigestKey,
   unansweredDoneKey,
   unansweredPingKey,
   UNANSWERED_CACHE_KEY,
@@ -36,7 +52,6 @@ import {
   UNANSWERED_CANDIDATE_LIMIT,
   UNANSWERED_CRON_CACHE_TTL_SEC,
   UNANSWERED_MAX_AGE_SEC,
-  UNANSWERED_SLACK_LOOKBACK_SEC,
   UNANSWERED_TAIL_LIMIT,
   type CandidateFacts,
   type TailMsg,
@@ -55,6 +70,11 @@ interface ContactRow {
   body: string | null;
   ts: number | null;
   meta: string | null;
+}
+
+/** Promo hand-off acks: "en un momento te escribe alguien del equipo" = a promise. */
+function promoAckSet(): Set<string> {
+  return new Set(handoffAckTexts().map((t) => t.trim()));
 }
 
 function holdingSet(): Set<string> {
@@ -156,16 +176,21 @@ export async function computeUnanswered(
     .all<{ phone: string; id: number | null; status: string | null; created_at: number | null; has_pending: number }>();
   const appr = new Map((apprRows ?? []).map((a) => [a.phone, a]));
 
-  // (4) «Ya lo atendí» markers for these inbounds.
+  // (4) «Ya lo atendí» markers for these inbounds + the priority facts.
   const keys: string[] = [];
   for (const w of waiting) {
-    if (w.verdict.kind === "waiting") keys.push(unansweredDoneKey(w.phone, w.verdict.last.wamid));
+    if (w.verdict.kind !== "waiting") continue;
+    keys.push(unansweredDoneKey(w.phone, w.verdict.last.wamid), handoffKey(w.phone), declinedKey(w.phone));
+    const a = appr.get(w.phone);
+    if (a && a.id !== null) keys.push(reasonKindKey(a.id));
   }
   const { results: kvRows } = await db
-    .prepare(`SELECT key FROM kv WHERE key IN (SELECT value FROM json_each(?1))`)
+    .prepare(`SELECT key, value FROM kv WHERE key IN (SELECT value FROM json_each(?1))`)
     .bind(JSON.stringify(keys))
-    .all<{ key: string }>();
-  const set = new Set((kvRows ?? []).map((k) => k.key));
+    .all<{ key: string; value: string }>();
+  const kvMap = new Map((kvRows ?? []).map((k) => [k.key, k.value]));
+  const set = new Set(kvMap.keys());
+  const promoAcks = promoAckSet();
 
   // (5)
   const botEnabled = await isBotEnabled(db);
@@ -183,7 +208,26 @@ export async function computeUnanswered(
     // for THIS silence expired ⇒ the chat is listed there (or someone already
     // tapped its «Ya lo atendí») — never twice.
     const inOwed = isInOwedList(latest, w.verdict.since, now);
+    // Priority (unanswered-priority.ts): the walk's streak and placeholders,
+    // the newest human message in the tail, the markers read in (4).
+    const tail = tails.get(w.phone) ?? [];
+    const human = tail.find((m) => m.direction === "out_human" || m.direction === "out_human_echo");
+    const decl = parseDeclineMarker(kvMap.get(declinedKey(w.phone)));
+    const complaintOnRecord =
+      (decl?.source === "complaint" && now - decl.ts <= UNANSWERED_MAX_AGE_SEC) ||
+      (!!latest && latest.createdAt >= w.verdict.since - 60 && kvMap.get(reasonKindKey(latest.id)) === "complaint");
+    const priority = classifyPriority({
+      inbound: w.verdict.streak ?? [w.verdict.last],
+      placeholders: w.verdict.placeholders ?? [],
+      lastHumanTs: human ? human.ts : null,
+      status: c.status,
+      handoff: parseHandoffMarker(kvMap.get(handoffKey(w.phone))),
+      complaintOnRecord,
+      promoAcks,
+      now,
+    });
     facts.push({
+      priority,
       phone: w.phone,
       name: c.name,
       status: c.status,
@@ -236,35 +280,96 @@ export async function markUnansweredDone(
 
 export interface ReminderDeps {
   postTask(text: string): Promise<void>;
+  /** #evan-alerts (owner). Absent ⇒ no owner alerts / digest copy there. */
+  postAlert?(text: string): Promise<void>;
   panelUrl: string;
   chatUrl(phone: string): string | null;
 }
 
+/** The cron's list: the shared cache when fresh enough, else the 7-day computation written back to it. */
+async function listForCron(db: D1Database, now: number): Promise<UnansweredItem[]> {
+  const cached = parseCache(await kvGet(db, UNANSWERED_CACHE_KEY), now, UNANSWERED_CRON_CACHE_TTL_SEC, UNANSWERED_MAX_AGE_SEC);
+  if (cached) return cached.items;
+  const items = await computeUnanswered(db, now, UNANSWERED_MAX_AGE_SEC);
+  const fresh: UnansweredCache = { at: now, maxAgeSec: UNANSWERED_MAX_AGE_SEC, items };
+  await kvSet(db, UNANSWERED_CACHE_KEY, JSON.stringify(fresh));
+  return items;
+}
+
+async function readMarkers(db: D1Database, keys: string[]): Promise<Map<string, number>> {
+  if (!keys.length) return new Map();
+  const { results } = await db
+    .prepare(`SELECT key, value FROM kv WHERE key IN (SELECT value FROM json_each(?1))`)
+    .bind(JSON.stringify(keys))
+    .all<{ key: string; value: string }>();
+  const out = new Map<string, number>();
+  for (const r of results ?? []) {
+    const n = Number(r.value);
+    // Pre-2026-12-01 ping markers hold the epoch too; garbage = "long ago".
+    out.set(r.key, Number.isFinite(n) ? n : 0);
+  }
+  return out;
+}
+
+async function writeMarkers(db: D1Database, keys: string[], now: number): Promise<void> {
+  if (!keys.length) return;
+  await db
+    .prepare(`INSERT OR REPLACE INTO kv(key, value) SELECT value, ?2 FROM json_each(?1)`)
+    .bind(JSON.stringify(keys), String(now))
+    .run();
+}
+
 /**
- * Cron: ONE aggregated #wa-leads message per tick listing chats that newly
- * crossed 60 min of waiting, inside 08:00–21:30 CDMX; each inbound at most
- * once (kv unansweredPingKey, written AFTER the post so a failed post retries).
- * Returns how many chats it listed.
+ * Cron, inside 08:00–21:30 CDMX, one pass over the shared list:
+ *  1. #wa-leads: ONE aggregated message listing chats that crossed 60 min —
+ *     normal chats once per message (kv unansweredPingKey), dinero / queja /
+ *     promesa again every 2 h until answered or «Ya lo atendí»;
+ *  2. #evan-alerts: ONE line listing the dinero / queja / promesa chats that
+ *     waited ≥ 30 min, repeated every 2 h (kv unansweredAlertKey per silence);
+ *  3. twice a day (slot opening 08:05 and 15:00), ONE digest of every chat
+ *     that waited > 4 staffed hours, to #evan-alerts AND #wa-leads (owner
+ *     request 2026-12-01); kv unansweredDigestKey per day + slot is claimed
+ *     before posting so no tick can double-post; nothing when the list is empty.
+ * Markers are written AFTER a post (a failed post retries next tick), except
+ * the digest's claim. No @here anywhere. Returns how many chats #wa-leads listed.
  */
 export async function runUnansweredReminder(env: Env, deps: ReminderDeps, now: number): Promise<number> {
   if (!inReminderWindow(now)) return 0;
   const db = env.DB;
-  const cached = parseCache(await kvGet(db, UNANSWERED_CACHE_KEY), now, UNANSWERED_CRON_CACHE_TTL_SEC, UNANSWERED_SLACK_LOOKBACK_SEC);
-  const items = cached ? cached.items : await computeUnanswered(db, now, UNANSWERED_SLACK_LOOKBACK_SEC);
+  const items = await listForCron(db, now);
+  const links = { panel: deps.panelUrl, chat: deps.chatUrl };
+
   const due = dueForReminder(items, now);
-  if (!due.length) return 0;
+  const urgent = items.filter((it) => it.priority === "dinero" || it.priority === "queja" || it.priority === "promesa");
   const pingKeys = due.map((it) => unansweredPingKey(it.phone, it.wamid));
-  const { results } = await db
-    .prepare(`SELECT key FROM kv WHERE key IN (SELECT value FROM json_each(?1))`)
-    .bind(JSON.stringify(pingKeys))
-    .all<{ key: string }>();
-  const seen = new Set((results ?? []).map((r) => r.key));
-  const fresh = due.filter((it) => !seen.has(unansweredPingKey(it.phone, it.wamid)));
-  if (!fresh.length) return 0;
-  await deps.postTask(reminderText(fresh, now, { panel: deps.panelUrl, chat: deps.chatUrl }));
-  await db
-    .prepare(`INSERT OR REPLACE INTO kv(key, value) SELECT value, ?2 FROM json_each(?1)`)
-    .bind(JSON.stringify(fresh.map((it) => unansweredPingKey(it.phone, it.wamid))), String(now))
-    .run();
-  return fresh.length;
+  const alertKeys = deps.postAlert ? urgent.map((it) => unansweredAlertKey(it.phone, it.since)) : [];
+  const slot = digestSlotAt(now);
+  const digestKey = slot ? unansweredDigestKey(cdmxDateStr(now), slot) : null;
+  const markers = await readMarkers(db, [...pingKeys, ...alertKeys, ...(digestKey ? [digestKey] : [])]);
+
+  let listed = 0;
+  const team = teamReminderBatch(items, now, markers);
+  if (team.length) {
+    await deps.postTask(reminderText(team, now, links));
+    await writeMarkers(db, team.map((it) => unansweredPingKey(it.phone, it.wamid)), now);
+    listed = team.length;
+  }
+
+  if (deps.postAlert) {
+    const owner = ownerAlertBatch(items, now, markers);
+    if (owner.length) {
+      await deps.postAlert(ownerAlertText(owner, now, links));
+      await writeMarkers(db, owner.map((it) => unansweredAlertKey(it.phone, it.since)), now);
+    }
+  }
+
+  if (digestKey && !markers.has(digestKey) && (await kvSetIfAbsent(db, digestKey, String(now)))) {
+    const digest = digestItems(items, now);
+    if (digest.length) {
+      const text = digestText(digest, now, links);
+      if (deps.postAlert) await deps.postAlert(text);
+      await deps.postTask(text);
+    }
+  }
+  return listed;
 }

@@ -53,10 +53,12 @@ test("pins: merge appends pinned chats and tags ones already listed", () => {
     reasons: [{ code: "bot_off" }],
   };
   const out = mergePinned([listed], [fact("1"), fact("2"), fact("3", { humanReplyAfter: true })]);
-  assert.deepEqual(out.map((i) => i.phone), ["2", "1"]);
-  assert.deepEqual(out[0]!.reasons.map((r) => r.code), ["pinned", "bot_off"]);
-  assert.equal(out[0]!.wamid, "w-x");
-  assert.equal(out[1]!.wamid, "w-1");
-  assert.equal(out[1]!.lastBody, "¡Hola! Quiero más información");
-  assert.deepEqual(out[1]!.reasons, [{ code: "pinned", note: "Anuncio Black Friday" }]);
+  // 2026-12-01: class, then longest wait first (the pinned-only chat waited longer).
+  assert.deepEqual(out.map((i) => i.phone), ["1", "2"]);
+  assert.deepEqual(out[1]!.reasons.map((r) => r.code), ["pinned", "bot_off"]);
+  assert.equal(out[1]!.wamid, "w-x");
+  assert.equal(out[0]!.wamid, "w-1");
+  assert.equal(out[0]!.lastBody, "¡Hola! Quiero más información");
+  assert.deepEqual(out[0]!.reasons, [{ code: "pinned", note: "Anuncio Black Friday" }]);
+  assert.equal(out[0]!.priority, "normal");
 });
