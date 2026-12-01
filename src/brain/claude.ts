@@ -37,9 +37,11 @@ import {
 import {
   claimsBooking,
   countDayTokens,
+  movedBookingClaim,
   parseAllDisciplines,
   parseAllTimes,
   parseBookingHints,
+  type MovedClaim,
 } from "../services/booking-claims.js";
 import {
   bandFromAgeMonths,
@@ -56,6 +58,7 @@ import { capacityClaim, comboClaimIssues } from "./fact-guards.js";
 import { INTERNAL_NOTE_ERROR, looksInternalNote } from "./followup-note.js";
 import {
   confirmationDateIssues,
+  findDateRefs,
   leadRequestedDate,
   longDateEs,
   weekdayOfYmd,
@@ -68,6 +71,7 @@ import { classifyEscalation } from "../services/slack-timeouts.js";
 import {
   bookingRetryInstruction,
   bookingRetryTimeoutMs,
+  movedBookingRetryInstruction,
   resolveBookingRetry,
   withBookingRetry,
   type BookingRetryEvent,
@@ -353,11 +357,11 @@ export function createBrain(deps: BrainDeps): BrainPort {
   /** A send_reply with no booking this loop, through every copy guard. */
   function guardedReply(ctx: ConvoContext, sendReply: ToolUseContent, st: LoopState): BrainResult {
     return guardFactClaims(
-      guardBookingDateClaim(
-        guardUnverifiedSlotClaim(
-          guardUnbackedBookingClaim(
-            sendResult(sendReply, st.pendingFollowup),
-            ctx.recordedBooking,
+      guardMovedBookingClaim(
+        guardBookingDateClaim(
+          guardUnverifiedSlotClaim(
+            guardUnbackedBookingClaim(sendResult(sendReply, st.pendingFollowup), ctx.recordedBooking),
+            ctx,
           ),
           ctx,
         ),
@@ -408,13 +412,20 @@ export function createBrain(deps: BrainDeps): BrainPort {
     reply: string,
     timeoutMs: number,
     usageAcc: Required<ApiUsage>,
+    /** The reply moved the recorded class in words (movedClaimOf). */
+    moved = false,
   ): Promise<BrainResult> {
     const t0 = Date.now();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const timedFetch: typeof fetch = (input, init) => doFetch(input, { ...(init ?? {}), signal: ctrl.signal });
     const st = newLoopState();
-    const rctx = withBookingRetry(ctx, bookingRetryInstruction(ctx.contact.lang, reply));
+    const rctx = withBookingRetry(
+      ctx,
+      moved && ctx.recordedBooking
+        ? movedBookingRetryInstruction(ctx.contact.lang, reply, ctx.recordedBooking)
+        : bookingRetryInstruction(ctx.contact.lang, reply),
+    );
     let run: BookingRetryRun;
     try {
       const end = await runLoop(rctx, system, buildInitialMessages(rctx), timedFetch, st, usageAcc);
@@ -436,13 +447,18 @@ export function createBrain(deps: BrainDeps): BrainPort {
     } finally {
       clearTimeout(timer);
     }
-    const { result, ending } = resolveBookingRetry(firstDraft, run);
+    const { result, ending } = resolveBookingRetry(
+      firstDraft,
+      run,
+      moved ? (m) => movedClaimOf(m, ctx) !== null : undefined,
+    );
     if (deps.onBookingRetry) {
       try {
         await deps.onBookingRetry({
           phone: ctx.phone,
           ending,
           ms: Date.now() - t0,
+          ...(moved ? { moved: true as const } : {}),
           ...(run.kind === "error" || run.kind === "no_reply" ? { detail: run.detail } : {}),
         });
       } catch (err) {
@@ -640,7 +656,11 @@ export function createBrain(deps: BrainDeps): BrainPort {
       if (end.kind === "reply" && st.pendingBookings.length === 0) {
         const input = end.sendReply.input as { message?: unknown; escalation_reason?: unknown };
         const reply = unescapeNewlines(typeof input.message === "string" ? input.message : "");
+        // "Tu clase ya quedó el miércoles…" while another class is on file
+        // (2026-12-01): a recorded booking does not back a MOVED class.
+        const moved = movedClaimOf(reply, ctx) !== null;
         const timeoutMs = bookingRetryTimeoutMs({
+          movedClaim: moved,
           reply,
           escalationReason: typeof input.escalation_reason === "string" ? input.escalation_reason : null,
           bookedThisTurn: false,
@@ -651,7 +671,7 @@ export function createBrain(deps: BrainDeps): BrainPort {
         });
         if (timeoutMs !== null) {
           const ms = Math.min(timeoutMs, deps.bookingRetryCapMs ?? timeoutMs);
-          result = await retryUnbackedClaim(ctx, system, result, reply, ms, usageAcc);
+          result = await retryUnbackedClaim(ctx, system, result, reply, ms, usageAcc, moved);
         }
       }
       // Claims check on whatever would go out now (a send_reply turn or a booking).
@@ -1327,6 +1347,7 @@ export function sendResult(
     escalation_reason?: string;
     awaiting_reply?: boolean;
     lead_name?: unknown;
+    class_for?: unknown;
     child_name?: unknown;
     child_age_years?: unknown;
     preferred_days?: unknown;
@@ -1402,17 +1423,21 @@ export function sendResult(
 }
 
 /**
- * Pure. send_reply's child_name / child_age_years / preferred_days /
+ * Pure. send_reply's class_for / child_name / child_age_years / preferred_days /
  * declined_days → a QualUpdate, or undefined when the model reported nothing
  * usable. A missing or garbage age is simply absent (never "erase the age").
  */
 export function qualUpdateFromInput(input: {
+  class_for?: unknown;
   child_name?: unknown;
   child_age_years?: unknown;
   preferred_days?: unknown;
   declined_days?: unknown;
 }): QualUpdate | undefined {
   const u: QualUpdate = {};
+  // send_reply.class_for (who the class is for); anything else is ignored.
+  if (input.class_for === "adult") u.audience = "adult";
+  else if (input.class_for === "child") u.audience = "kid";
   const childName = cleanLeadName(input.child_name);
   if (childName) u.child_name = childName;
   const years = numberOrNull(input.child_age_years);
@@ -1668,6 +1693,44 @@ export function guardBookingDateClaim(
   return downgradeToDraft(
     res,
     `⚠️ Fecha ≠ reserva registrada: ${issues.join(" ")} Corrige la fecha antes de aprobar.`,
+  );
+}
+
+/**
+ * Pure. The "your class is moved" claim a reply makes against the recorded
+ * booking (services/booking-claims.movedBookingClaim), or null: no recorded
+ * booking date, the kv switch `moved_booking_retry` off, the sentinel, or a
+ * reply that restates / asks about the booking.
+ */
+export function movedClaimOf(
+  message: string,
+  ctx: Pick<ConvoContext, "nowCdmx"> & Partial<Pick<ConvoContext, "recordedBooking" | "chatTruth">>,
+): MovedClaim | null {
+  if (ctx.chatTruth?.movedBooking === false) return null;
+  if (!ctx.recordedBooking?.trialDate || isNoReplySentinel(message)) return null;
+  return movedBookingClaim(message, ctx.recordedBooking, ctx.nowCdmx.slice(0, 10), findDateRefs);
+}
+
+/**
+ * A plain reply that says the lead's class is now on another day / hour than
+ * the recorded booking, with no book_trial this turn (2026-12-01: "Tu clase ya
+ * quedó el miércoles 2 a las 7 am" while Monday 10 am stood — the Monday
+ * no-show chain then fired). guardUnbackedBookingClaim lets it through because
+ * a booking IS recorded; this demotes it to a ⚠️ draft. respond() first runs
+ * the one corrective retry (movedBookingRetryInstruction). Pure.
+ */
+export function guardMovedBookingClaim(
+  res: BrainResult,
+  ctx: Pick<ConvoContext, "nowCdmx"> & Partial<Pick<ConvoContext, "recordedBooking" | "chatTruth">>,
+): BrainResult {
+  if (res.action !== "send" && res.action !== "draft") return res;
+  const claim = movedClaimOf(res.message, ctx);
+  if (!claim) return res;
+  const b = ctx.recordedBooking!;
+  const said = claim.date ? longDateEs(claim.date) : claim.time ? `las ${claim.time}` : "otro horario";
+  return downgradeToDraft(
+    res,
+    `⚠️ El texto dice que su clase quedó para ${said} («${claim.sentence.slice(0, 120)}»), pero la reserva registrada es el ${longDateEs(b.trialDate!)}${b.trialTime ? ` ${b.trialTime}` : ""} y NO se llamó book_trial: la clase no se movió. Verifica antes de aprobar.`,
   );
 }
 

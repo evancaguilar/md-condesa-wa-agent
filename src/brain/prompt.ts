@@ -586,6 +586,83 @@ export function bfcPriceLine(ctx: Pick<ConvoContext, "contact" | "campaign" | "h
   return "precio Baby Fight Club: el lead pregunta precio y su programa es Baby Fight Club — aplica la «Excepción Baby Fight Club» del KB EN ESTA respuesta: da la inscripción y la membresía tal cual (sin el reencuadre de planes/promos, sin «lo vemos en la clase de prueba») y sigue agendando con día y hora concretos.";
 }
 
+/** A figure in our copy: "$1,996", "$ 999", "1996 pesos", "999 MXN". */
+const PRICE_FIGURE_RE = /\$\s?\d|\b\d[\d,.]*\s*(?:pesos|mxn)\b/i;
+
+export interface PriceAskState {
+  /** Runs of lead messages (consecutive inbound) that ask a price. */
+  asks: number;
+  /** The lead's latest run (the one this turn answers) asks a price. */
+  latestAsks: boolean;
+  /** One of our messages since the first ask carried a figure. */
+  figureGiven: boolean;
+}
+
+/**
+ * Pure. How often the lead asked the price in this history (consecutive
+ * inbound messages are ONE ask: "Costos" + "y si tienen paquete") and whether
+ * any of our messages since the first ask gave a figure.
+ */
+export function priceAskState(history: readonly Pick<StoredMessage, "direction" | "body">[]): PriceAskState {
+  let asks = 0;
+  let firstAsk = -1;
+  let runAsks = false;
+  let inRun = false;
+  let latestAsks = false;
+  let figureGiven = false;
+  for (let i = 0; i < history.length; i++) {
+    const m = history[i]!;
+    if (m.direction === "in") {
+      if (!inRun) {
+        inRun = true;
+        runAsks = false;
+      }
+      if (!runAsks && asksPrice(m.body ?? "")) {
+        runAsks = true;
+        asks++;
+        if (firstAsk < 0) firstAsk = i;
+      }
+      latestAsks = runAsks;
+    } else {
+      inRun = false;
+      latestAsks = false;
+      if (firstAsk >= 0 && PRICE_FIGURE_RE.test(m.body ?? "")) figureGiven = true;
+    }
+  }
+  return { asks, latestAsks, figureGiven };
+}
+
+/**
+ * Pure. The price asked AGAIN (2026-12-01 grading: "Costos y si tienen algún
+ * paquete", then "Cuál es el costo", then again — booked, never got a number).
+ * The KB's first-ask answer is a reframe + invitation; at the second ask it
+ * gives the figures of the lead's program (or a hand-off where the KB says a
+ * person decides). When the latest message asks the price, it is at least the
+ * second ask and none of our messages since the first gave a figure, the turn
+ * says the reframe is used up. No figure lives here — the KB has them. Baby
+ * Fight Club has its own first-ask line (bfcPriceLine) and is left to it.
+ */
+export function priceReaskLine(
+  ctx: Pick<ConvoContext, "history" | "chatTruth" | "recordedBooking" | "contact">,
+): string | null {
+  if (ctx.chatTruth?.priceReask === false) return null;
+  const s = priceAskState(ctx.history);
+  if (!s.latestAsks || s.asks < 2 || s.figureGiven) return null;
+  const close = wantsEnrolBlock(ctx)
+    ? "y cierra como dice <quiere_inscribirse>."
+    : "y después invítalo a su clase de prueba gratis con día y hora concretos de SU programa.";
+  return `precio por ${s.asks}ª vez: el lead ya preguntó el precio ${s.asks} veces y todavía no le diste ninguna cifra — el reencuadre ya se usó. En ESTA respuesta da las cifras que el KB indica para SU programa cuando insisten en el precio (su «respuesta sugerida cuando insisten»; nunca la tabla completa), o pásalo a una persona solo donde el KB dice que eso lo decide el equipo, ${close}`;
+}
+
+/** Pure. The lead said they want to enrol / pay, has no trial booked and is not a student. */
+export function wantsEnrolBlock(ctx: Pick<ConvoContext, "history" | "recordedBooking" | "contact">): boolean {
+  return (
+    !ctx.recordedBooking &&
+    ctx.contact.status !== "student" &&
+    hasBuyIntent(ctx.history.filter((m) => m.direction === "in").map((m) => m.body))
+  );
+}
+
 /**
  * Pure. Promo eligibility + lead-stage lines (services/promo-eligibility.ts):
  * the "already came to the trial" line, one line per live promo saying whether
@@ -764,17 +841,15 @@ export function buildContextBlock(
   if (priceTest.variant === "B") lines.push(...PRICE_VARIANT_B_LINES);
   const bfcPrice = bfcPriceLine(ctx);
   if (bfcPrice) lines.push(bfcPrice);
+  const priceReask = bfcPrice ? null : priceReaskLine(ctx);
+  if (priceReask) lines.push(priceReask);
   lines.push(...offerLines(ctx));
 
   // The lead asked to enrol / pay (2026-10-30, Luis Ortega: "quiero
   // inscribirme sin clase de prueba" got a Saturday trial pitch, then a
   // silent escalation). Last in the block so a trial-first campaign_info
   // can't outweigh it. Not once a trial is booked or they are a student.
-  if (
-    !ctx.recordedBooking &&
-    ctx.contact.status !== "student" &&
-    hasBuyIntent(ctx.history.filter((m) => m.direction === "in").map((m) => m.body))
-  ) {
+  if (wantsEnrolBlock(ctx)) {
     lines.push(
       "<quiere_inscribirse>",
       "El lead dijo que quiere inscribirse o pagar. Ésa es la meta: inscríbelo. La clase de prueba es OPCIONAL, nunca un requisito ni un paso previo.",

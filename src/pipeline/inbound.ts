@@ -181,6 +181,7 @@ import { asksPrivateClass, promiseOwnerAlertText, promiseTaskText, routeHandoffS
 import { applyHandoff } from "../services/handoff-hold.js";
 import { parseQualification } from "../cron/nudge-copy.js";
 import { mergeQualUpdate, programSignalUpdate } from "../services/program-signal.js";
+import { leadRunBodies, loadChatTruthSwitches, profileUpdateForTurn, reviveAskedDaysFor } from "../services/chat-truth.js";
 import { detectLanguage } from "../services/lang-detect.js";
 import { setQualification } from "../db/queries.js";
 import type { InboundReferral } from "../routes/webhook-parse.js";
@@ -1080,13 +1081,17 @@ export async function buildBrainContext(
   nowSec: number,
   o: { referral?: InboundMessage["referral"]; justSentWelcome?: string | undefined; turn?: BrainTurnOptions } = {},
 ): Promise<{ ctx: ConvoContext; history: StoredMessage[] } | null> {
-  const fresh = await getContact(env.DB, phone);
+  let fresh = await getContact(env.DB, phone);
   if (!fresh) return null;
   const history = await withTemplateText(
     env,
     await recentMessages(env.DB, phone, HISTORY_LIMIT, nowSec - HISTORY_WINDOW_SECONDS),
     fresh.name,
   );
+  // The stored profile follows the chat (services/chat-truth.ts): a declined
+  // day the lead now asks about stops being declined before the context is built.
+  const chatTruth = await loadChatTruthSwitches(env.DB);
+  if (chatTruth.profile) fresh = await reviveAskedDaysFor(env.DB, fresh, history);
   const windowOpen =
     (fresh.last_inbound_at ?? 0) > nowSec - WINDOW_SECONDS;
   const trainingWheels = await getTrainingWheels(env);
@@ -1169,6 +1174,7 @@ export async function buildBrainContext(
     ...(o.turn?.leadCancel ? { leadCancel: o.turn.leadCancel } : {}),
     ...(o.turn?.originAnswer ? { originAnswer: o.turn.originAnswer } : {}),
     ...(offer ? { offer } : {}),
+    chatTruth,
   };
 
   return { ctx: brainCtx, history };
@@ -1595,12 +1601,14 @@ async function routeResult(
         console.error("[routeResult] lead name update failed", phone, err);
       }
     }
-    // send_reply child_name / child_age_years / preferred / declined days →
-    // qualification (merge; a missing age never erases a stated one).
-    if (result.qualUpdate) {
+    // send_reply class_for / child_name / child_age_years / preferred / declined
+    // days → qualification (merge; a missing age never erases a stated one),
+    // plus the adult backstop on the lead's own words (services/chat-truth.ts).
+    const qualUpdate = profileUpdateForTurn(result.qualUpdate, leadRunBodies(history), ctx.chatTruth?.profile !== false);
+    if (qualUpdate) {
       try {
         const fresh = await getContact(env.DB, phone);
-        const merged = mergeQualUpdate(parseQualification(fresh ?? ctx.contact), result.qualUpdate);
+        const merged = mergeQualUpdate(parseQualification(fresh ?? ctx.contact), qualUpdate);
         if (merged) await setQualification(env.DB, phone, JSON.stringify(merged));
       } catch (err) {
         console.error("[routeResult] qualification update failed", phone, err);
