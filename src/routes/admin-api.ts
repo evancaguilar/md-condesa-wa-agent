@@ -300,6 +300,7 @@ import {
 } from "../services/auto-send.js";
 import { KB } from "../kb.js";
 import { listOpsLog, OPS_KINDS, OPS_LEVELS, OPS_LOG_RETENTION_DAYS, parseOpsLogParams } from "../services/ops-log.js";
+import { isReleaseSwitch, loadSwitchStates, RELEASE_SWITCHES, switchNote } from "../services/switches.js";
 
 // Overlay hard cap (estimated tokens). A resulting overlay above this is rejected
 // so the second cached system block stays small.
@@ -858,6 +859,26 @@ export async function handleAdminApi(
       return json(res, res.error ? 502 : 200);
     }
     return json({ error: "not_found" }, 404);
+  }
+
+  // ---- release kill switches (owner-only; services/switches.ts) ----
+  // GET = the state of each; POST {key, on} flips one (whitelisted keys only).
+  if (path === "/admin/api/switches") {
+    if (session.role !== "owner") return json({ error: "forbidden" }, 403);
+    if (method === "GET") return json({ switches: await loadSwitchStates(env.DB) });
+    if (method === "POST") {
+      const body = await readJson<{ key?: unknown; on?: unknown }>(req);
+      if (!isReleaseSwitch(body.key) || typeof body.on !== "boolean") return json({ error: "bad_request" }, 400);
+      const sw = RELEASE_SWITCHES.find((x) => x.key === body.key)!;
+      await kvSet(env.DB, sw.key, body.on ? "1" : "0");
+      ctx.waitUntil(
+        ports.slack
+          .postNote(switchNote(sw, body.on, session.displayName || session.user), { kind: "panel", level: body.on ? "info" : "warn" })
+          .catch(() => {}),
+      );
+      return json({ ok: true, switches: await loadSwitchStates(env.DB) });
+    }
+    return json({ error: "method_not_allowed" }, 405);
   }
 
   // ---- bot ops log (owner-only; services/ops-log.ts, tab "Logs") ----

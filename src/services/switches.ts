@@ -1,0 +1,123 @@
+// The kv kill switches of the 2026-12-01 release, in one place.
+//
+// Every behaviour that changes what a lead receives shipped with a switch
+// (kv, missing = ON, "0" = off) so it can be turned off without a deploy. Until
+// now the only way to flip one was a statement pasted in the D1 console. This
+// module is the whitelist behind the owner-only route `/admin/api/switches`
+// (GET = state of each, POST {key, on} = flip one). Pure except the two
+// small kv calls.
+
+export interface ReleaseSwitch {
+  key: string;
+  /** Short Spanish name for the panel / Slack. */
+  label: string;
+  /** What turning it OFF does, in one sentence. */
+  off: string;
+}
+
+export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
+  {
+    key: "claims_check_enabled",
+    label: "Revisión de horarios antes de enviar",
+    off: "El bot deja de verificar contra la parrilla lo que dice de las clases (quedan solo las guardias anteriores).",
+  },
+  {
+    key: "claims_check_constraints",
+    label: "Revisión de horarios: lo que dijo el lead",
+    off: "Ya no se detiene una oferta que ignora lo que el lead dijo de sus horarios (\"salgo a las 8\", \"solo lunes\").",
+  },
+  {
+    key: "guard_retry_enabled",
+    label: "Autocorrección antes de pedir aprobación",
+    off: "Una respuesta detenida por una guardia va directo a Aprobar, sin que el bot intente corregirla una vez.",
+  },
+  {
+    key: "ack_gate_enabled",
+    label: "No contestar cada \"ok / gracias\"",
+    off: "El bot vuelve a responder cada agradecimiento con otra despedida.",
+  },
+  {
+    key: "profile_follows_chat",
+    label: "El perfil sigue a la conversación",
+    off: "Lo que el lead dice (\"es para mí\", \"¿y el jueves?\") deja de corregir su perfil guardado.",
+  },
+  {
+    key: "price_reask_line",
+    label: "Segunda pregunta de precio",
+    off: "El bot deja de recibir el aviso de que el lead ya preguntó precio y no ha recibido cifras.",
+  },
+  {
+    key: "moved_booking_retry",
+    label: "\"Te cambié tu clase\" con reserva real",
+    off: "Un mensaje que dice que la clase se movió, sin reserva nueva, ya no dispara el reintento.",
+  },
+  {
+    key: "ctx_promo_lines",
+    label: "Promos: quién califica",
+    off: "El bot deja de recibir, por conversación, si ese lead califica para cada promo vigente.",
+  },
+  {
+    key: "ctx_attended_line",
+    label: "Ya vino a su clase de prueba",
+    off: "El bot deja de recibir el aviso de que el lead ya vino (puede volver a ofrecer otra prueba gratis).",
+  },
+  {
+    key: "no_show_evidence_gate",
+    label: "No-show con evidencia",
+    off: "El mensaje \"no pudiste llegar\" vuelve a salir aunque el lead haya confirmado o escrito y nadie marcara asistencia.",
+  },
+  {
+    key: "night_best_bet",
+    label: "Regla de 15 minutos también de noche",
+    off: "De noche solo salen solas las respuestas con 75 % o más de seguridad; las demás esperan a las 8:00.",
+  },
+  {
+    key: "staff_presend_check",
+    label: "Revisa antes de enviar (equipo)",
+    off: "Los mensajes editados o escritos por el equipo salen sin revisión de horarios ni de promos.",
+  },
+  {
+    key: "campaign_miss_alert",
+    label: "Aviso de anuncio sin campaña",
+    off: "Ya no llega el aviso cuando entra un lead de un anuncio que el bot no conoce.",
+  },
+  {
+    key: "audit_pins_enabled",
+    label: "El auditor fija chats sin responder",
+    off: "El auditor nocturno deja de mandar a «Esperando respuesta» los chats que el equipo no contestó.",
+  },
+];
+
+const KEYS: ReadonlySet<string> = new Set(RELEASE_SWITCHES.map((s) => s.key));
+
+export function isReleaseSwitch(key: unknown): key is string {
+  return typeof key === "string" && KEYS.has(key);
+}
+
+export interface SwitchState extends ReleaseSwitch {
+  on: boolean;
+}
+
+/** Pure. kv rows → the state of every switch (missing = ON, "0" = off). */
+export function switchStates(rows: readonly { key: string; value: string | null }[]): SwitchState[] {
+  const off = new Set(rows.filter((r) => r.value === "0").map((r) => r.key));
+  return RELEASE_SWITCHES.map((s) => ({ ...s, on: !off.has(s.key) }));
+}
+
+/** One primary-key IN read (≤ 14 rows). */
+export async function loadSwitchStates(db: D1Database): Promise<SwitchState[]> {
+  const keys = RELEASE_SWITCHES.map((s) => s.key);
+  const marks = keys.map((_, i) => `?${i + 1}`).join(",");
+  const { results } = await db
+    .prepare(`SELECT key, value FROM kv WHERE key IN (${marks})`)
+    .bind(...keys)
+    .all<{ key: string; value: string | null }>();
+  return switchStates(results ?? []);
+}
+
+/** The ops-log line for a flip. */
+export function switchNote(s: ReleaseSwitch, on: boolean, by: string): string {
+  return on
+    ? `🔛 Interruptor «${s.label}» ENCENDIDO por ${by}.`
+    : `⛔ Interruptor «${s.label}» APAGADO por ${by}. ${s.off}`;
+}
