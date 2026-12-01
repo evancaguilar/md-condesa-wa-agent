@@ -17,10 +17,9 @@ test("evals/cases: every case file is valid, id = file name, ids unique", () => 
   assert.equal(new Set(cases.map((c) => c.raw.id)).size, cases.length);
 });
 
-test("evals/cases: the two promo cases are pending, nothing else is", () => {
+test("evals/cases: no case is parked as pending (the promo cases run since the promo context landed)", () => {
   const pending = cases.filter((c) => c.raw.pending).map((c) => `${c.raw.id}:${c.raw.pending}`);
-  assert.equal(pending.length, 2);
-  assert.ok(pending.every((p) => p.endsWith(":promos")));
+  assert.deepEqual(pending, []);
 });
 
 test("validateCase: catches a wrong weekday, a phone number, a bad history and an unknown expectation", () => {
