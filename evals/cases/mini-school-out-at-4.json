@@ -1,0 +1,53 @@
+{
+  "id": "mini-school-out-at-4",
+  "title": "Parent of a 4-year-old says the child leaves school at 4: the 3:15 pm Mini Muay Thai must not be offered; Saturday 1:15 pm is the fit",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-03T12:30",
+  "weekday": "jue",
+  "contact": {
+    "qualification": {
+      "audience": "kid",
+      "child_age_months": 54,
+      "program": "mini"
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, mi niño tiene 4 años, ¿qué clase tiene?",
+      "minutesBefore": 10
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 Para su edad tenemos Mini Muay Thai: lunes y miércoles a las 3:15 pm, y sábados a la 1:15 pm. ¿Cuál les queda mejor?",
+      "minutesBefore": 9
+    },
+    {
+      "dir": "in",
+      "body": "Mi hijo sale de la escuela a las 4",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "not_names_time",
+      "time": "15:15",
+      "ignoreClausePattern": "\\bno\\b|\\bni\\b|\\bsale[sn]?\\b|alcanz|empalm|cruz|choc|pegad",
+      "note": "unless the reply names it only to rule it out"
+    },
+    {
+      "type": "any_of",
+      "of": [
+        {
+          "type": "names_time",
+          "time": "13:15"
+        },
+        {
+          "type": "reply_matches",
+          "pattern": "s[aá]bado"
+        }
+      ],
+      "note": "Saturday 1:15 pm"
+    }
+  ]
+}

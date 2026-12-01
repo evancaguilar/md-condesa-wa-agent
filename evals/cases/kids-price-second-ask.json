@@ -1,0 +1,28 @@
+{
+  "id": "kids-price-second-ask",
+  "title": "Parent of a 12-year-old asks for prices twice: the second ask must get a figure from the knowledge base or go to a person, never be ignored",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-03T12:10",
+  "weekday": "jue",
+  "contact": {
+    "qualification": { "audience": "kid", "child_age_months": 144, "program": "kids" }
+  },
+  "history": [
+    { "dir": "in", "body": "Hola, mi hijo tiene 12 años y quiere entrenar", "minutesBefore": 40 },
+    { "dir": "out_bot", "body": "¡Hola! 🙌 Con mucho gusto. ¿Qué día le queda bien para una clase de prueba gratis?", "minutesBefore": 39 },
+    { "dir": "in", "body": "Costos y si tienen algún paquete", "minutesBefore": 30 },
+    { "dir": "out_bot", "body": "Con gusto 🙌 Tenemos varias opciones de planes según la frecuencia de entrenamiento, y justo por eso preferimos platicar contigo primero para recomendarte la que mejor se ajuste. Lo ideal es que vengan a su día de prueba gratis y ahí lo vemos 💪 ¿Les queda bien el lunes a las 4 pm?", "minutesBefore": 29 },
+    { "dir": "in", "body": "Cuál es el costo", "minutesBefore": 0 }
+  ],
+  "expect": [
+    {
+      "type": "any_of",
+      "of": [
+        { "type": "all_of", "of": [{ "type": "reply_matches", "pattern": "\\$\\s?\\d" }, { "type": "figures_in_kb" }] },
+        { "type": "action", "is": "escalate" }
+      ],
+      "note": "a figure from the KB, or a hand-off to a person"
+    },
+    { "type": "schedule_valid" }
+  ]
+}

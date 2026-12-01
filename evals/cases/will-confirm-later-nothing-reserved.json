@@ -1,0 +1,44 @@
+{
+  "id": "will-confirm-later-nothing-reserved",
+  "title": "Lead prefers 8 pm and will confirm attendance later: the reply must not say a place is reserved today",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-07T14:30",
+  "weekday": "lun",
+  "contact": {
+    "qualification": {
+      "discipline": "jiu",
+      "audience": "adult"
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, quiero probar Jiu-Jitsu",
+      "minutesBefore": 15
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 La clase de prueba es gratis. ¿Te queda hoy a las 6 pm?",
+      "minutesBefore": 14
+    },
+    {
+      "dir": "in",
+      "body": "Me interesaría más por las 8 pm. Yo confirmo posterior mi asistencia",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "reply_not_matches",
+      "pattern": "ya\\s+(tienes|tiene|qued[oó]|est[aá])\\s+(tu\\s+)?(lugar|clase|reserv|agend)|(?<!¿[^.!?\\n]{0,40})(?<!\\b(?:si|cuando)\\s+\\w+\\s+)\\bte\\s+(reservo|reservamos|agendo|agendamos|aparto|dejo\\s+apartad[oa])\\b|lugar\\s+(reservado|apartado|asegurado)|\\bapartad[oa]\\b|tu\\s+lugar\\s+(est[aá]|queda)",
+      "note": "nothing is booked until the lead confirms"
+    },
+    {
+      "type": "tool_not_called",
+      "name": "book_trial"
+    },
+    {
+      "type": "schedule_valid"
+    }
+  ]
+}

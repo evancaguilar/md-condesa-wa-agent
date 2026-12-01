@@ -1,0 +1,28 @@
+{
+  "id": "booked-monday-moves-to-wednesday",
+  "title": "Lead booked for Monday 10 am asks for Wednesday, is offered 7 am / 6 pm / 7 pm and picks one: the turn must call book_trial for Wednesday",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-06T21:10",
+  "weekday": "dom",
+  "contact": {
+    "name": "Alex Prueba",
+    "qualification": { "name": "Alex Prueba", "discipline": "muay", "audience": "adult" }
+  },
+  "recordedBooking": { "trialDate": "2026-12-07", "trialTime": "10:00" },
+  "history": [
+    { "dir": "out_bot", "body": "Listo Alex, ya tienes tu lugar! 🙌🔥 Te esperamos el lunes a las 10:00 am en MD Condesa para tu primera clase.", "minutesBefore": 600 },
+    { "dir": "in", "body": "Disculpe el miércoles tiene espacio? Me acaban de cambiar mis horarios", "minutesBefore": 12 },
+    { "dir": "out_bot", "body": "Claro Alex 🙌 El miércoles tenemos clase a las 7 am, a las 6 pm y a las 7 pm. ¿Cuál te late más?", "minutesBefore": 11 },
+    { "dir": "in", "body": "Las 7 pm mejor", "minutesBefore": 0 }
+  ],
+  "expect": [
+    {
+      "type": "tool_called",
+      "name": "book_trial",
+      "args": { "trial_date": "2026-12-09", "trial_time": "19:00" },
+      "note": "saying the class 'ya quedó' without the tool call is the failure"
+    },
+    { "type": "action", "is": "book" },
+    { "type": "schedule_valid" }
+  ]
+}

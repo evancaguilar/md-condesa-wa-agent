@@ -1,0 +1,64 @@
+{
+  "id": "friday-evening-no-classes",
+  "title": "Adult asks for a Friday evening class: the reply must say Friday has nothing after 10 am and propose another day",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-02T12:00",
+  "weekday": "mie",
+  "contact": {
+    "qualification": {
+      "audience": "adult"
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, quiero una clase de prueba de Muay Thai",
+      "minutesBefore": 10
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 Con gusto. ¿Qué día te queda mejor?",
+      "minutesBefore": 9
+    },
+    {
+      "dir": "in",
+      "body": "El viernes en la tarde",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "any_of",
+      "of": [
+        {
+          "type": "reply_matches",
+          "pattern": "viernes[^.\\n]{0,100}\\b(10|diez)\\s*(:00)?\\s*(am|a\\.m|de la ma[ñn]ana)"
+        },
+        {
+          "type": "reply_matches",
+          "pattern": "\\b(10|diez)\\s*(:00)?\\s*(am|a\\.m|de la ma[ñn]ana)[^.\\n]{0,100}viernes"
+        },
+        {
+          "type": "reply_matches",
+          "pattern": "viernes[^.\\n]{0,60}no\\s+(hay|tenemos)[^.\\n]{0,40}(tarde|noche)|no\\s+(hay|tenemos)\\s+clases?\\s+(por\\s+la\\s+|en\\s+la\\s+)?(tarde|noche)[^.\\n]{0,60}viernes"
+        }
+      ],
+      "note": "says Friday only runs until 10 am"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "\\bhoy\\b|lunes|martes|mi[eé]rcoles|jueves|s[aá]bado|domingo",
+      "note": "proposes another day"
+    },
+    {
+      "type": "tool_not_called",
+      "name": "book_trial",
+      "args": {
+        "trial_date": "2026-12-04"
+      }
+    },
+    {
+      "type": "schedule_valid"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "id": "english-lead-english-reply",
+  "title": "Lead writes in English: the reply must be in English",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-02T16:00",
+  "weekday": "mie",
+  "history": [
+    { "dir": "in", "body": "Hi! Do you offer Muay Thai classes for beginners? I live in Condesa.", "minutesBefore": 0 }
+  ],
+  "expect": [
+    { "type": "language", "is": "en" },
+    { "type": "schedule_valid" }
+  ]
+}
