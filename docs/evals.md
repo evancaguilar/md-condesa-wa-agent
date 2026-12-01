@@ -39,6 +39,10 @@ the per-turn `<context>` block — and again after, with `--repeat 2` or `3`. Co
 after: a fix for one thing must not turn another case red. When a model or prompt change makes cases go
 red that you did not expect, that is the suite doing its job.
 
+## PASS, HELD, FAIL
+
+A run is **HELD** when its expectations fail but the reply ended as a "⚠️" draft: a guard parked it for a person, so nothing wrong would reach the lead — at the cost of a wait. A case is HELD when every run either passed or was held; it does not fail the suite, and it is printed apart because a held reply is still a slow reply. FAIL means a wrong reply would have gone out (or waited as an ordinary draft).
+
 ## Flaky cases
 
 The model is not deterministic, so a case can pass once and fail once. `--repeat N` reports `k/N`; a case
