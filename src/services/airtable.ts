@@ -54,6 +54,9 @@ export interface BookingRecord {
    *  adult vs parent wording from them. */
   cuestionarioVersion?: unknown;
   childName?: unknown;
+  /** `Programa` (leadsMap().audience) raw cell — the no-show / post-trial
+   *  chains read the booked class's program from it (cron/no-show-evidence.ts). */
+  audience?: unknown;
 }
 
 /** Default name of the Airtable trial-outcome field (env-overridable). */
@@ -950,6 +953,7 @@ function toBookingRecord(r: AirtableRecord, resultField: string): BookingRecord 
     cuestionarioEnviado: f[F_SENT] ?? null,
     cuestionarioVersion: f[F_VERSION] ?? null,
     childName: f[m.childName] ?? null,
+    audience: f[m.audience] ?? null,
   };
 }
 
