@@ -58,22 +58,25 @@ function makePorts(env: Env): Ports {
         level: ev.ending === "booked" || ev.ending === "asked" ? "info" : "warn",
         meta: { phone: ev.phone, ending: ev.ending, ms: ev.ms },
       }),
-    // Claims check (brain/schedule-claims.ts). Switches: ONE kv batch (two
-    // primary-key reads), only on replies that name times/days/denials.
+    // Claims check (brain/schedule-claims.ts) + copy-guard self-correction.
+    // Switches: ONE kv batch per turn (three primary-key reads), only on
+    // replies that name times/days/denials or that a copy guard held.
     claimsCheckSwitches: async () => {
-      const [a, b] = await env.DB.batch<{ value: string }>([
+      const [a, b, c] = await env.DB.batch<{ value: string }>([
         env.DB.prepare(`SELECT value FROM kv WHERE key = 'claims_check_enabled'`),
         env.DB.prepare(`SELECT value FROM kv WHERE key = 'claims_check_constraints'`),
+        env.DB.prepare(`SELECT value FROM kv WHERE key = 'guard_retry_enabled'`),
       ]);
       return {
         claims: a?.results?.[0]?.value !== "0",
         constraints: b?.results?.[0]?.value !== "0",
+        guardRetry: c?.results?.[0]?.value !== "0",
       };
     },
     onClaimsCheck: (ev) =>
       postNote(env, claimsCheckNote(ev), {
         kind: "claims_check",
-        level: ev.ending === "fixed" || ev.ending === "booked" ? "info" : "warn",
+        level: ev.ending === "fixed" || ev.ending === "booked" || ev.ending === "guard_fixed" || ev.ending === "guard_booked" ? "info" : "warn",
         meta: { phone: ev.phone, ending: ev.ending, ms: ev.ms },
       }),
     // Skip counter: one kv upsert per skipped check (timeout / API error / bad output).

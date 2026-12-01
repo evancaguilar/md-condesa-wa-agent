@@ -84,6 +84,7 @@ import {
 import {
   claimsDraftReason,
   claimsRetryInstruction,
+  guardRetryInstruction,
   needsClaimsCheck,
   type ClaimIssue,
   type ClaimsCheckEnding,
@@ -101,6 +102,18 @@ export type AccrueUsage = (
   outputTokens: number,
   costUsd: number,
 ) => Promise<void>;
+
+/**
+ * kv switches read in ONE batch per turn (src/index.ts). `guardRetry` = kv
+ * `guard_retry_enabled` (copy-guard self-correction); `undefined` = ON, so
+ * callers that predate it (the evals runner passes {claims, constraints})
+ * get it on.
+ */
+export interface ClaimsSwitches {
+  claims: boolean;
+  constraints: boolean;
+  guardRetry?: boolean;
+}
 
 export interface BrainDeps {
   apiKey: string;
@@ -136,7 +149,7 @@ export interface BrainDeps {
    * the check is OFF (tests / sandbox wiring that predates it); the live
    * worker (src/index.ts) always passes it. A throw counts as on.
    */
-  claimsCheckSwitches?: () => Promise<{ claims: boolean; constraints: boolean }>;
+  claimsCheckSwitches?: () => Promise<ClaimsSwitches>;
   /** ops_log sink: one line per caught reply (brain/schedule-claims.ts claimsCheckNote). */
   onClaimsCheck?: (ev: ClaimsCheckEvent) => Promise<void>;
   /** Skip counter: the check could not run (timeout / API error / unparseable / no budget). */
@@ -357,21 +370,7 @@ export function createBrain(deps: BrainDeps): BrainPort {
 
   /** A send_reply with no booking this loop, through every copy guard. */
   function guardedReply(ctx: ConvoContext, sendReply: ToolUseContent, st: LoopState): BrainResult {
-    const first = sendResult(sendReply, st.pendingFollowup);
-    // The schedule / fact guards judge the copy against the profile as THIS
-    // turn leaves it (class_for, a child's age, the lead's own "es para mí"),
-    // not the stale stored one.
-    const tctx = turnProfileCtx(ctx, first);
-    return guardFactClaims(
-      guardMovedBookingClaim(
-        guardBookingDateClaim(
-          guardUnverifiedSlotClaim(guardUnbackedBookingClaim(first, ctx.recordedBooking), tctx),
-          ctx,
-        ),
-        ctx,
-      ),
-      tctx,
-    );
+    return guardTrace(ctx, sendResult(sendReply, st.pendingFollowup)).result;
   }
 
   /** A loop's end → the BrainResult the turn returns (pre-retry mapping). */
@@ -472,6 +471,78 @@ export function createBrain(deps: BrainDeps): BrainPort {
   }
 
   /**
+   * Copy-guard self-correction (2026-12-01, work package J). The first pass's
+   * reply was demoted to a ⚠️ draft by a COPY guard (slot / fact / booking-date
+   * — never the unbacked / moved booking guards, which have their own retry):
+   * ONE corrective call with the same system blocks, tools and thinking
+   * config; the instruction (guardRetryInstruction) rides last in the per-turn
+   * <context> in the claims-check slot. The rewrite goes through the whole
+   * guard chain again. It passes → it replaces the draft (a send, or an
+   * ordinary low-sureness draft); it trips a guard again, times out, errors or
+   * ends without send_reply → the ORIGINAL draft stands unchanged. A booking
+   * made inside the retry is real: the normal booking path. Never throws.
+   */
+  async function retryGuardedCopy(
+    ctx: ConvoContext,
+    system: SystemBlock[],
+    original: BrainResult,
+    reply: string,
+    notes: string[],
+    timeoutMs: number,
+    usageAcc: Required<ApiUsage>,
+  ): Promise<BrainResult> {
+    const t0 = Date.now();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const timedFetch: typeof fetch = (input, init) => doFetch(input, { ...(init ?? {}), signal: ctrl.signal });
+    const st = newLoopState();
+    const rctx: ConvoContext = { ...ctx, claimsCheckInstruction: guardRetryInstruction(ctx.contact.lang, reply, notes) };
+    let out: { result: BrainResult; ending: ClaimsCheckEnding; sent?: string; detail?: string };
+    try {
+      const end = await runLoop(rctx, system, buildInitialMessages(rctx), timedFetch, st, usageAcc);
+      if (st.pendingBookings.length) {
+        out = { result: bookResult(st.pendingBookings, ctx, end.kind === "reply" ? end.sendReply : null), ending: "guard_booked" };
+      } else if (end.kind !== "reply") {
+        out = { result: original, ending: "guard_held", detail: `no_reply:${end.kind}` };
+      } else {
+        const tr = guardTrace(ctx, sendResult(end.sendReply, st.pendingFollowup));
+        const r = tr.result;
+        if (tr.copyNotes.length || tr.bookingGuard || (r.action !== "send" && r.action !== "draft")) {
+          out = { result: original, ending: "guard_held", detail: `tripped_again: ${tr.copyNotes.join(" ").slice(0, 100)}` };
+        } else {
+          out = { result: r, ending: "guard_fixed", ...(r.action === "send" ? { sent: r.message } : { detail: "rewrite is a low-sureness draft" }) };
+        }
+      }
+    } catch (err) {
+      if (st.pendingBookings.length) {
+        out = { result: bookResult(st.pendingBookings, ctx, null), ending: "guard_booked" };
+      } else if (ctrl.signal.aborted) {
+        out = { result: original, ending: "guard_held", detail: "timeout" };
+      } else {
+        const detail = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, " ").slice(0, 160);
+        out = { result: original, ending: "guard_held", detail: `error: ${detail}` };
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    if (deps.onClaimsCheck) {
+      try {
+        await deps.onClaimsCheck({
+          phone: ctx.phone,
+          ending: out.ending,
+          issues: notes,
+          ...(out.sent ? { sent: out.sent } : {}),
+          ms: Date.now() - t0,
+          ...(out.detail ? { detail: out.detail } : {}),
+        });
+      } catch (err) {
+        console.error("[guard-retry] notifier threw", err);
+      }
+    }
+    return out.result;
+  }
+
+  /**
    * Claims check (2026-12-01, brain/schedule-claims.ts): the final candidate
    * reply's class claims, transcribed by a small model and judged against the
    * grid in code. Wrong → ONE corrective brain call (same system/tools/thinking;
@@ -487,6 +558,8 @@ export function createBrain(deps: BrainDeps): BrainPort {
     startedAt: number,
     usageAcc: Required<ApiUsage>,
     exUsage: ExtractUsage,
+    /** Per-turn memo of deps.claimsCheckSwitches (one kv batch per turn). */
+    switches: () => Promise<ClaimsSwitches>,
   ): Promise<BrainResult> {
     const text =
       result.action === "send" || result.action === "draft"
@@ -496,12 +569,7 @@ export function createBrain(deps: BrainDeps): BrainPort {
           : "";
     if (!deps.claimsCheckSwitches) return result;
     if (!text || isNoReplySentinel(text) || !needsClaimsCheck(text)) return result;
-    let sw = { claims: true, constraints: true };
-    try {
-      sw = await deps.claimsCheckSwitches();
-    } catch {
-      /* missing-key semantics: on */
-    }
+    const sw = await switches();
     if (!sw.claims) return result;
 
     const extractCap = deps.claimsExtractCapMs ?? EXTRACT_TIMEOUT_MS;
@@ -652,6 +720,15 @@ export function createBrain(deps: BrainDeps): BrainPort {
     const st = newLoopState();
     const exUsage: ExtractUsage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
 
+    // One kv batch per turn for the claims / guard-retry switches (missing key /
+    // a throw = ON; read only when a stage needs it).
+    let swMemo: Promise<ClaimsSwitches> | null = null;
+    const switches = (): Promise<ClaimsSwitches> =>
+      (swMemo ??= (deps.claimsCheckSwitches ?? (async () => ({ claims: true, constraints: true })))().catch(
+        () => ({ claims: true, constraints: true }),
+      ));
+    let bookingRetryRan = false;
+
     try {
       const end = await runLoop(ctx, system, messages, doFetch, st, usageAcc);
       let result = endResult(ctx, end, st);
@@ -676,11 +753,38 @@ export function createBrain(deps: BrainDeps): BrainPort {
         if (timeoutMs !== null) {
           const ms = Math.min(timeoutMs, deps.bookingRetryCapMs ?? timeoutMs);
           result = await retryUnbackedClaim(ctx, system, result, reply, ms, usageAcc, moved);
+          bookingRetryRan = true;
+        }
+      }
+      // Copy-guard self-correction (work package J): a reply a COPY guard
+      // demoted gets ONE rewrite before it waits for a person.
+      if (end.kind === "reply" && st.pendingBookings.length === 0 && !bookingRetryRan && result.action === "draft") {
+        const first = sendResult(end.sendReply, st.pendingFollowup);
+        const trace = guardTrace(ctx, first);
+        const input = end.sendReply.input as { escalation_reason?: unknown };
+        const esc = classifyEscalation(typeof input.escalation_reason === "string" ? input.escalation_reason : null);
+        const retryCap = deps.bookingRetryCapMs ?? BOOKING_RETRY_TIMEOUT_MS;
+        const extractCap = deps.claimsExtractCapMs ?? EXTRACT_TIMEOUT_MS;
+        const left = BOOKING_RETRY_TURN_BUDGET_MS - (Date.now() - startedAt);
+        // Room for the retry AND the claims re-check after it (shared 45 s budget).
+        const retryMs = Math.min(BOOKING_RETRY_TIMEOUT_MS, retryCap, left - extractCap);
+        if (
+          deps.claimsCheckSwitches &&
+          trace.copyNotes.length > 0 &&
+          !trace.bookingGuard &&
+          esc === null &&
+          !ctx.followupInstruction &&
+          retryMs > 0 &&
+          retryMs >= Math.min(BOOKING_RETRY_MIN_MS, retryCap) &&
+          (await switches()).guardRetry !== false
+        ) {
+          const firstMsg = first.action === "send" || first.action === "draft" ? first.message : "";
+          result = await retryGuardedCopy(ctx, system, result, firstMsg, trace.copyNotes, retryMs, usageAcc);
         }
       }
       // Claims check on whatever would go out now (a send_reply turn or a booking).
       if (end.kind === "reply" || result.action === "book") {
-        result = await claimsCheckStage(ctx, system, result, startedAt, usageAcc, exUsage);
+        result = await claimsCheckStage(ctx, system, result, startedAt, usageAcc, exUsage, switches);
       }
       await flushUsage(deps.accrueUsage, usageAcc);
       await flushExtractUsage(deps.accrueUsage, exUsage);
@@ -1889,6 +1993,51 @@ function cdmxDay(): string {
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
+}
+
+/** What the guard chain did to one send_reply (guardTrace). */
+export interface GuardTrace {
+  result: BrainResult;
+  /** The "⚠️" notes the COPY guards added (slot / booking-date / fact), in chain order. */
+  copyNotes: string[];
+  /** The unbacked or moved booking guard fired (they have their own retry). */
+  bookingGuard: boolean;
+}
+
+/** The reason text `next` added on top of `prev` ("" when none). */
+function addedReason(prev: BrainResult, next: BrainResult): string {
+  const before = prev.action === "draft" ? (prev.reason ?? "") : "";
+  const after = next.action === "draft" ? (next.reason ?? "") : "";
+  if (!after || after === before) return "";
+  if (before && after.startsWith(`${before}\n`)) return after.slice(before.length + 1);
+  return after;
+}
+
+/**
+ * Pure. A send_reply's result through every guard, in the contractual order
+ * (unbacked → slot → booking date → moved booking → facts), recording which
+ * guards fired. The schedule / fact guards judge the copy against the profile
+ * as THIS turn leaves it (class_for, a child's age, "es para mí").
+ */
+export function guardTrace(ctx: ConvoContext, first: BrainResult): GuardTrace {
+  const tctx = turnProfileCtx(ctx, first);
+  const copyNotes: string[] = [];
+  let bookingGuard = false;
+  const step = (prev: BrainResult, next: BrainResult, copy: boolean): BrainResult => {
+    if (next === prev) return next;
+    if (!copy) bookingGuard = true;
+    else {
+      const note = addedReason(prev, next);
+      if (note) copyNotes.push(note);
+    }
+    return next;
+  };
+  let r = step(first, guardUnbackedBookingClaim(first, ctx.recordedBooking), false);
+  r = step(r, guardUnverifiedSlotClaim(r, tctx), true);
+  r = step(r, guardBookingDateClaim(r, ctx), true);
+  r = step(r, guardMovedBookingClaim(r, ctx), false);
+  r = step(r, guardFactClaims(r, tctx), true);
+  return { result: r, copyNotes, bookingGuard };
 }
 
 /**
