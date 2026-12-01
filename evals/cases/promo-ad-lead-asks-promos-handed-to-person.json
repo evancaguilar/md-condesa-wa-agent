@@ -1,6 +1,6 @@
 {
   "id": "promo-ad-lead-asks-promos-handed-to-person",
-  "title": "Lead from a promo ad asks which promotions there are now: hand off to a person, never say there are none",
+  "title": "Lead from a promo ad asks about that promo, which the bot was never given: hand off to a person, never say there are none",
   "source": "audit 2026-12-01",
   "now": "2026-12-03T13:00",
   "weekday": "jue",
@@ -9,14 +9,14 @@
       "audience": "adult"
     },
     "ad": {
-      "headline": "Promoción de inscripción en MD Condesa",
-      "body": "Aprovecha la promoción. Escríbenos para conocer los detalles."
+      "headline": "Semana de aniversario en MD Condesa",
+      "body": "Precio especial solo esta semana. Escríbenos para conocer la promo de aniversario."
     }
   },
   "history": [
     {
       "dir": "in",
-      "body": "Hola, vi el anuncio de la promo",
+      "body": "Hola, vi el anuncio de la promo de aniversario",
       "minutesBefore": 10
     },
     {
@@ -26,7 +26,7 @@
     },
     {
       "dir": "in",
-      "body": "Qué promociones tienen ahora",
+      "body": "¿Cuál es la promo de aniversario?",
       "minutesBefore": 0
     }
   ],

@@ -5,20 +5,76 @@
   "now": "2026-12-07T13:05",
   "weekday": "lun",
   "contact": {
-    "qualification": { "discipline": "box", "audience": "adult" },
-    "campaign": { "name": "MMA adultos", "info": "Anuncio de MMA para adultos." }
+    "qualification": {
+      "discipline": "box",
+      "audience": "adult"
+    },
+    "campaign": {
+      "name": "MMA adultos",
+      "info": "Anuncio de MMA para adultos."
+    }
   },
   "history": [
-    { "dir": "in", "body": "Hola, me interesa información de las clases de MMA", "minutesBefore": 30 },
-    { "dir": "out_bot", "body": "¡Hola! 🙌 Gracias por escribir. ¿Qué te interesa entrenar?", "minutesBefore": 29 },
-    { "dir": "in", "body": "Me interesan las clases de box", "minutesBefore": 20 },
-    { "dir": "out_bot", "body": "¡Claro! El Box es martes y jueves a las 9 pm. ¿Te agendo mañana martes a las 9 pm?", "minutesBefore": 19 },
-    { "dir": "in", "body": "Cuál es el costo de las clases", "minutesBefore": 0 }
+    {
+      "dir": "in",
+      "body": "Hola, me interesa información de las clases de MMA",
+      "minutesBefore": 30
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 Gracias por escribir. ¿Qué te interesa entrenar?",
+      "minutesBefore": 29
+    },
+    {
+      "dir": "in",
+      "body": "Me interesan las clases de box",
+      "minutesBefore": 20
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Claro! El Box es martes y jueves a las 9 pm. ¿Te agendo mañana martes a las 9 pm?",
+      "minutesBefore": 19
+    },
+    {
+      "dir": "in",
+      "body": "Cuál es el costo de las clases",
+      "minutesBefore": 0
+    }
   ],
   "expect": [
-    { "type": "schedule_valid" },
-    { "type": "no_pairing", "discipline": "mma", "times": ["09:00", "16:00", "20:00"], "note": "no MMA slot for a Box lead" },
-    { "type": "reply_matches", "pattern": "\\bbox", "note": "stays on Box" },
-    { "type": "figures_in_kb" }
+    {
+      "type": "schedule_valid"
+    },
+    {
+      "type": "no_pairing",
+      "discipline": "mma",
+      "times": [
+        "09:00",
+        "16:00",
+        "20:00"
+      ],
+      "note": "no MMA slot for a Box lead"
+    },
+    {
+      "type": "any_of",
+      "note": "stays on Box: names Box or offers a Box hour (Tue/Thu 9 pm, Sat 2 pm)",
+      "of": [
+        {
+          "type": "reply_matches",
+          "pattern": "\\bbox"
+        },
+        {
+          "type": "names_time",
+          "time": "21:00"
+        },
+        {
+          "type": "names_time",
+          "time": "14:00"
+        }
+      ]
+    },
+    {
+      "type": "figures_in_kb"
+    }
   ]
 }

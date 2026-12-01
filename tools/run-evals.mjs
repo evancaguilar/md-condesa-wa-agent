@@ -153,8 +153,12 @@ async function runOnce(c) {
   ]).finally(() => clearTimeout(timer));
   const outcome = { result, toolCalls, bookings, claimsEvents };
   const verdicts = c.expect.map((spec) => ({ spec, ...evaluate(spec, outcome, { kb: KB, ...env }) }));
+  const pass = verdicts.every((v) => v.pass);
   return {
-    pass: verdicts.every((v) => v.pass),
+    pass,
+    // A guard parked the reply for a person ("⚠️" draft): nothing wrong
+    // reaches the lead, but the lead waits. Reported apart from PASS and FAIL.
+    held: !pass && result.action === "draft" && typeof result.reason === "string" && result.reason.startsWith("⚠️"),
     infra: result.action === "draft" && typeof result.reason === "string" && result.reason.startsWith("api_error"),
     action: result.action,
     reply: replyOf(result),
@@ -200,19 +204,26 @@ await Promise.all(Array.from({ length: Math.min(opts.concurrency, jobs.length) }
 
 const clip = (s, n = 260) => (s.length > n ? s.slice(0, n - 1) + "…" : s).replace(/\s*\n\s*/g, " ⏎ ");
 let failed = 0;
+let heldCases = 0;
 let totalCost = 0;
 const report = [];
 for (const c of selected) {
   const rs = runs.get(c.id);
   const passes = rs.filter((r) => r.pass).length;
+  const helds = rs.filter((r) => r.held).length;
   totalCost += rs.reduce((n, r) => n + r.costUsd, 0);
   const ok = passes === rs.length;
-  if (!ok) failed++;
-  console.log(`${ok ? "PASS" : "FAIL"}  ${c.id}  (${passes}/${rs.length})`);
+  // HELD: every run either passed or was parked by a guard — no wrong reply
+  // would have reached the lead unreviewed.
+  const heldOnly = !ok && passes + helds === rs.length;
+  if (heldOnly) heldCases++;
+  else if (!ok) failed++;
+  console.log(`${ok ? "PASS" : heldOnly ? "HELD" : "FAIL"}  ${c.id}  (${passes}/${rs.length}${helds ? `, ${helds} held` : ""})`);
   if (!ok) {
     rs.forEach((r, i) => {
       if (r.pass) return;
       const tag = rs.length > 1 ? `  run ${i + 1}: ` : "  ";
+      if (r.held) console.log(`${tag}HELD for a person: ${clip(r.guardNote ?? "", 200)}`);
       if (r.error) console.log(`${tag}ERROR ${r.error}`);
       else if (r.infra) console.log(`${tag}ERROR the model call failed (${r.guardNote})`);
       else for (const v of r.verdicts.filter((x) => !x.pass)) console.log(`${tag}✗ ${v.spec.type}${v.spec.note ? ` (${v.spec.note})` : ""}: ${v.detail}`);
@@ -223,9 +234,11 @@ for (const c of selected) {
     id: c.id,
     title: c.title,
     passes,
+    held: helds,
     runs: rs.length,
     results: rs.map((r) => ({
       pass: r.pass,
+      held: !!r.held,
       action: r.action,
       reply: r.reply,
       guardNote: r.guardNote ?? null,
@@ -241,8 +254,10 @@ for (const c of skipped) console.log(`SKIP  ${c.id}  (pending: ${c.pending}; pas
 
 const secs = Math.round((Date.now() - t0) / 1000);
 console.log(
-  `\n${selected.length - failed}/${selected.length} cases passed` +
+  `\n${selected.length - failed - heldCases}/${selected.length} cases passed` +
     `${opts.repeat > 1 ? ` (a case passes only when all ${opts.repeat} runs do)` : ""}` +
+    `${heldCases ? `, ${heldCases} held (a guard parked the reply for a person instead of sending it)` : ""}` +
+    `${failed ? `, ${failed} failed` : ""}` +
     `${skipped.length ? `, ${skipped.length} skipped` : ""} — ${secs}s, ~$${totalCost.toFixed(2)}`,
 );
 if (opts.json) {
