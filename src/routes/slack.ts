@@ -46,10 +46,11 @@ import { AUTO_SEND_DAILY_CAP, setAutoSendEnabled } from "../services/auto-send.j
 import { OptedOutError } from "../services/wa.js";
 import { ChannelCapabilityError } from "../services/channel.js";
 import {
-  approveAndSend,
   discardApproval,
-  editAndSend,
+  heldSlackEditText,
   markStudentFromApproval,
+  slackApproveAndSend,
+  slackEditAndSend,
   takeoverApproval,
 } from "../services/approvals.js";
 import {
@@ -146,7 +147,7 @@ async function dispatchAction(
   try {
     switch (action.verb) {
       case "approve":
-        return await onApprove(env, num(action.arg));
+        return await onApprove(env, num(action.arg), by);
       case "takeover":
         return await onTakeover(env, num(action.arg));
       case "takeover_phone":
@@ -197,8 +198,11 @@ async function dispatchAction(
 // The shared flows claim the approval atomically and handle card updates +
 // window-closed handling; a lost race (already resolved) is a silent no-op here.
 
-async function onApprove(env: Env, id: number): Promise<void> {
-  await approveAndSend(env, id);
+// Aprobar / Editar go through the pre-send check (services/presend-check.ts):
+// a flagged draft or an edited text with notes is held once, the notes land
+// in the card's thread, and the identical second submission sends it.
+async function onApprove(env: Env, id: number, by: string | null): Promise<void> {
+  await slackApproveAndSend(env, id, by ?? "slack");
 }
 
 async function onTakeover(env: Env, id: number): Promise<void> {
@@ -277,7 +281,7 @@ async function onViewSubmission(
   }
   if (target.kind !== "approval") return;
   if (!interaction.firstInputValue) return;
-  await editAndSend(env, target.id, interaction.firstInputValue);
+  await slackEditAndSend(env, target.id, interaction.firstInputValue, interaction.user ?? "slack");
 }
 
 // ---- booking-capture card actions ----
@@ -344,6 +348,9 @@ async function openEditModal(
   const id = num(action.arg);
   const a = await loadPending(env, id);
   if (!a) return;
+  // A text the pre-send check held reopens as written: submitting it again
+  // unchanged sends it (services/approvals.ts slackEditAndSend).
+  const held = await heldSlackEditText(env, id);
   const view = {
     type: "modal",
     private_metadata: String(id),
@@ -359,7 +366,7 @@ async function openEditModal(
           type: "plain_text_input",
           action_id: "edit_input",
           multiline: true,
-          initial_value: a.draft,
+          initial_value: held ?? a.draft,
         },
       },
     ],

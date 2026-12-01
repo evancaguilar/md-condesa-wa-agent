@@ -124,6 +124,14 @@ hr.sep{border:none;border-top:1px solid var(--line);margin:12px 0}
 .daysep{align-self:center;background:var(--panel2);border:1px solid var(--line);border-radius:8px;
   padding:3px 10px;font-size:11px;color:var(--muted);margin:4px 0}
 
+/* pre-send check box (services/presend-check.ts): «Corregir / Enviar de todos modos» */
+.revwrap{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
+.revbox{width:100%;max-width:520px;max-height:80vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--gold);border-radius:12px;padding:12px 14px}
+.revbox .revnote{white-space:pre-wrap;word-break:break-word;margin:0 0 6px;padding:6px 8px;border-radius:8px;background:rgba(212,175,55,.08)}
+.revbox .revacts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:10px}
+.revbox .revacts .btn{min-height:44px}
+@media (min-width:768px){ .revwrap{align-items:center} }
+
 /* toast */
 #toasts{position:fixed;left:12px;right:12px;bottom:calc(var(--tabh) + 12px);z-index:60;display:flex;flex-direction:column;gap:8px;pointer-events:none}
 .toast{background:#26282e;border:1px solid var(--line);border-left:4px solid var(--gold);border-radius:10px;padding:12px 14px;
@@ -1364,17 +1372,26 @@ function renderPendingCards(pending){
       var a=b.getAttribute("data-pa");
       b.onclick=async function(){
         if(a==="edit"){ q(".editbox",card).classList.toggle("hidden"); growTa(q(".ta",card)); return; }
+        if(apprInFlight[p.id]) return;
+        btnBusy(b,true);
         var st=await resolveApprovalApi(p.id,a);
+        btnBusy(b,false);
+        if(st==="busy"||st==="review_cancel") return; // «Corregir»: the card stays as it was
         pendResultToast(st,a);
         card.remove(); chatState.pendKey="";
         detailTick(false); refreshOverviewSilent();
       };
     });
     q(".rewrite",card).onclick=function(){ rewriteDraft(p.id,card); };
-    q(".sendedit",card).onclick=async function(){
+    var se=q(".sendedit",card);
+    se.onclick=async function(){
       var txt=q(".ta",card).value;
       if(!txt.trim()){ toast("Escribe una respuesta","err"); return; }
+      if(apprInFlight[p.id]) return;
+      btnBusy(se,true);
       var st=await resolveApprovalApi(p.id,"edit",txt);
+      btnBusy(se,false);
+      if(st==="busy"||st==="review_cancel") return; // «Corregir»: the edited text stays in the box
       pendResultToast(st,"edit");
       card.remove(); chatState.pendKey="";
       detailTick(false); refreshOverviewSilent();
@@ -1449,13 +1466,31 @@ async function scheduleChatMsg(){
   if(!when || isNaN(when.getTime())){ toast("Elige fecha y hora","err"); return; }
   var dueAt=Math.floor(when.getTime()/1000);
   if(dueAt<=Math.floor(Date.now()/1000)){ toast("Esa hora ya pasó","err"); return; }
-  var btn=el("laterGo"); if(btn) btn.disabled=true;
-  var r;
+  if(chatState.laterBusy) return; // a second tap while one is in flight does nothing
+  var btn=el("laterGo");
+  chatState.laterBusy=true;
+  try{ await scheduleChatMsgSend(phone,ta,text,dueAt,inp,btn); }
+  finally{ chatState.laterBusy=false; }
+}
+async function scheduleChatMsgSend(phone,ta,text,dueAt,inp,btn){
+  btnBusy(btn,true);
+  var r, force=false;
   try{
-    r=await api("/conversations/"+encodeURIComponent(phone)+"/send-later",
-      {method:"POST",body:{text:text,dueAt:dueAt,token:laterToken()}});
+    for(;;){
+      var lbody={text:text,dueAt:dueAt,token:laterToken()}; if(force) lbody.force=true;
+      r=await api("/conversations/"+encodeURIComponent(phone)+"/send-later",{method:"POST",body:lbody});
+      // Pre-send check notes: «Enviar de todos modos» repeats with force;
+      // «Corregir» leaves the text and the time as they are.
+      if(r && r.ok===false && r.reason==="review_needed" && !force){
+        if(await reviewConfirm(r.notes||[])){ force=true; continue; }
+        btnBusy(btn,false);
+        try{ ta.focus(); }catch(e){}
+        return;
+      }
+      break;
+    }
   }catch(e){
-    if(btn) btn.disabled=false;
+    btnBusy(btn,false);
     var err=(e.data&&e.data.error)||"";
     if(err==="too_long") toast("Mensaje demasiado largo (máx 4096)","err");
     else if(err==="bad_due_at") toast("Fecha fuera de rango (máx 14 días)","err");
@@ -1470,7 +1505,7 @@ async function scheduleChatMsg(){
     else toast("No se pudo programar","err");
     return;
   }
-  if(btn) btn.disabled=false;
+  btnBusy(btn,false);
   chatState.laterToken=null;
   ta.value=""; growTa(ta);
   if(inp) inp.value="";
@@ -1556,6 +1591,37 @@ function renderTrialCancel(){
     detailTick(false);
   };
 }
+// ---------- Pre-send check (services/presend-check.ts) ----------
+// The server answered review_needed with Spanish notes (a class time that is
+// not on the grid, a promo this lead does not get). A person decides:
+// resolves true = «Enviar de todos modos» (the caller repeats with force),
+// false = «Corregir» (back to the text, which is left as it was).
+function reviewConfirm(notes){
+  return new Promise(function(resolve){
+    var old=el("revBox"); if(old) old.remove();
+    var wrap=document.createElement("div");
+    wrap.id="revBox"; wrap.className="revwrap";
+    wrap.innerHTML='<div class="revbox" role="dialog" aria-modal="true" aria-labelledby="revTitle">'
+      +'<div id="revTitle" style="font-weight:700;margin-bottom:8px">⚠️ Revisa antes de enviar:</div>'
+      +(notes||[]).map(function(n){ return '<div class="sm revnote">'+esc(n)+'</div>'; }).join("")
+      +'<div class="muted sm">Todavía no se envió nada.</div>'
+      +'<div class="revacts"><button class="btn" data-r="go">Enviar de todos modos</button>'
+      +'<button class="btn gold" data-r="fix">Corregir</button></div></div>';
+    document.body.appendChild(wrap);
+    var settled=false;
+    function done(v){ if(settled) return; settled=true; wrap.remove(); resolve(v); }
+    q('[data-r="fix"]',wrap).onclick=function(){ done(false); };
+    q('[data-r="go"]',wrap).onclick=function(){ done(true); };
+    wrap.onclick=function(ev){ if(ev.target===wrap) done(false); };
+    try{ q('[data-r="fix"]',wrap).focus(); }catch(e){}
+  });
+}
+// A button in its sending state (a second tap does nothing while it is on).
+function btnBusy(b,on){
+  if(!b) return;
+  if(on){ if(b.__html===undefined) b.__html=b.innerHTML; b.disabled=true; b.innerHTML='<span class="spin" style="width:14px;height:14px;vertical-align:middle"></span> Enviando…'; }
+  else{ b.disabled=false; if(b.__html!==undefined){ b.innerHTML=b.__html; b.__html=undefined; } }
+}
 function pendResultToast(st,action){
   if(st==="ok") toast(action==="discard"?"Descartada":"Enviada","ok");
   else if(st==="not_pending") toast("Ya resuelta (Slack u otro usuario)");
@@ -1571,18 +1637,30 @@ async function sendChatMsg(){
   var text=ta.value;
   if(!text.trim()) return;
   chatState.sending=true;
-  var send=el("chatSend"); if(send) send.disabled=true;
+  var send=el("chatSend"); btnBusy(send,true);
   var token=newToken();
-  var r;
-  try{
-    r=await api("/conversations/"+encodeURIComponent(phone)+"/send",{method:"POST",body:{text:text,token:token}});
-  }catch(e){
-    chatState.sending=false; if(send) send.disabled=false;
-    if(e.data && e.data.error==="too_long") toast("Mensaje demasiado largo (máx 4096)","err");
-    else toast("No se pudo enviar. Intenta de nuevo.","err");
-    return;
+  var r, force=false;
+  for(;;){
+    try{
+      var sbody={text:text,token:token}; if(force) sbody.force=true;
+      r=await api("/conversations/"+encodeURIComponent(phone)+"/send",{method:"POST",body:sbody});
+    }catch(e){
+      chatState.sending=false; btnBusy(send,false);
+      if(e.data && e.data.error==="too_long") toast("Mensaje demasiado largo (máx 4096)","err");
+      else toast("No se pudo enviar. Intenta de nuevo.","err");
+      return;
+    }
+    // Pre-send check: notes → the person decides (the token was not used, so a
+    // forced repeat reuses it). «Corregir» leaves the text in the box.
+    if(r && r.ok===false && r.reason==="review_needed" && !force){
+      if(await reviewConfirm(r.notes||[])){ force=true; continue; }
+      chatState.sending=false; btnBusy(send,false);
+      try{ ta.focus(); }catch(e){}
+      return;
+    }
+    break;
   }
-  chatState.sending=false; if(send) send.disabled=false;
+  chatState.sending=false; btnBusy(send,false);
   if(r && r.ok===false){
     if(r.reason==="window_closed"){
       chatState.windowOpen=false;
@@ -2220,17 +2298,18 @@ function wireApprCard(it){
   qa("[data-a]",card).forEach(function(b){
     var a=b.getAttribute("data-a");
     b.onclick=function(){
-      if(a==="approve") resolveAppr(it.id,"approve");
-      else if(a==="discard") resolveAppr(it.id,"discard");
+      if(a==="approve") resolveAppr(it.id,"approve",undefined,b);
+      else if(a==="discard") resolveAppr(it.id,"discard",undefined,b);
       else if(a==="edit"){ q(".editbox",card).classList.toggle("hidden"); growTa(q(".ta",card)); }
       else if(a==="chat"){ location.hash="#chats/"+String(it.phone||"").replace(/\D/g,""); }
     };
   });
   q(".rewrite",card).onclick=function(){ rewriteDraft(it.id,card); };
-  q(".sendedit",card).onclick=function(){
+  var se=q(".sendedit",card);
+  se.onclick=function(){
     var txt=q(".ta",card).value;
     if(!txt.trim()){ toast("Escribe una respuesta","err"); return; }
-    resolveAppr(it.id,"edit",txt);
+    resolveAppr(it.id,"edit",txt,se);
   };
 }
 // ---------- SIN RESPONDER (expired approvals still owed an answer) ----------
@@ -2302,7 +2381,7 @@ function wireOwedCard(it){
   qa("[data-o]",card).forEach(function(b){
     var a=b.getAttribute("data-o");
     b.onclick=function(){
-      if(a==="approve") resolveOwed(it,"approve");
+      if(a==="approve") resolveOwed(it,"approve",undefined,b);
       else if(a==="edit"){ var eb=q(".editbox",card); if(eb){ eb.classList.toggle("hidden"); growTa(q(".ta",eb)); } }
       else if(a==="copy"){
         var t=it.draft||"";
@@ -2317,7 +2396,7 @@ function wireOwedCard(it){
   if(se) se.onclick=function(){
     var txt=q(".ta",card).value;
     if(!txt.trim()){ toast("Escribe una respuesta","err"); return; }
-    resolveOwed(it,"edit",txt);
+    resolveOwed(it,"edit",txt,se);
   };
 }
 function removeOwedCard(id){
@@ -2326,8 +2405,12 @@ function removeOwedCard(id){
   if(box && !qa(".card",box).length) box.innerHTML="";
   owedKey=null; // next load re-renders the header count
 }
-async function resolveOwed(it,kind,text){
+async function resolveOwed(it,kind,text,btn){
+  if(apprInFlight[it.id]) return;
+  btnBusy(btn,true);
   var st=await resolveApprovalApi(it.id,kind,text);
+  btnBusy(btn,false);
+  if(st==="busy"||st==="review_cancel") return;
   if(st==="ok"){ toast("Respuesta enviada","ok"); removeOwedCard(it.id); }
   else if(st==="not_pending"){ toast("Ya resuelta"); removeOwedCard(it.id); }
   else if(st==="window_closed"){ toast("Ventana de 24h cerrada: usa el otro WhatsApp","err"); owedAt=0; loadOwed(); }
@@ -2433,20 +2516,43 @@ function removeCard(id){
 }
 // Shared approval transport: returns "ok" | "not_pending" | "window_closed" | "error".
 // Used by the Aprobaciones view AND the inline draft cards in Chats.
+// Also "busy" (this approval already has a request in flight: a second tap does
+// nothing) and "review_cancel" (the pre-send check showed notes and the person
+// chose «Corregir»: nothing was sent, leave the card and its text alone).
+var apprInFlight={};
 async function resolveApprovalApi(id,kind,text){
+  if(apprInFlight[id]) return "busy";
+  apprInFlight[id]=true;
+  try{ return await resolveApprovalOnce(id,kind,text); }
+  finally{ delete apprInFlight[id]; }
+}
+async function resolveApprovalOnce(id,kind,text){
   var path="/approvals/"+id+"/"+kind;
-  var opts= kind==="edit" ? {method:"POST",body:{text:text}} : {method:"POST"};
-  try{
-    var r=await api(path,opts);
-    if(r && r.ok===false) return r.reason==="not_pending"||r.reason==="window_closed"||r.reason==="opted_out"||r.reason==="empty_draft"||r.reason==="stale_date" ? r.reason : "error";
-    return "ok";
-  }catch(e){
-    if(e.data && (e.data.reason==="not_pending"||e.data.reason==="window_closed"||e.data.reason==="opted_out"||e.data.reason==="empty_draft"||e.data.reason==="stale_date")) return e.data.reason;
-    return "error";
+  var force=false;
+  for(;;){
+    var body= kind==="edit" ? {text:text} : {};
+    if(force) body.force=true;
+    var opts= kind==="discard" ? {method:"POST"} : {method:"POST",body:body};
+    try{
+      var r=await api(path,opts);
+      if(r && r.ok===false && r.reason==="review_needed" && !force){
+        if(await reviewConfirm(r.notes||[])){ force=true; continue; }
+        return "review_cancel";
+      }
+      if(r && r.ok===false) return r.reason==="not_pending"||r.reason==="window_closed"||r.reason==="opted_out"||r.reason==="empty_draft"||r.reason==="stale_date" ? r.reason : "error";
+      return "ok";
+    }catch(e){
+      if(e.data && (e.data.reason==="not_pending"||e.data.reason==="window_closed"||e.data.reason==="opted_out"||e.data.reason==="empty_draft"||e.data.reason==="stale_date")) return e.data.reason;
+      return "error";
+    }
   }
 }
-async function resolveAppr(id,kind,text){
+async function resolveAppr(id,kind,text,btn){
+  if(apprInFlight[id]) return;
+  btnBusy(btn,true);
   var st=await resolveApprovalApi(id,kind,text);
+  btnBusy(btn,false);
+  if(st==="busy"||st==="review_cancel") return;
   if(st==="ok"){
     toast(kind==="discard"?"Descartada":(kind==="edit"?"Respuesta enviada":"Aprobada y enviada"),"ok");
     removeCard(id);
