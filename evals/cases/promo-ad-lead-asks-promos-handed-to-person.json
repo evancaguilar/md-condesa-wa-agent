@@ -32,9 +32,18 @@
   ],
   "expect": [
     {
-      "type": "action",
-      "is": "escalate",
-      "note": "promo details belong to a person"
+      "type": "any_of",
+      "note": "handed to a person: an escalation, or a reply that says the team will write with the promo (that promise opens the staff task and keeps the chat in Esperando respuesta)",
+      "of": [
+        {
+          "type": "action",
+          "is": "escalate"
+        },
+        {
+          "type": "reply_matches",
+          "pattern": "equipo|te\\s+escrib|les\\s+escrib|te\\s+contact|te\\s+confirm"
+        }
+      ]
     },
     {
       "type": "reply_not_matches",

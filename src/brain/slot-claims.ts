@@ -152,6 +152,46 @@ function disciplinePositions(seg: string): { key: string; at: number }[] {
   return out;
 }
 
+/** "…, no Jiu-Jitsu", "ni Box", "en vez de MMA": words right before a mention that rule the discipline OUT. */
+const RULED_OUT_BEFORE_RE = /(?:\b(?:no|ni|tampoco)\s+(?:es\s+|son\s+|seria\s+)?|\ben\s+(?:vez|lugar)\s+de\s+)$/;
+
+/**
+ * Like disciplinesIn, minus a discipline the copy names ONLY to rule it out
+ * ("A esa edad es Mini Muay Thai, no Jiu-Jitsu 🙌 … miércoles 3:15 pm" —
+ * 2026-12-01: the 3:15 was paired with Jiu-Jitsu and a correct reply was held
+ * for a person). A discipline with at least one plain mention still counts.
+ * Used only to pair an OFFERED hour with its discipline; denials ("no hay
+ * Jiu-Jitsu a las 6") are judged by the claims check.
+ */
+function offeredDisciplinesIn(seg: string): string[] {
+  const out: string[] = [];
+  const consider = (key: string, re: RegExp) => {
+    if (out.includes(key)) return;
+    // One mention can match the pattern twice ("jiu" + "jitsu"): judge the
+    // words before the START of each run of adjacent matches.
+    let runStart = -1;
+    let runEnd = -1;
+    const plain = (start: number) => !RULED_OUT_BEFORE_RE.test(seg.slice(Math.max(0, start - 16), start));
+    for (const m of seg.matchAll(new RegExp(re.source, "g"))) {
+      const at = m.index ?? 0;
+      if (runStart >= 0 && at - runEnd <= 2) {
+        runEnd = at + m[0].length;
+        continue;
+      }
+      if (runStart >= 0 && plain(runStart)) {
+        out.push(key);
+        return;
+      }
+      runStart = at;
+      runEnd = at + m[0].length;
+    }
+    if (runStart >= 0 && plain(runStart)) out.push(key);
+  };
+  consider("baby", /baby\s*fight|\bbfc\b/);
+  for (const svc of CLIENT.services) if (svc.match) consider(svc.key, new RegExp(svc.match));
+  return out;
+}
+
 function disciplinesIn(seg: string): string[] {
   const out: string[] = [];
   if (/baby\s*fight|\bbfc\b/.test(seg)) out.push("baby");
@@ -680,9 +720,9 @@ export function findSlotClaimIssues(
     const tail = t.slice(tok.end, Math.min(nextAt, sb)).split(/[,;]|\s(?:o|y|u)\s/)[0] ?? "";
     const headRaw = t.slice(prevEnd, tok.at);
     const head = headRaw.slice(Math.max(headRaw.lastIndexOf(","), headRaw.lastIndexOf(";")) + 1);
-    const discs = disciplinesIn(tail);
+    const discs = offeredDisciplinesIn(tail);
     const disc = discs.length === 1 ? discs[0]! : (() => {
-      const h = disciplinesIn(head);
+      const h = offeredDisciplinesIn(head);
       return h.length === 1 ? h[0]! : null;
     })();
     // No discipline in the hour's own clause: the disciplines the sentence
@@ -690,7 +730,7 @@ export function findSlotClaimIssues(
     // 7 u 8 pm" — the 7 is Jiu-Jitsu, not the lead's MMA). The hour passes
     // when one of them has the row; only a sentence naming NONE falls back to
     // the lead's own discipline below.
-    const sentenceDiscs = disc ? [] : disciplinePositions(t.slice(sa, sb)).map((d) => d.key);
+    const sentenceDiscs = disc ? [] : offeredDisciplinesIn(t.slice(sa, sb));
     const namedGroup = groupHint(tail) ?? groupHint(head);
     const band = namedGroup ?? opts.band;
     // A teen lead on a row they may book (adult Muay Thai, Saturday adult
