@@ -772,6 +772,8 @@ export function buildContextBlock(
   // Promised-but-unbooked retry (brain/booking-retry.ts): same rule — per-turn
   // context only, last, so the cached prefix is untouched.
   if (ctx.bookingRetryInstruction) lines.push(ctx.bookingRetryInstruction);
+  // Claims-check retry (brain/schedule-claims.ts): same rule.
+  if (ctx.claimsCheckInstruction) lines.push(ctx.claimsCheckInstruction);
 
   return lines.join("\n");
 }

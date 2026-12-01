@@ -8,6 +8,7 @@ import { KB } from "../kb.js";
 import { createBrain, type AccrueUsage } from "./claude.js";
 import { assembleOverlay } from "./overlay.js";
 import type { BookingRetryEvent } from "./booking-retry.js";
+import type { ClaimsCheckEvent } from "./schedule-claims.js";
 import { listKbSections } from "../db/queries-admin.js";
 
 export { createBrain } from "./claude.js";
@@ -24,6 +25,10 @@ export function createBrainWithKb(deps: {
   onBookingFailure?: BookingFailureNotifier;
   /** ops_log sink for promised-but-unbooked retries (brain/booking-retry.ts). */
   onBookingRetry?: (ev: BookingRetryEvent) => Promise<void>;
+  /** Claims check (brain/schedule-claims.ts): kv switches, ops_log sink, skip counter. */
+  claimsCheckSwitches?: () => Promise<{ claims: boolean; constraints: boolean }>;
+  onClaimsCheck?: (ev: ClaimsCheckEvent) => Promise<void>;
+  onClaimsCheckSkip?: (ev: { phone: string; reason: string; ms: number }) => Promise<void>;
   fetchImpl?: typeof fetch;
 }): BrainPort {
   return createBrain({ ...deps, kb: KB });

@@ -446,6 +446,13 @@ export interface ConvoContext {
    * cached system blocks, tools and thinking config stay byte-identical.
    */
   bookingRetryInstruction?: string;
+  /**
+   * Set ONLY by respond()'s claims-check corrective call (brain/schedule-claims.ts):
+   * the reply stated classes the grid contradicts. `<revision_horarios>` rides
+   * at the end of the per-turn context; system blocks, tools and thinking stay
+   * byte-identical.
+   */
+  claimsCheckInstruction?: string;
 }
 
 /** Input to AirtablePort.bookTrial (also emitted inside a 'book' BrainResult). */
