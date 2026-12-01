@@ -218,6 +218,12 @@ function historyDb(signal: "marker" | "row" | "none" | "probe_fails", sink: { in
       if (signal === "probe_fails") throw new Error("D1 overloaded");
       return { first: signal === "row" ? { n: 1 } : null };
     }
+    // The booking-history probe (nudges.bookingHistory, 2026-12-01): one row per kind.
+    if (sql.includes("SELECT kind, MAX(due_at) AS last FROM followups")) {
+      if (signal === "probe_fails") throw new Error("D1 overloaded");
+      const last = Math.floor(Date.now() / 1000) - 10 * 86400; // a reminder 10 days ago
+      return { all: signal === "row" ? [{ kind: "day_before", last }] : [] };
+    }
     if (sql.includes("SELECT value FROM kv") && signal === "marker") {
       // A class 10 days gone: past bookingMarkerLive, inside the 60-day history window.
       const ts = Math.floor(Date.now() / 1000) - 10 * 86400;

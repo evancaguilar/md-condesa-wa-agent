@@ -276,7 +276,7 @@ export type ChatStop =
  * gerente te contacta para lo de las privadas. Mientras tanto, ¿te late venir
  * hoy a las 6 pm?" keeps the booking flow open (seen 2026-11-24).
  */
-function isBookingOffer(body: string | null | undefined): boolean {
+export function isBookingOffer(body: string | null | undefined): boolean {
   const b = body ?? "";
   if (!b.trim() || /^\[template:/.test(b) || isOwnNudge(b)) return false;
   return namesClockTime(b) || /clase-prueba|primera-clase|trial-class/i.test(b);
@@ -294,6 +294,12 @@ function isBookingOffer(body: string | null | undefined): boolean {
  *     shipped, a marker write that failed, a staff "nos comunicamos contigo".
  *  2. A later booking offer of ours (a clock time / the booking page; never the
  *     drip's own copy) ends the hold: the chat is about booking a class again.
+ *     EXCEPT once a person has written to the lead by hand during the hold
+ *     (panel `out_human` / WhatsApp-app echo `out_human_echo`): the hand-off
+ *     was taken, so only a STAFF booking offer ends it — the bot's own offer
+ *     does not (2026-12-01: the owner answered the lead by hand, the bot then
+ *     offered a Kids slot, and two "todavía no has agendado" nudges followed
+ *     while the lead wrote "Estoy esperando el mensaje").
  *     A hold still open at the end ⇒ hard stop.
  *  3. Otherwise the lead's messages SINCE our last booking offer: asked for
  *     private classes ⇒ hard stop; said the schedule as a whole does not fit
@@ -314,6 +320,8 @@ export function chatStop(input: { marker: HandoffMarker | null; recent: readonly
   let markerPending = fromMarker !== null;
   let hold: Hold | null = null;
   let lastOffer = -1;
+  // A person wrote to the lead by hand while the hold was in force.
+  let humanTook = false;
   for (let i = 0; i < sorted.length; i++) {
     const m = sorted[i]!;
     // >= : a reply sent in the same second the router set the marker comes AFTER it.
@@ -322,12 +330,17 @@ export function chatStop(input: { marker: HandoffMarker | null; recent: readonly
       markerPending = false;
     }
     if (m.direction === "in") continue;
+    const staff = m.direction === "out_human" || m.direction === "out_human_echo";
     if (isBookingOffer(m.body)) {
+      // The bot's own offer does not undo a hand-off a person already took.
+      if (hold && humanTook && !staff) continue;
       lastOffer = i;
       hold = null;
+      humanTook = false;
     } else if (promisesHumanContact(m.body)) {
       hold = { level: "hard", reason: "contact_promised", ts: m.ts, text: clip(m.body) };
     }
+    if (hold && staff) humanTook = true;
   }
   if (markerPending) hold = fromMarker;
   if (hold) return hold;

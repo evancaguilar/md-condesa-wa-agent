@@ -149,6 +149,21 @@ export const THANKS_PHRASES: readonly string[] = [
   "alli estare",
   "ahi estaremos",
   "ahi nos vemos",
+  // blessings — a closer, never a question (2026-12-01 acknowledgement gate)
+  "primero dios",
+  "si dios quiere",
+  "dios quiera",
+  "dios mediante",
+  "con el favor de dios",
+  "gracias a dios",
+  "dios te bendiga",
+  "dios le bendiga",
+  "dios lo bendiga",
+  "dios la bendiga",
+  "dios los bendiga",
+  "dios les bendiga",
+  "bendiciones",
+  "amen",
 ];
 
 /**
