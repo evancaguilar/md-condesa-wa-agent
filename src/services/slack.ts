@@ -943,6 +943,11 @@ export async function postStaleApproveWarning(env: Env, a: PendingApproval, labe
   const text = `⚠️ No se envió: ${label}. Usa ✏️ Editar para corregir el día/hora y envíalo.`;
   await postMessage(env, [section(text)], text, { thread_ts: a.slack_ts });
 }
+/** A note in the approval card's thread (no-op without a card). Pre-send check notes. */
+export async function postApprovalThreadNote(env: Env, a: Pick<PendingApproval, "slack_ts">, text: string): Promise<void> {
+  if (!a.slack_ts) return;
+  await postMessage(env, [section(text)], text, { thread_ts: a.slack_ts });
+}
 /** The draft was moot (stale date, the lead wrote again): a fresh brain turn replaces it. */
 export function markRegeneratedCard(env: Env, a: PendingApproval, why: string): Promise<void> {
   return updateResolvedCard(env, a, `🔄 *Reemplazada* — ${why}; el bot generó una respuesta nueva`, a.draft);

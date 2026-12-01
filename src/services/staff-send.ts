@@ -38,7 +38,9 @@ export type StaffSendResult =
         | "duplicate"
         | "window_closed"
         | "opted_out";
-    };
+    }
+  /** Pre-send check raised notes (services/presend-check.ts): nothing sent, token not burned. */
+  | { ok: false; reason: "review_needed"; notes: string[] };
 
 /** Staff sends to an opted-out lead need an explicit override (force:true). */
 export interface StaffSendOpts {
@@ -61,6 +63,13 @@ export interface StaffSendDeps {
    * tests can omit it; awaited, because Workers kill floating promises.
    */
   auditSend?(env: Env, phone: string, text: string, by: string): Promise<void>;
+  /**
+   * Pre-send check of the typed text (services/presend-check.ts presendGate,
+   * bound by the route with who / path / force). Runs after the opt-out check
+   * and BEFORE the token claim, so a held message can be retried with the
+   * same token. Optional: absent ⇒ no check.
+   */
+  presend?(text: string): Promise<{ ok: true } | { ok: false; notes: string[] }>;
 }
 
 /**
@@ -87,6 +96,11 @@ export async function sendStaffText(
   // Checked before the token claim so an override retry isn't burned.
   if (contact.status === "opted_out" && opts?.force !== true) {
     return { ok: false, reason: "opted_out" };
+  }
+
+  if (deps.presend) {
+    const check = await deps.presend(text);
+    if (!check.ok) return { ok: false, reason: "review_needed", notes: check.notes };
   }
 
   const claimed = await kvSetIfAbsent(

@@ -15,7 +15,9 @@ import {
 import {
   getContact,
   insertEdit,
+  kvDelete,
   kvGet,
+  kvSet,
   resolveApproval,
   setContactStatus,
   setHumanOverride,
@@ -35,11 +37,23 @@ import {
   markStudentCard,
   markTakenOverCard,
   markWindowClosedCard,
+  postApprovalThreadNote,
   postStaleApproveWarning,
 } from "../services/slack.js";
 import { DEFAULT_APPROVALS, timeoutPolicy } from "./slack-timeouts.js";
 import { editedSendIssue, lateSendIssue, staleDateLabel } from "./stale-dates.js";
 import { CLIENT } from "../client.gen.js";
+import {
+  decodeLastEdit,
+  encodeLastEdit,
+  isRepeatWithinTtl,
+  presendGate,
+  slackAttemptKey,
+  slackLastEditKey,
+  slackPresendNote,
+  type PresendChecker,
+  type PresendRequest,
+} from "./presend-check.js";
 
 /**
  * Panel-only option: also accept an `expired` row (the «Sin responder» section,
@@ -49,12 +63,20 @@ import { CLIENT } from "../client.gen.js";
  */
 export interface SendOpts {
   allowExpired?: boolean;
+  /**
+   * Pre-send check of the person's text (services/presend-check.ts). Passed by
+   * the panel and Slack routes; absent ⇒ no check (the cron's best-bet sends,
+   * tests that predate it). Runs AFTER the stale-date refusal.
+   */
+  presend?: PresendRequest;
 }
 
 /** Result of an approval flow. `ok:false` carries a machine-readable reason. */
 export type ApprovalResult =
   | { ok: true }
-  | { ok: false; reason: "not_pending" | "window_closed" | "opted_out" | "empty_draft" | "stale_date" };
+  | { ok: false; reason: "not_pending" | "window_closed" | "opted_out" | "empty_draft" | "stale_date" }
+  /** The pre-send check raised notes: nothing was sent, the row stays as it was. */
+  | { ok: false; reason: "review_needed"; notes: string[] };
 
 const NOT_PENDING: ApprovalResult = { ok: false, reason: "not_pending" };
 const EMPTY_DRAFT: ApprovalResult = { ok: false, reason: "empty_draft" };
@@ -286,6 +308,29 @@ export async function runPostSendEffects(
   await auditHumanSlotClaims(env, phone, sentText, source);
 }
 
+/**
+ * The pre-send check of an approval path, or null to go ahead. `always`:
+ * check whatever the draft's flag (an edited text); otherwise only a draft
+ * marked guarded (kv `guarded:<id>`, one primary-key read, and only when the
+ * route opted in with opts.presend).
+ */
+async function presendHold(
+  env: Env,
+  a: PendingApproval,
+  text: string,
+  opts: SendOpts,
+  always = false,
+): Promise<ApprovalResult | null> {
+  const req = opts.presend;
+  if (!req) return null;
+  if (!always && !req.force) {
+    const guarded = await kvGet(env.DB, guardedApprovalKey(a.id)).catch(() => null);
+    if (guarded !== "1") return null;
+  }
+  const out = await presendGate(env, a.phone, text, { ...req, approvalId: a.id });
+  return out.ok ? null : { ok: false, reason: "review_needed", notes: out.notes };
+}
+
 /** Approve the drafted reply as-is and send it. */
 export async function approveAndSend(
   env: Env,
@@ -306,6 +351,11 @@ export async function approveAndSend(
     );
     return STALE_DATE;
   }
+  // A person approving a draft the bot itself flagged (⚠️ guard / a claims
+  // check it could not clear) answers for that text: same pre-send check as
+  // an edit. A clean bot draft already passed the claims check when written.
+  const held = await presendHold(env, a, a.draft, opts);
+  if (held) return held;
   const res = await claimAndSend(env, id, "approved", a.draft, a.draft, opts);
   if (res.ok) {
     await markApprovedCard(env, a, a.draft);
@@ -357,6 +407,10 @@ export async function editAndSend(
     );
     return STALE_DATE;
   }
+  // Pre-send check: an edited text always; an unchanged "edit" only when the
+  // draft was flagged (same rule as approve).
+  const held = await presendHold(env, a, finalText, opts, !noop);
+  if (held) return held;
   const res = await claimAndSend(env, id, noop ? "approved" : "edited", finalText, finalText, opts);
   if (res.ok) {
     if (noop) {
@@ -370,6 +424,88 @@ export async function editAndSend(
     await runPostSendEffects(env, id, a.phone, finalText, "edited");
   }
   return res;
+}
+
+// ---- Slack: the pre-send check as a "submit the same text twice" speed bump ----
+// A Slack modal cannot wait ~2 s for the check before its 3 s ack, so the
+// first submission that raises notes is held: notes go to the card's thread
+// and the attempt is remembered in kv (approval id + text hash, epoch value,
+// 30 min TTL). Submitting the IDENTICAL text again sends it as is (`force`);
+// a changed text is checked again. ✏️ Editar reopens with the held text.
+
+export interface SlackPresendDeps {
+  checker?: PresendChecker;
+  now?: () => number;
+  postThread?: (env: Env, a: PendingApproval, text: string) => Promise<void>;
+}
+
+async function slackPresendSend(
+  env: Env,
+  id: number,
+  text: string,
+  kind: "edit" | "approve",
+  by: string,
+  send: (presend: PresendRequest) => Promise<ApprovalResult>,
+  deps: SlackPresendDeps,
+): Promise<ApprovalResult> {
+  const now = deps.now ? deps.now() : Math.floor(Date.now() / 1000);
+  const key = slackAttemptKey(id, text);
+  const repeat = text ? isRepeatWithinTtl(await kvGet(env.DB, key).catch(() => null), now) : false;
+  const res = await send({
+    by,
+    path: kind === "edit" ? "slack_edit" : "slack_approve",
+    ...(repeat ? { force: true } : {}),
+    ...(deps.checker ? { checker: deps.checker } : {}),
+    nowSec: now,
+  });
+  if (!res.ok && res.reason === "review_needed") {
+    await kvSet(env.DB, key, String(now));
+    if (kind === "edit") await kvSet(env.DB, slackLastEditKey(id), encodeLastEdit(text, now));
+    const a = await loadApproval(env, id);
+    if (a) {
+      await (deps.postThread ?? postApprovalThreadNote)(env, a, slackPresendNote(kind, res.notes)).catch((err) =>
+        console.error("[approvals] presend thread note failed", id, err),
+      );
+    }
+  } else if (repeat) {
+    // The held attempt was used (sent, or the row resolved some other way).
+    await kvDelete(env.DB, key).catch(() => {});
+    if (kind === "edit") await kvDelete(env.DB, slackLastEditKey(id)).catch(() => {});
+  }
+  return res;
+}
+
+/** Slack ✏️ Editar submit: editAndSend behind the pre-send check. */
+export async function slackEditAndSend(
+  env: Env,
+  id: number,
+  rawText: string,
+  by: string,
+  deps: SlackPresendDeps = {},
+): Promise<ApprovalResult> {
+  const text = cleanEditedText(rawText);
+  return slackPresendSend(env, id, text, "edit", by, (presend) => editAndSend(env, id, rawText, { presend }), deps);
+}
+
+/** Slack ✅ Aprobar: approveAndSend behind the pre-send check (flagged drafts only). */
+export async function slackApproveAndSend(
+  env: Env,
+  id: number,
+  by: string,
+  deps: SlackPresendDeps = {},
+): Promise<ApprovalResult> {
+  const a = await loadApproval(env, id);
+  if (!a) return NOT_PENDING;
+  return slackPresendSend(env, id, (a.draft ?? "").trim(), "approve", by, (presend) => approveAndSend(env, id, { presend }), deps);
+}
+
+/** The held Slack edit text for ✏️ Editar's prefill, when still fresh. */
+export async function heldSlackEditText(env: Env, id: number, now: number = Math.floor(Date.now() / 1000)): Promise<string | null> {
+  try {
+    return decodeLastEdit(await kvGet(env.DB, slackLastEditKey(id)), now);
+  } catch {
+    return null;
+  }
 }
 
 /** Discard the draft without sending anything. */

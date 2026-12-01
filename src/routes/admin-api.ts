@@ -285,6 +285,7 @@ import {
 import { runKbChat, applyProposal, accrueChatUsage } from "../services/kb-editor.js";
 import { parseBookingFromText } from "../services/booking-guard.js";
 import { auditStaffSend } from "../services/slot-audit.js";
+import { presendGate } from "../services/presend-check.js";
 import { registerBooking } from "../services/booking-core.js";
 import { callAnthropic, unescapeNewlines } from "../brain/claude.js";
 import { buildSystem } from "../brain/prompt.js";
@@ -386,6 +387,9 @@ function overlayTokensWith(sections: KbSection[], next: KbSection): number {
 
 function approvalJson(r: ApprovalResult): Response {
   if (r.ok) return json({ ok: true });
+  // review_needed: the pre-send check's notes ride along for the panel's
+  // «Corregir / Enviar de todos modos» box (services/presend-check.ts).
+  if (r.reason === "review_needed") return json({ ok: false, reason: r.reason, notes: r.notes });
   return json({ ok: false, reason: r.reason });
 }
 
@@ -1172,10 +1176,21 @@ export async function handleAdminApi(
     let result: ApprovalResult;
     // allowExpired: the «Sin responder» cards reuse Aprobar/Editar while the
     // lead's 24 h window is still open (services/owed-approvals.ts).
-    if (action === "approve") result = await approveAndSend(env, id, { allowExpired: true });
-    else if (action === "edit") {
-      const body = await readJson<{ text?: string }>(req);
-      result = await editAndSend(env, id, body.text ?? "", { allowExpired: true });
+    // presend: the pre-send check of the person's text (services/presend-check.ts);
+    // `force` = «Enviar de todos modos» after the notes were shown.
+    const by = session.displayName || session.user;
+    if (action === "approve") {
+      const body = await readJson<{ force?: boolean }>(req);
+      result = await approveAndSend(env, id, {
+        allowExpired: true,
+        presend: { by, path: "panel_approve", force: body.force === true },
+      });
+    } else if (action === "edit") {
+      const body = await readJson<{ text?: string; force?: boolean }>(req);
+      result = await editAndSend(env, id, body.text ?? "", {
+        allowExpired: true,
+        presend: { by, path: "panel_edit", force: body.force === true },
+      });
     } else result = await discardApproval(env, id);
     if (result.ok) {
       // Attribution: who resolved it from the panel (Slack card stays generic).
@@ -1499,12 +1514,13 @@ async function handleStaffSend(
   phone: string,
   session: Session,
 ): Promise<Response> {
-  const body = await readJson<{ text?: string; token?: string }>(req);
+  const body = await readJson<{ text?: string; token?: string; force?: boolean }>(req);
   const token = (body.token ?? "").trim();
   // 'later:' is the scheduled-send claim namespace — an immediate send using it
   // would burn a scheduled row's at-most-once key into a fake 'sent'.
   if (!token || token.length > 128 || token.startsWith("later:"))
     return json({ error: "token_required" }, 400);
+  const by = session.displayName || session.user;
   const result = await sendStaffText(
     env,
     phone,
@@ -1517,6 +1533,8 @@ async function handleStaffSend(
       postNote: (_e, text) => ports.slack.postNote(text, { kind: "panel" }),
       // Booking-capture card + non-blocking schedule check (services/slot-audit).
       auditSend: (e, p, t, by) => auditStaffSend(e, p, t, "staff", by),
+      // Pre-send check (schedule + promo); `force` = «Enviar de todos modos».
+      presend: (t) => presendGate(env, phone, t, { by, path: "panel_send", force: body.force === true }),
     },
   );
   if (!result.ok && (result.reason === "empty" || result.reason === "too_long")) {
@@ -1540,7 +1558,7 @@ async function handleSendLater(
   phone: string,
   session: Session,
 ): Promise<Response> {
-  const body = await readJson<{ text?: string; dueAt?: number; token?: string }>(req);
+  const body = await readJson<{ text?: string; dueAt?: number; token?: string; force?: boolean }>(req);
   const text = (body.text ?? "").trim();
   if (!text) return json({ error: "empty" }, 400);
   if (text.length > STAFF_TEXT_MAX) return json({ error: "too_long" }, 400);
@@ -1561,6 +1579,17 @@ async function handleSendLater(
   // only be silently swallowed at fire time — reject it while a human is here.
   if (contact.status === "opted_out") return json({ error: "opted_out" }, 409);
   const clamped = shiftOutOfQuiet(dueAt);
+  // Pre-send check (services/presend-check.ts), judged at the moment it will
+  // go out ("hoy a las 7 pm" in a message for tomorrow means tomorrow).
+  {
+    const check = await presendGate(env, phone, text, {
+      by: session.displayName || session.user,
+      path: "panel_send_later",
+      force: body.force === true,
+      nowSec: clamped,
+    });
+    if (!check.ok) return json({ ok: false, reason: "review_needed", notes: check.notes });
+  }
   // INSERT OR IGNORE on UNIQUE(phone, kind, airtable_record_id): a double submit
   // carrying the same client token is a no-op, never a second queued message.
   await scheduleFollowup(env.DB, {
