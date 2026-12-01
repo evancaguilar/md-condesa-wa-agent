@@ -334,6 +334,18 @@ test("offerContextLines: an ad that talks about Black Friday with no live promo 
   assert.match(lines[0]!, /el anuncio que tocó el lead habla de una promoción/);
 });
 
+test("offerContextLines: promo question on an ordinary day (no promo loaded, no promo ad) → no denial, no hand-off by default", () => {
+  const lines = offerContextLines(offer(), { leadText: "¿Tienen alguna promoción?", adText: "Clases de Muay Thai en la Condesa" });
+  assert.equal(lines.length, 1);
+  assert.match(lines[0]!, /no afirmes que no hay promociones/);
+  assert.match(lines[0]!, /sigue agendando/);
+  assert.ok(!/escalate_to_human/.test(lines[0]!));
+  // The same question from a promo ad is a hand-off.
+  const fromAd = offerContextLines(offer(), { leadText: "¿Qué promociones tienen ahora?", adText: "Black Friday: tu primer mes" });
+  assert.equal(fromAd.length, 1);
+  assert.match(fromAd[0]!, /escalate_to_human/);
+});
+
 test("offerContextLines: team-handled promo → handoff line; switches silence their lines", () => {
   const team = { id: 3, title: "Promo [especial]", audience: "team" as const };
   assert.match(promoLine(team, "new"), /promo «Promo especial»: sus términos los maneja el equipo/);

@@ -138,11 +138,21 @@ export function offerContextLines(
 
   const covered = offer.promos.some((p) => promoVerdict(p.audience, stage) === "offer");
   if (!covered) {
-    if (mentionsPromo(o.leadText)) {
+    const leadAsks = mentionsPromo(o.leadText);
+    const adPromo = mentionsPromo(o.adText);
+    if (leadAsks && (adPromo || offer.promos.length > 0)) {
+      // A promo exists that this lead does not get, or their ad advertised
+      // one: a person answers.
       out.push(
         `el lead pregunta por promociones/descuentos y no hay una promo vigente que le aplique: NUNCA digas que no hay promociones ni inventes una; si el KB no responde exactamente lo que pide, ${HANDOFF_HOW}.`,
       );
-    } else if (mentionsPromo(o.adText)) {
+    } else if (leadAsks) {
+      // An ordinary day, no promo loaded, no promo ad: a hand-off would pause
+      // the bot and park the lead with the team for a routine question.
+      out.push(
+        "el lead pregunta por promociones/descuentos y no tienes ninguna promo cargada: no afirmes que no hay promociones ni inventes una. Responde con la respuesta de precios/planes del KB (planes y promos se platican en su día de prueba) y sigue agendando. Pásalo a humano solo si pide una promo CONCRETA (la nombra, dice que la vio en un anuncio o manda captura).",
+      );
+    } else if (adPromo) {
       out.push(
         `el anuncio que tocó el lead habla de una promoción que no tienes vigente para él: si pregunta por esa promo o por promociones, NUNCA digas que no hay; ${HANDOFF_HOW}.`,
       );
