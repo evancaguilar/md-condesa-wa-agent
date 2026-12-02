@@ -555,6 +555,8 @@ export async function runDueFollowups(
     try {
       await deps.slack.postNote(note, {
         kind: "followup",
+        // A stop is the gate working, not a failure (the leading 🛑 would be read as "error").
+        level: "info",
         meta: { ...Object.fromEntries(tick.policySkips), ...(gateStops.size ? { gate: Object.fromEntries(gateStops) } : {}) },
       });
     } catch (err) {
