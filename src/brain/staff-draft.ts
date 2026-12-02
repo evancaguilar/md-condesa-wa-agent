@@ -123,7 +123,16 @@ export function parseStaffDraft(resp: ApiResponse): StaffDraftParse {
   const reply = toolUses.find((t) => t.name === "send_reply");
   if (!reply) {
     const other = toolUses[0];
-    return { ok: false, reason: other ? `other_tool:${other.name}` : "no_send_reply" };
+    if (other) return { ok: false, reason: `other_tool:${other.name}` };
+    // No tool at all: the model wrote the message as plain text (seen live on
+    // a hand-off chat, 2026-12-02). A person reviews it anyway — use it.
+    const plain = resp.content
+      .filter((b): b is { type: "text"; text: string } => b.type === "text")
+      .map((b) => b.text)
+      .join("\n")
+      .trim();
+    if (plain && !isNoReplySentinel(plain) && !/<\/?[a-z_]+>/i.test(plain)) return { ok: true, text: plain };
+    return { ok: false, reason: "no_send_reply" };
   }
   const input = reply.input as { message?: unknown };
   const text = typeof input.message === "string" ? unescapeNewlines(input.message).trim() : "";

@@ -613,10 +613,12 @@ test("staff draft block: rides last in the per-turn context, instruction fenced 
 });
 
 const resp = (content: ApiResponse["content"]): ApiResponse => ({ content } as ApiResponse);
-test("parseStaffDraft: only send_reply text; other tools and the sentinel refused", () => {
+test("parseStaffDraft: send_reply text, or plain text when no tool was called; other tools and the sentinel refused", () => {
   assert.deepEqual(parseStaffDraft(resp([{ type: "tool_use", id: "t", name: "send_reply", input: { message: "Hola\\nLead", escalation_reason: "billing" } }])), { ok: true, text: "Hola\nLead" });
   assert.equal(parseStaffDraft(resp([{ type: "tool_use", id: "t", name: "book_trial", input: {} }])).ok, false);
-  assert.equal(parseStaffDraft(resp([{ type: "text", text: "hola" }])).ok, false);
+  assert.deepEqual(parseStaffDraft(resp([{ type: "text", text: "Perdón por la espera 🙏 ¿Qué días te acomodan?" }])), { ok: true, text: "Perdón por la espera 🙏 ¿Qué días te acomodan?" });
+  assert.equal(parseStaffDraft(resp([{ type: "text", text: "<sin_respuesta>" }])).ok, false);
+  assert.equal(parseStaffDraft(resp([{ type: "text", text: "" }])).ok, false);
   assert.equal(parseStaffDraft(resp([{ type: "tool_use", id: "t", name: "send_reply", input: { message: "<sin_respuesta>" } }])).ok, false);
 });
 
