@@ -149,7 +149,11 @@ export async function writeStaffDraft(
 ): Promise<StaffDraftParse> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), deps.timeoutMs ?? STAFF_DRAFT_TIMEOUT_MS);
-  const timedFetch: typeof fetch = (input, init) => deps.fetchImpl(input, { ...(init ?? {}), signal: ctrl.signal });
+  // Call fetch as a plain function: in the Workers runtime `deps.fetchImpl(…)`
+  // with the global fetch throws "Illegal invocation" (2026-12-02: every «✨ IA»
+  // draft failed live in 650 ms while the local checks passed).
+  const doFetch = deps.fetchImpl;
+  const timedFetch: typeof fetch = (input, init) => doFetch(input, { ...(init ?? {}), signal: ctrl.signal });
   try {
     const messages = staffDraftMessages({ ...ctx, followupInstruction: buildStaffDraftBlock(instruction) });
     const resp = await callAnthropic(timedFetch, deps.apiKey, buildSystem(deps.kb, deps.overlay), messages, TOOLS, MAX_TOKENS, {
