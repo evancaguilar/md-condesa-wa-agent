@@ -586,11 +586,11 @@ test("no_show_hoy: Resultado still empty → sends day-aware copy and hands over
 test("no_show_hoy: the front desk marked Asistió (or moved the date) → nothing goes out, chain stops", async () => {
   const t = cdmxToEpoch(2026, 10, 6, 11, 0);
   const attended = await runChainRow("no_show_hoy", { trial: t, now: t + 2 * H, record: rec(t, "Asistió") });
-  assert.deepEqual(attended.res, { outcome: "cancelled", stopChain: true });
+  { const { note: _n, noteMeta: _m, ...decision } = attended.res as Record<string, unknown>; assert.deepEqual(decision, { outcome: "cancelled", stopChain: true }); }
   assert.deepEqual(attended.sent, []);
   assert.deepEqual(attended.armed, []);
   const moved = await runChainRow("no_show_hoy", { trial: t, now: t + 2 * H, record: rec(t + 2 * DAY) });
-  assert.deepEqual(moved.res, { outcome: "cancelled", stopChain: true });
+  { const { note: _n, noteMeta: _m, ...decision } = moved.res as Record<string, unknown>; assert.deepEqual(decision, { outcome: "cancelled", stopChain: true }); }
 });
 
 test("no_show_hoy: window closed on the class day → no_show_hoy template with name + booking link", async () => {
@@ -604,7 +604,7 @@ test("no_show_hoy: window closed on the class day → no_show_hoy template with 
 test("no_show_hoy: window closed the NEXT day → skipped silently (never a 'hoy'/'ayer' template on the wrong day)", async () => {
   const t = cdmxToEpoch(2026, 10, 6, 18, 0);
   const r = await runChainRow("no_show_hoy", { trial: t, now: cdmxToEpoch(2026, 10, 7, 9, 0), windowClosed: true });
-  assert.deepEqual(r.res, { outcome: "cancelled" });
+  { const { note: _n, noteMeta: _m, ...decision } = r.res as Record<string, unknown>; assert.deepEqual(decision, { outcome: "cancelled" }); }
   assert.deepEqual(r.sent, []);
   assert.deepEqual(r.armed, ["no_show_d2", "no_show_d7"], "the chain still continues");
 });
@@ -612,7 +612,7 @@ test("no_show_hoy: window closed the NEXT day → skipped silently (never a 'hoy
 test("no_show_d2: an unapproved template is skipped silently (no template_missing)", async () => {
   const t = cdmxToEpoch(2026, 10, 6, 11, 0);
   const r = await runChainRow("no_show_d2", { trial: t, now: cdmxToEpoch(2026, 10, 8, 11, 0), windowClosed: true, templateFails: true });
-  assert.deepEqual(r.res, { outcome: "cancelled" });
+  { const { note: _n, noteMeta: _m, ...decision } = r.res as Record<string, unknown>; assert.deepEqual(decision, { outcome: "cancelled" }); }
 });
 
 test("no_show_d7: the goodbye, then a Slack TASK to mark Perdido (the bot never writes it)", async () => {
@@ -626,7 +626,7 @@ test("no_show_d7: the goodbye, then a Slack TASK to mark Perdido (the bot never 
 test("no-show chain: a reply from the lead since class start stops it", async () => {
   const t = cdmxToEpoch(2026, 10, 6, 11, 0);
   const r = await runChainRow("no_show_hoy", { trial: t, now: t + 2 * H, c: contact({ last_inbound_at: t + H }) });
-  assert.deepEqual(r.res, { outcome: "cancelled", stopChain: true });
+  { const { note: _n, noteMeta: _m, ...decision } = r.res as Record<string, unknown>; assert.deepEqual(decision, { outcome: "cancelled", stopChain: true }); }
   // …but "ok, ahí nos vemos" the night before does not
   const r2 = await runChainRow("no_show_hoy", { trial: t, now: t + 2 * H, c: contact({ last_inbound_at: t - 12 * H }) });
   assert.equal(r2.res.outcome, "sent");

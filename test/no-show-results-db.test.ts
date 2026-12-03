@@ -215,3 +215,16 @@ test("pure helpers: ops reasons, markers, grouping, window, days", () => {
   assert.equal(g.length, 1);
   assert.equal(g[0]?.rows.length, 2);
 });
+
+test("opsReasonOf reads the reason post-trial records since 2026-12-03 (meta.skip)", async () => {
+  const { opsReasonOf } = await import("../src/services/no-show-results-db.js");
+  const meta = JSON.stringify({ phone: "5215500000001", followupKind: "no_show_d2", skip: "template_error", detail: "no_show_d2_es: 132001" });
+  assert.deepEqual(opsReasonOf("↪️ no_show_d2 no se envió (template_error).", meta), {
+    phone: "5215500000001",
+    step: "d2",
+    reason: "template_error",
+  });
+  // Anything that is not a plain reason word is ignored.
+  const odd = JSON.stringify({ phone: "5215500000001", followupKind: "no_show_d2", skip: "DROP TABLE" });
+  assert.equal(opsReasonOf("x", odd), null);
+});

@@ -75,7 +75,9 @@ export interface LeadMsg {
   body: string;
 }
 
-export type OpsReason = "staff_pause" | "held_no_mark";
+/** "staff_pause" | "held_no_mark" | a reason recorded by post-trial's skipNote
+ *  ("template_error", "rebooked", "enrolled", "lead_cancelled", …). */
+export type OpsReason = string;
 
 export interface LeadChain {
   /** Start of the missed class (epoch s). */
@@ -261,6 +263,7 @@ function classify(lead: LeadChain, row: StepRow, now: number): Disposition {
   const ops = lead.ops.find((o) => o.step === row.step);
   if (ops?.reason === "staff_pause") return { kind: "skipped", reason: "staff_pause" };
   if (ops?.reason === "held_no_mark") return { kind: "skipped", reason: "held_no_mark" };
+  if (ops) return { kind: "skipped", reason: ops.reason };
   if (lead.rebookAt !== null && lead.rebookAt <= row.dueAt) return { kind: "cancelled", reason: "rebooked_before_due" };
   const windowOpen = lead.messages.some((m) => m.direction === "in" && m.ts > row.dueAt - WINDOW_24H && m.ts <= row.dueAt);
   if (!windowOpen) return { kind: "skipped", reason: "template_not_sent_inferred" };

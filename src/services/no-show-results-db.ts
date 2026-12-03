@@ -87,7 +87,7 @@ export function opsReasonOf(
   metaJson: string | null,
 ): { phone: string; step: Step; reason: OpsReason } | null {
   if (!metaJson) return null;
-  let meta: { phone?: unknown; followupKind?: unknown; held?: unknown };
+  let meta: { phone?: unknown; followupKind?: unknown; held?: unknown; skip?: unknown };
   try {
     meta = JSON.parse(metaJson) as typeof meta;
   } catch {
@@ -97,6 +97,8 @@ export function opsReasonOf(
   const step = stepOfKind(meta.followupKind);
   if (!step) return null;
   if (meta.held === true) return { phone: meta.phone, step, reason: "held_no_mark" };
+  // Recorded by cron/post-trial.ts skipNote since 2026-12-03.
+  if (typeof meta.skip === "string" && /^[a-z_]{3,40}$/.test(meta.skip)) return { phone: meta.phone, step, reason: meta.skip };
   if (message.trimStart().startsWith("⏸️")) return { phone: meta.phone, step, reason: "staff_pause" };
   return null;
 }
