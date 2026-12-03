@@ -24,6 +24,7 @@ import {
 } from "../db/queries.js";
 import { sendText, WindowClosedError } from "../services/send.js";
 import { afterBookingConfirmed } from "./cuestionario.js";
+import { sendScheduleImageForApproval } from "./schedule-image.js";
 import { bookingSlot, claimBookingConfirmation } from "./confirm-once.js";
 import { bookingRecordedKey, parseBookingRecordedMarker } from "./booking-core.js";
 import { armNudges } from "../cron/nudges.js";
@@ -275,6 +276,11 @@ export async function runPostSendEffects(
   sentText: string,
   source: HumanSendSource,
 ): Promise<void> {
+  // The draft asked for the schedule image (send_reply.attach_schedule): it
+  // goes right after the text, whoever sent it — Aprobar / Editar in Slack or
+  // the panel, or the best-bet timeout day and night. Never throws; the 24 h
+  // limit and the kill switch are checked at send time (services/schedule-image.ts).
+  await sendScheduleImageForApproval(env, id, phone);
   // Booking-confirmation draft → booking video right after (R4). The draft
   // already carries the signed first-class link (pipeline/inbound personalizes
   // it before queueing) → stamped on the record; a text without one (a human

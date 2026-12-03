@@ -3403,6 +3403,8 @@ function brainResultJson(result: BrainResult): Record<string, unknown> {
         language: result.language,
         confidence: result.confidence,
         sureness: result.sureness ?? null,
+        // Shown only: the sandbox never sends anything, media included.
+        ...(result.attachSchedule ? { attachSchedule: true } : {}),
       };
     case "draft":
       return {
@@ -3412,6 +3414,7 @@ function brainResultJson(result: BrainResult): Record<string, unknown> {
         confidence: result.confidence,
         sureness: result.sureness ?? null,
         reason: result.reason,
+        ...(result.attachSchedule ? { attachSchedule: true } : {}),
       };
     case "escalate":
       return {

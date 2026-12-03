@@ -582,6 +582,8 @@ export type BrainResult =
       leadDeclined?: true;
       /** send_reply.lead_interested: renewed interest after an objection → may re-open it. */
       leadInterested?: true;
+      /** send_reply.attach_schedule: send the schedule image right after the text (services/schedule-image.ts). */
+      attachSchedule?: true;
     }
   | {
       action: "draft";
@@ -600,6 +602,8 @@ export type BrainResult =
       qualUpdate?: QualUpdate;
       leadDeclined?: true;
       leadInterested?: true;
+      /** See the send member. */
+      attachSchedule?: true;
     }
   | { action: "escalate"; reason: string; summary: string }
   | ({

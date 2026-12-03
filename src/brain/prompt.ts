@@ -38,6 +38,7 @@ import { cdmxToEpoch } from "../cron/time.js";
 import { hasBuyIntent } from "../cron/nudge-signals.js";
 import { offerContextLines } from "../services/promo-eligibility.js";
 import { declinedOfferKeys, leadSlotLimits } from "./slot-fit.js";
+import { scheduleImageContextLine } from "../services/schedule-image-core.js";
 
 /**
  * Persona + hard policies. Stable across all turns (the KB is appended).
@@ -782,6 +783,17 @@ export function offerLines(ctx: Pick<ConvoContext, "offer" | "history" | "adRef"
   });
 }
 
+/**
+ * Pure. The schedule-image line (services/schedule-image-core.ts): switched
+ * off, or already sent in the last 24 h. [] in the normal case.
+ */
+export function scheduleImageLines(ctx: Pick<ConvoContext, "history" | "nowCdmx" | "replySwitches">): string[] {
+  const now = cdmxIsoToEpoch(ctx.nowCdmx);
+  if (now === null) return [];
+  const line = scheduleImageContextLine(ctx.history ?? [], now, ctx.replySwitches?.scheduleImage !== false);
+  return line ? [line] : [];
+}
+
 export function buildContextBlock(
   ctx: ConvoContext,
   opts: { priceExperiment?: PriceExperimentConfig | null } = {},
@@ -824,6 +836,7 @@ export function buildContextBlock(
     ...closureLines(ctx.nowCdmx),
     ...dateLines(ctx),
     ...upcomingSlotLines(ctx),
+    ...scheduleImageLines(ctx),
     "Resolve any date ('hoy', 'mañana', 'el sábado', 'sábado 14') with the calendario line above; a day of the month the lead gives is THE date, never the nearest such weekday.",
     "The timestamp is 24h ISO. Any class time LATER today than `now` is still bookable for TODAY (e.g. at 01:49 it is 1:49 AM — today's 7:00 AM class has NOT passed).",
     ...(ctx.recordedBooking

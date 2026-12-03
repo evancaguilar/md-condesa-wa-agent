@@ -18,6 +18,7 @@ import { accrueUsage, kvClaimIfAbsentOrOlder } from "./db/queries.js";
 import { reportInfraError } from "./services/infra-alert.js";
 import { makeAirtablePort } from "./services/airtable.js";
 import { sendText } from "./services/send.js";
+import { handleMedia } from "./routes/media.js";
 import { makeBookingFailureNotifier } from "./services/booking-alerts.js";
 import { bookingRetryNote } from "./brain/booking-retry.js";
 import { claimsCheckNote } from "./brain/schedule-claims.js";
@@ -212,6 +213,11 @@ export default {
     }
 
     if (pathname === "/health") return handleHealth(env);
+
+    // Public media the bot sends by link (the schedule image, routes/media.ts).
+    if (pathname.startsWith("/media/")) {
+      return handleMedia(req, pathname) ?? new Response("not found", { status: 404 });
+    }
 
     // The site's attribution.js reports a Google Ads click under a short code
     // (the WhatsApp prefill then carries "[K7M2QX]", not a 100-char gclid).
