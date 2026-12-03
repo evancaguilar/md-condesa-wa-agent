@@ -1015,7 +1015,7 @@ export async function callAnthropic(
   const body = JSON.stringify({
     model: opts?.model ?? MODEL,
     max_tokens: maxTokens,
-    thinking: opts?.thinking ?? { type: "disabled" },
+    thinking: thinkingParam(opts?.model ?? MODEL, opts?.thinking),
     ...(Object.keys(outputConfig).length ? { output_config: outputConfig } : {}),
     system,
     tools,
@@ -1045,6 +1045,21 @@ export async function callAnthropic(
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error("anthropic request failed");
+}
+
+/**
+ * The `thinking` field for a request. Callers ask for adaptive or (default)
+ * disabled. claude-sonnet-5-5 rejects `{type:"disabled"}` with a 400: its
+ * thinking-off setting is `{type:"between_tools"}` (no other field, effort
+ * high or below — every thinking-off caller here runs at the default effort or
+ * lower). Other models keep `disabled`. Pure; exported for tests.
+ */
+export function thinkingParam(
+  model: string,
+  requested: { type: "adaptive" } | { type: "disabled" } | undefined,
+): { type: "adaptive" } | { type: "disabled" } | { type: "between_tools" } {
+  if (requested?.type === "adaptive") return { type: "adaptive" };
+  return model.startsWith("claude-sonnet-5-5") ? { type: "between_tools" } : { type: "disabled" };
 }
 
 function sleep(ms: number): Promise<void> {
