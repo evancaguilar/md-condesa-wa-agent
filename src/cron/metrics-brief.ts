@@ -16,6 +16,8 @@ import {
 } from "../services/metrics-airtable.js";
 import { KV_SPEND_CURRENCY, KV_SPEND_LAST_OK } from "./ad-spend.js";
 import { metricsSinceIso } from "./metrics-link.js";
+import { formatNoShowWeeklyLine, isMondayCdmx } from "../services/no-show-results.js";
+import { loadNoShowChainSummary } from "../services/no-show-results-db.js";
 
 export interface PeriodMetrics {
   spend: number | null;
@@ -142,6 +144,8 @@ export interface BriefInput {
   currency: string;
   /** ISO of the last successful spend import, or null. */
   spendSyncedAt: string | null;
+  /** Monday only: the no-show chain line for the previous 7 days (Spanish). */
+  noShowLine?: string | null;
 }
 
 /** Pure. Slack mrkdwn text of the brief. Blanks render as "—", never NaN. */
@@ -187,6 +191,7 @@ export function formatBrief(a: BriefInput): string {
       `Exceptions: ${c(e.pendingAttendance)} trials awaiting attendance · ${c(e.closedUnknownOrigin)} closes with unknown origin (set Adquisición) · ${c(e.unlinkedPaidStudents)} paid students without lead · ${c(e.incomeWithoutStudent)} payments without student · ${c(e.incomeWithoutConcept)} payments without concept`,
     );
   }
+  if (a.noShowLine) lines.push(a.noShowLine);
   const synced = a.spendSyncedAt ? fmtSynced(a.spendSyncedAt) : "never";
   lines.push(`Spend synced ${synced} · Airtable → 📊 Dashboard General › 📣 Marketing`);
   return lines.join("\n");
@@ -226,7 +231,18 @@ export async function runMetricsBrief(
       console.warn(`[metrics-brief] exceptions: ${String(err)}`);
     }
   }
+  // Mondays: how the no-show rebook chain did over the previous 7 CDMX days
+  // (D1 only, indexed + bounded; a failure must never cost the brief).
+  let noShowLine: string | null = null;
+  if (isMondayCdmx(nowEpoch)) {
+    try {
+      noShowLine = formatNoShowWeeklyLine((await loadNoShowChainSummary(env, { days: 7, now: nowEpoch })).totals, 7);
+    } catch (err) {
+      console.warn(`[metrics-brief] no-show weekly line: ${String(err)}`);
+    }
+  }
   const text = formatBrief({
+    noShowLine,
     day,
     month,
     dayRow: dayFields ? periodFromRecord(dayFields, m) : null,

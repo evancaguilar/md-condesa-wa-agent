@@ -153,6 +153,7 @@ import {
 } from "../db/queries-admin.js";
 import { parseApprovalHistoryParams } from "../db/approvals-history.js";
 import { ensureIndexes } from "../db/indexes.js";
+import { clampDays, loadNoShowChainSummary } from "../services/no-show-results-db.js";
 import { parseCatchupBody, parseCatchupCancelBody } from "../services/nudge-catchup.js";
 import { cancelNudgeCatchup, runNudgeCatchup } from "../services/nudge-catchup-db.js";
 import { parseBackfillBody, runDeclineBackfill } from "../services/decline-backfill.js";
@@ -806,6 +807,11 @@ export async function handleAdminApi(
       return handleMetricsRelink(req, env);
     }
     if (path === "/admin/api/metrics/brief" && method === "POST") return handleMetricsBrief(env, ports);
+    // No-show rebook chain: does it work? (services/no-show-results*.ts) ?days=N (default 30, max 90).
+    if (path === "/admin/api/metrics/no-show-chain" && method === "GET") {
+      await ensureIndexes(env.DB);
+      return json(await loadNoShowChainSummary(env, { days: clampDays(url.searchParams.get("days")), now: nowSec() }));
+    }
     return json({ error: "not_found" }, 404);
   }
 
