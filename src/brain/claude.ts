@@ -176,17 +176,32 @@ export interface BrainDeps {
 // ---- Anthropic request constants (spec §Claude brain) --------------------
 
 const API_URL = "https://api.anthropic.com/v1/messages";
-const MODEL = "claude-sonnet-5";
+// The brain (reply turns, AI follow-ups, staff ✨ IA drafts): claude-opus-5-5 at
+// LOW effort since 2026-12-03 (Evan's OK). Replay suite, 29 cases x 4 runs:
+// 109/116 runs passed vs 105 on claude-sonnet-5 medium, at about +30 % per
+// reply. Opus 5.5 at medium was no better than low; Sonnet 5.5 no better than 5.
+const MODEL = "claude-opus-5-5";
+/** output_config.effort for every brain call. */
+export const BRAIN_EFFORT = "low" as const;
+// The small thinking-off callers (KB editor, capture parser, edit tuner,
+// booking guard…) stay where they were tuned: Opus 5.5 cannot run without
+// thinking, and thinking spends from their tight max_tokens.
+const UTILITY_MODEL = "claude-sonnet-5";
+// On a safety-classifier decline (stop_reason "refusal") the API re-runs the
+// request on its default fallback model inside the same call.
+const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 // 4096: adaptive thinking spends from this same budget (replies stay short).
 const MAX_TOKENS = 4096;
 const ANTHROPIC_VERSION = "2023-06-01";
 const MAX_ITERATIONS = 4;
 
-// Intro pricing (per MTok): input $2, output $10, cache read $0.20, 1h cache write $4.
-const PRICE_INPUT = 2 / 1_000_000;
-const PRICE_OUTPUT = 10 / 1_000_000;
+// claude-opus-5-5 pricing (per MTok): input $4, output $20, cache read $0.20,
+// 1h cache write 2x input = $8. Utility calls on claude-sonnet-5 are costed at
+// these rates too (a small over-count on a small share of the spend).
+const PRICE_INPUT = 4 / 1_000_000;
+const PRICE_OUTPUT = 20 / 1_000_000;
 const PRICE_CACHE_READ = 0.2 / 1_000_000;
-const PRICE_CACHE_WRITE_1H = 4 / 1_000_000;
+const PRICE_CACHE_WRITE_1H = 8 / 1_000_000;
 
 // History budget: last 20 msgs / 48h, capped ~1000 tokens by truncation.
 const HISTORY_MAX_MSGS = 20;
@@ -310,7 +325,7 @@ export function createBrain(deps: BrainDeps): BrainPort {
         // model errors were slot math, weekday arithmetic and calibration —
         // exactly what thinking helps. Thinking tokens count against
         // max_tokens, hence the 4096 budget.
-        { thinking: { type: "adaptive" }, effort: "medium" },
+        { thinking: { type: "adaptive" }, effort: BRAIN_EFFORT },
       );
       accumulate(usageAcc, resp.usage);
 
@@ -877,7 +892,7 @@ export function createBrain(deps: BrainDeps): BrainPort {
       const messages = buildInitialMessages(ctx);
       const resp = await callAnthropic(timedFetch, deps.apiKey, system, messages, TOOLS, MAX_TOKENS, {
         thinking: { type: "adaptive" },
-        effort: "medium",
+        effort: BRAIN_EFFORT,
       });
       accumulate(usageAcc, resp.usage);
       await flushUsage(deps.accrueUsage, usageAcc).catch(() => {});
@@ -1056,10 +1071,14 @@ export async function callAnthropic(
     ...(opts?.effort ? { effort: opts.effort } : {}),
     ...(opts?.outputFormat ? { format: opts.outputFormat } : {}),
   };
+  // Adaptive thinking = a brain call (MODEL); thinking off = a utility call.
+  const model = opts?.model ?? (opts?.thinking?.type === "adaptive" ? MODEL : UTILITY_MODEL);
+  const withFallback = model.startsWith("claude-opus-5-5");
   const body = JSON.stringify({
-    model: opts?.model ?? MODEL,
+    model,
     max_tokens: maxTokens,
-    thinking: thinkingParam(opts?.model ?? MODEL, opts?.thinking),
+    thinking: thinkingParam(model, opts?.thinking),
+    ...(withFallback ? { fallbacks: "default" } : {}),
     ...(Object.keys(outputConfig).length ? { output_config: outputConfig } : {}),
     system,
     tools,
@@ -1076,6 +1095,7 @@ export async function callAnthropic(
           "content-type": "application/json",
           "x-api-key": apiKey,
           "anthropic-version": ANTHROPIC_VERSION,
+          ...(withFallback ? { "anthropic-beta": FALLBACK_BETA } : {}),
         },
         body,
       });
@@ -1102,7 +1122,8 @@ export function thinkingParam(
   model: string,
   requested: { type: "adaptive" } | { type: "disabled" } | undefined,
 ): { type: "adaptive" } | { type: "disabled" } | { type: "between_tools" } {
-  if (requested?.type === "adaptive") return { type: "adaptive" };
+  // claude-opus-5-5 cannot run without thinking: effort is its only control.
+  if (requested?.type === "adaptive" || model.startsWith("claude-opus-5-5")) return { type: "adaptive" };
   return model.startsWith("claude-sonnet-5-5") ? { type: "between_tools" } : { type: "disabled" };
 }
 

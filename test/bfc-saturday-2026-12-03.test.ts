@@ -49,3 +49,19 @@ test("BFC 2026-12-03: 'sábado a las 2 pm' Baby Fight Club is flagged", () => {
   );
   assert.ok(issues.length > 0, JSON.stringify(issues));
 });
+
+import { scheduleImageOnFor } from "../src/services/schedule-image-core.js";
+import { thinkingParam } from "../src/brain/claude.js";
+
+test("schedule image: never for Baby Fight Club leads until it is redrawn", () => {
+  assert.equal(scheduleImageOnFor(true, "baby"), false);
+  assert.equal(scheduleImageOnFor(true, "adults"), true);
+  assert.equal(scheduleImageOnFor(true, null), true);
+  assert.equal(scheduleImageOnFor(false, "adults"), false);
+});
+
+test("thinkingParam: claude-opus-5-5 always thinks (disabled is a 400 there)", () => {
+  assert.deepEqual(thinkingParam("claude-opus-5-5", undefined), { type: "adaptive" });
+  assert.deepEqual(thinkingParam("claude-opus-5-5", { type: "disabled" }), { type: "adaptive" });
+  assert.deepEqual(thinkingParam("claude-sonnet-5", undefined), { type: "disabled" });
+});

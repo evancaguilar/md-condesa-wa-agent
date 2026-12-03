@@ -39,7 +39,7 @@ import { hasBuyIntent } from "../cron/nudge-signals.js";
 import { offerContextLines } from "../services/promo-eligibility.js";
 import { isDistanceObjection } from "../pipeline/decline.js";
 import { declinedOfferKeys, leadSlotLimits } from "./slot-fit.js";
-import { scheduleImageContextLine } from "../services/schedule-image-core.js";
+import { scheduleImageContextLine, scheduleImageOnFor } from "../services/schedule-image-core.js";
 
 /**
  * Persona + hard policies. Stable across all turns (the KB is appended).
@@ -818,10 +818,13 @@ export function distanceObjectionLines(ctx: Pick<ConvoContext, "history" | "reco
  * Pure. The schedule-image line (services/schedule-image-core.ts): switched
  * off, or already sent in the last 24 h. [] in the normal case.
  */
-export function scheduleImageLines(ctx: Pick<ConvoContext, "history" | "nowCdmx" | "replySwitches">): string[] {
+export function scheduleImageLines(
+  ctx: Pick<ConvoContext, "history" | "nowCdmx" | "replySwitches"> & Partial<Pick<ConvoContext, "contact" | "campaign">>,
+): string[] {
   const now = cdmxIsoToEpoch(ctx.nowCdmx);
   if (now === null) return [];
-  const line = scheduleImageContextLine(ctx.history ?? [], now, ctx.replySwitches?.scheduleImage !== false);
+  const band = ctx.contact ? classifyProgram(ctx.contact, ctx.campaign?.name ?? null) : null;
+  const line = scheduleImageContextLine(ctx.history ?? [], now, scheduleImageOnFor(ctx.replySwitches?.scheduleImage !== false, band));
   return line ? [line] : [];
 }
 

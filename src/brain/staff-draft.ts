@@ -17,6 +17,7 @@
 import type { ApiMessage, ApiResponse, ApiUsage, ToolUseContent } from "./claude.js";
 import {
   callAnthropic,
+  BRAIN_EFFORT,
   ensureUserFirst,
   guardBookingDateClaim,
   guardFactClaims,
@@ -167,7 +168,7 @@ export async function writeStaffDraft(
     const messages = staffDraftMessages({ ...ctx, followupInstruction: buildStaffDraftBlock(instruction) });
     const resp = await callAnthropic(timedFetch, deps.apiKey, buildSystem(deps.kb, deps.overlay), messages, TOOLS, MAX_TOKENS, {
       thinking: { type: "adaptive" },
-      effort: "medium",
+      effort: BRAIN_EFFORT,
     });
     await deps.accrue(resp.usage).catch(() => {});
     return parseStaffDraft(resp);

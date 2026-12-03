@@ -48,6 +48,15 @@ export function lastScheduleImageAt(history: readonly Pick<StoredMessage, "direc
  * covers the normal case). Off → never promise it; sent < 24 h ago → refer to
  * it, it will not go again.
  */
+/**
+ * Pure. Is the image on for this lead? Off with the switch, and for Baby Fight
+ * Club leads until the image is redrawn (Evan 2026-12-03: its Saturday baby
+ * times are the old ones — 3:00 / 3:45 instead of 2:15 / 3:00).
+ */
+export function scheduleImageOnFor(switchOn: boolean, band: string | null | undefined): boolean {
+  return switchOn && band !== "baby";
+}
+
 export function scheduleImageContextLine(
   history: readonly Pick<StoredMessage, "direction" | "body" | "ts">[],
   nowSec: number,

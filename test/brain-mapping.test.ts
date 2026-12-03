@@ -755,15 +755,15 @@ test("API error → draft apology with reason api_error", async () => {
   }
 });
 
-test("computeCost applies intro pricing across token classes", () => {
+test("computeCost applies claude-opus-5-5 pricing across token classes", () => {
   const cost = computeCost({
     input_tokens: 1_000_000,
     output_tokens: 1_000_000,
     cache_read_input_tokens: 1_000_000,
     cache_creation_input_tokens: 1_000_000,
   });
-  // $2 input + $10 output + $0.20 cache read + $4 1h cache write = $16.20
-  assert.ok(Math.abs(cost - 16.2) < 1e-9, `cost was ${cost}`);
+  // $4 input + $20 output + $0.20 cache read + $8 1h cache write = $32.20
+  assert.ok(Math.abs(cost - 32.2) < 1e-9, `cost was ${cost}`);
 });
 
 // ---- awaiting_reply mapping (read-the-room holding-line guard) ----

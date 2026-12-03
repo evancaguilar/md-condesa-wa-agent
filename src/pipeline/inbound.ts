@@ -187,6 +187,7 @@ import { leadRunBodies, loadChatTruthSwitches, profileUpdateForTurn, reviveAsked
 import { loadReplySwitches } from "../services/reply-switches.js";
 import {
   attachScheduleFor,
+  scheduleImageOnFor,
   scheduleImageApprovalKey,
   sendScheduleImageAfterText,
   withScheduleMarker,
@@ -1647,7 +1648,7 @@ async function routeResult(
   // went out in the last 24 h (the send-time kv claim enforces that too).
   const attachSchedule = attachScheduleFor(
     result,
-    ctx.replySwitches?.scheduleImage !== false,
+    scheduleImageOnFor(ctx.replySwitches?.scheduleImage !== false, classifyProgram(ctx.contact, ctx.campaign?.name ?? null)),
     history,
     Math.floor(Date.now() / 1000),
   );
