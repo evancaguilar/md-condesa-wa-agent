@@ -142,7 +142,7 @@ const CORRECT: { name: string; band: ClaimLeadContext["band"]; age?: number; cla
   { name: "no hay Teens sáb/dom; adultos sáb 10 am", band: "teens", age: 168, claims: [raw({ days: [5, 6], g: "teens", p: "not_exists" }), raw({ days: [5], time: "10:00", g: "adults" })] },
   { name: "domingo MT 11 y JJ 12", band: "adults", claims: [raw({ days: [6], time: "11:00", ds: ["muay"] }), raw({ days: [6], time: "12:00", ds: ["jiu"] })] },
   { name: "MMA L/M/J 8 pm, llega 7 pm JJ o MT", band: "adults", claims: [raw({ days: [0, 1, 3], time: "20:00", ds: ["mma"], g: "adults" }), raw({ days: [0, 1, 3], time: "19:00", ds: ["jiu", "muay"], g: "adults" })] },
-  { name: "BFC sábado 2 pm y miércoles 1 pm (2 años)", band: "baby", age: 24, claims: [raw({ days: ["2026-12-05"], time: "14:00", ds: ["baby"], g: "baby" }), raw({ days: ["2026-12-02"], time: "13:00", ds: ["baby"], g: "baby" })] },
+  { name: "BFC sábado 2:15 pm y miércoles 1 pm (2 años)", band: "baby", age: 24, claims: [raw({ days: ["2026-12-05"], time: "14:15", ds: ["baby"], g: "baby" }), raw({ days: ["2026-12-02"], time: "13:00", ds: ["baby"], g: "baby" })] },
   { name: "a las 9 no hay Muay Thai, es MMA Striking", band: "adults", claims: [raw({ days: [1], time: "09:00", ds: ["muay"], p: "not_exists" }), raw({ days: [1], time: "09:00", ds: ["mma"] })] },
   { name: "viernes no hay clases en la tarde", band: "adults", claims: [raw({ days: [4], pod: "afternoon", p: "not_exists" })] },
   { name: "ambiguous denial is never judged", band: "adults", claims: [raw({ days: ["2026-12-01"], time: "06:00", amb: true, ds: ["jiu"], p: "not_exists" })] },

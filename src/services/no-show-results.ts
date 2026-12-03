@@ -152,6 +152,9 @@ export interface Totals {
   templatesNotSentInferred: number;
   /** Chains whose contact is a student NOW (sign-up date unknown). */
   studentNow: number;
+  /** …of those, the ones who rebooked within 14 days (the sign-up is not on the
+   *  rebooked class's result unless staff pressed «Se inscribió» there). */
+  studentNowRebooked: number;
 }
 
 export interface NoShowChainSummary {
@@ -300,6 +303,7 @@ export function summarizeNoShowChain(leads: LeadChain[], o: SummaryOpts): NoShow
     medianHoursToRebook: null,
     templatesNotSentInferred: 0,
     studentNow: 0,
+    studentNowRebooked: 0,
   };
   const hoursToRebook: number[] = [];
 
@@ -388,6 +392,7 @@ export function summarizeNoShowChain(leads: LeadChain[], o: SummaryOpts): NoShow
     // Rebook within 14 days of the missed class.
     if (lead.rebookAt !== null && lead.rebookAt > lead.trialAt && lead.rebookAt - lead.trialAt <= REBOOK_WINDOW) {
       totals.rebooked14d++;
+      if (lead.studentNow) totals.studentNowRebooked++;
       hoursToRebook.push((lead.rebookAt - lead.trialAt) / HOUR);
       const mature = o.now - lead.trialAt >= REBOOK_WINDOW;
       if (mature) totals.matureRebooked++;

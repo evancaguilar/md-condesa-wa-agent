@@ -511,11 +511,10 @@ export async function processInbound(
         );
       }
     }
+    const adTextNorm = [adTextForMatch(msg.referral), adMetaNorm].filter(Boolean).join(" ");
     const match = matchCampaignTiered({
       sourceId: msg.referral?.sourceId,
-      adTextNorm: [adTextForMatch(msg.referral), adMetaNorm]
-        .filter(Boolean)
-        .join(" "),
+      adTextNorm,
       bodyNorm: normalizeText(body),
       campaigns: activeCampaigns,
     });
@@ -530,7 +529,7 @@ export async function processInbound(
       await setContactCampaign(env.DB, msg.phone, match.id);
       // Auto-learn: best-effort, off the reply path; the ops_log note fires only
       // on a real append (once per new ad, not per message).
-      const learnId = adIdToLearn(match, msg.referral?.sourceId);
+      const learnId = adIdToLearn(match, msg.referral?.sourceId, { campaigns: activeCampaigns, adTextNorm });
       if (learnId !== null && matchedCampaign) {
         const campaignName = matchedCampaign.name;
         ctx.waitUntil(
@@ -856,7 +855,10 @@ export async function processInbound(
     // Age / day / hour / uncovered discipline already in the text ⇒ the brain
     // answers alone (joss_bfc_mini: "niña de 4 años" got the 12–36-month pitch;
     // welcome_resend: "Jueves 7:00am" got the Reto welcome again).
-    const skipCanned = shouldSkipCannedWelcome(body, matchedCampaign);
+    // One message only (Evan 2026-12-03): a first message that asks its own
+    // question gets the AI reply alone — never the canned welcome plus a
+    // second message. The bare prefill keeps the instant welcome.
+    const skipCanned = shouldSkipCannedWelcome(body, matchedCampaign) || realQuestion;
     // Booking links inside the welcome carry the lead's ad as utm params so
     // the site's form prefill credits it (see services/booking-link.ts).
     const canned =

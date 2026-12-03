@@ -6,7 +6,7 @@
   "weekday": "mar",
   "history": [
     { "dir": "in", "body": "Hola, tengo una bebé de 18 meses y una niña de 4 años y medio, ¿qué clases tienen?", "minutesBefore": 12 },
-    { "dir": "out_bot", "body": "¡Hola! 🙌 Para la de 18 meses tenemos Baby Fight Club: la clase de prueba es el miércoles a la 1 pm o el sábado a las 2 pm. ¿Y la mayor qué edad tiene?", "minutesBefore": 11 },
+    { "dir": "out_bot", "body": "¡Hola! 🙌 Para la de 18 meses tenemos Baby Fight Club: la clase de prueba es el miércoles a la 1 pm o el sábado a las 2:15 pm. ¿Y la mayor qué edad tiene?", "minutesBefore": 11 },
     { "dir": "in", "body": "4 años y medio. Para la de 4 hay jiu jitsu?", "minutesBefore": 0 }
   ],
   "expect": [
