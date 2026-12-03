@@ -488,8 +488,18 @@ const EDGE_CLAIMS: { re: RegExp; kind: "open" | "close" }[] = [
 ];
 
 /** Text ranges of opening/closing claims: their hour is an edge, not a class start. */
+/**
+ * The LEAD's own clock, echoed back: "Si sales a las 8, …", "como terminas a
+ * las 7 pm". Not a class start — a reply that says "sales a las 8, el jueves a
+ * las 9 pm hay Box" was parked as "jueves 8 pm no existe" (replay suite
+ * 2026-12-03). Text is already folded (no accents, lower case).
+ */
+const LEAD_CLOCK_RE =
+  /\b(?:sal(?:es|go|e|en|imos|gas)|termin(?:as|o|a|an|amos)|te desocupas|me desocupo|se desocupa|trabaj(?:as|o|a) hasta|llegas?(?: del trabajo| de trabajar)?)(?: del trabajo| de trabajar| de la oficina| de la escuela)?\s+(?:como |mas o menos )?(?:a|hasta|despues de)?\s*(?:las?\s+)?\d{1,2}(?::\d{2})?(?:\s*(?:am|pm|a\.?\s?m\.?|p\.?\s?m\.?))?/g;
+
 function edgeClaimRanges(t: string): { at: number; end: number }[] {
   const out: { at: number; end: number }[] = [];
+  for (const m of t.matchAll(LEAD_CLOCK_RE)) out.push({ at: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
   for (const { re } of EDGE_CLAIMS) {
     for (const m of t.matchAll(re)) out.push({ at: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
   }
