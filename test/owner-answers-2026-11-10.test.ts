@@ -140,8 +140,10 @@ test("compiled KB: owner answers land, the retired facts are gone, editor notes 
   assert.doesNotMatch(body, /<!--/, "intake.md editor notes leaked into the KB");
   assert.match(kb, /SÍ aceptamos WellHub/);
   assert.doesNotMatch(kb, /dio de alta sin nuestra autorización/);
-  assert.doesNotMatch(kb, /\$600|\$400/, "drop-in prices must not be quoted");
-  assert.match(kb, /drop-in NO se cotiza/);
+  // Reversed by the owner 2026-12-03: a visitor IS quoted the drop-in price
+  // and booked at it (services/residency.ts); multi-day packages still escalate.
+  assert.match(kb, /drop-in de pago: \$600 MXN por clase, o \$400 MXN si dejan una reseña en Google/);
+  assert.doesNotMatch(kb, /drop-in NO se cotiza/);
   assert.match(kb, /clases de adultos 1 hora · Mini Muay Thai 45 min/);
   assert.match(kb, /si tienen el suyo, tráiganlo; si no, se lo prestamos/);
   assert.match(kb, /tampoco a las 10:30/);

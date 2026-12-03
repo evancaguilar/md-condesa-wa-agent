@@ -256,6 +256,9 @@ export interface AirtableLeadsMap {
   tags: string;
   /** Value added to `tags` when a lead opts out, e.g. "Baja". */
   optOutTag: string;
+  /** Value added to `tags` when a booking is a visitor's paid drop-in
+   *  (services/residency.ts). Absent ⇒ the row is not tagged. */
+  visitorTag?: string;
   /** Child-name column for kid/baby bookings, e.g. "Nombre Del Niñ@". */
   childName: string;
   /** Formula column resolving who actually trains (child if set, else the
@@ -543,6 +546,10 @@ export interface ClientConfig {
   /** Meta's per-message rate card for this client's market (blast cost estimates).
    *  Absent ⇒ the dashboard shows message counts but no money. */
   whatsappPricing?: WhatsAppPricing;
+  /** Visitor (non-resident) drop-in prices in MXN, as published on the client's
+   *  site. The free trial is for residents; a visitor is quoted and booked at
+   *  this rate (services/residency.ts). Absent ⇒ no price is ever quoted. */
+  dropIn?: { perClass: number; withReview?: number };
   /** Names of the customer-list audiences the daily sync maintains
    *  (docs/meta-audiences.md). Required when features.metaAudiences. */
   metaAudiences?: MetaAudiencesConfig;

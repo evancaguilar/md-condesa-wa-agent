@@ -87,6 +87,11 @@ const sendReply: AnthropicTool = {
         description:
           "Days the lead SAID don't work ('entre semana no' → [\"lun\",\"mar\",\"mie\",\"jue\",\"vie\"]). Never offer them again. Omit if they said nothing.",
       },
+      lives_in_cdmx: {
+        type: "boolean",
+        description:
+          "ONLY when the lead SAID in this conversation where they live: true = they live in Mexico City (free trial day applies); false = they are visiting / live elsewhere (paid drop-in, never a free trial). Omit when they have not said — never guess it from their name, number or language.",
+      },
       lead_declined: {
         type: "boolean",
         description:
@@ -145,6 +150,11 @@ const bookTrial: AnthropicTool = {
       trial_time: {
         type: "string",
         description: "HH:mm 24h in America/Mexico_City (e.g. 18:00).",
+      },
+      lives_in_cdmx: {
+        type: "boolean",
+        description:
+          "What the lead SAID about where they live: true = lives in Mexico City (free trial day); false = visiting (paid drop-in — followup_message must state the price). Omit when they have not said; if the <context> residencia line says SIN CONFIRMAR the executor refuses the booking until you ask.",
       },
       phone_confirmed: {
         type: "boolean",

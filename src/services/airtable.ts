@@ -359,6 +359,11 @@ export async function bookTrial(
   }
   if (isEmpty(cur?.[m.source])) fields[m.source] = sourceValueFor(phone, m);
   if (input.ad && isEmpty(cur?.[m.ad])) fields[m.ad] = input.ad;
+  // A visitor's paid drop-in (services/residency.ts): tag the row so the front
+  // desk charges it. multipleSelects replaces the array — union with current.
+  if (input.visitor && m.visitorTag) {
+    fields[m.tags] = [...new Set([...toStringArray(cur?.[m.tags]), m.visitorTag])];
+  }
 
   const res = await upsertLead(env, phone, fields, fields, current);
   return res.id;

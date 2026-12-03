@@ -240,6 +240,7 @@ export function mergeQualUpdate(current: Qualification, u: QualUpdate | undefine
     next.program = bandFromAgeMonths(next.child_age_months);
     if (next.program !== "adults") next.audience = "kid";
   }
+  if (u.residency === "resident" || u.residency === "visitor") next.residency = u.residency;
   if (u.preferred_days?.length) {
     next.preferred_days = [...new Set([...(next.preferred_days ?? []), ...u.preferred_days])];
     next.declined_days = (next.declined_days ?? []).filter((d) => !u.preferred_days!.includes(d));

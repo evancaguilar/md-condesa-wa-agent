@@ -2,6 +2,21 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-03** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
+### 2026-12-03: free trial = Mexico City residents only — branch `claude/residentes-clase-gratis` (merged to main 2026-12-03 on Evan's OK; «Sitio web» ES+EN welcomes edited in the panel the same day)
+
+Why: visitors were booking the free trial. A +44 number wrote in English from the website "I want to drop in for the no Gi" and the bot confirmed a free class; front desk (Karime) could no longer charge the drop-in. The KB said "residentes de CDMX" but nothing made the bot check. Owner's calls (2026-12-03): ask ONLY on a signal, and for a visitor QUOTE the drop-in and book it (reverses the 2026-11-10 "el drop-in NO se cotiza por chat").
+
+- **`src/services/residency.ts`** (pure): signals = WhatsApp number not +52, `contacts.lang = en`, or the lead's own words (de visita / visiting / drop-in / in town…). Per-turn `<context>` line `residencia:` only when there is a signal or an answer on file. The answer is stored in `qualification.residency` (`send_reply.lives_in_cdmx` / `book_trial.lives_in_cdmx`).
+- **book_trial gate**: signal + no answer ⇒ refused, the bot asks in one line. Visitor ⇒ booked as a PAID drop-in; the confirmation must state the price or the call is refused. Prices from `client.mjs → dropIn` ($600 / $400 with a Google review; same as mdcondesa.com/drop-in/).
+- **Front desk sees it**: Airtable `Tags` gets «Visitante (drop-in)» (`airtableLeads.visitorTag`; the site's booking form writes the same tag); the #wa-leads booking FYI reads «Drop-in agendado (visitante) … cobrar drop-in $600 ($400 con reseña en Google)».
+- **Follow-up gate**: new stop `visitor` — the free-trial drip never goes to a known visitor.
+- KB: intake.md visitor lines rewritten (single drop-in quoted; multi-day packages still escalate, motivo `visitante`); persona sureness checklist allows the drop-in figure for a non-resident.
+- Switch `residency_gate` (kv, missing = ON, "0" = off; listed in `/admin/api/switches`).
+- **Visitor drop-ins confirm on their own** (owner, 2026-12-03): when every booking of the turn is a visitor's, `decideAutoConfirm` allows the drop-in figures from `client.mjs` ($600 / $400) in the confirmation; any other figure or promo word still sends it to Aprobar (`blockedBy: price`). All other auto-confirm gates unchanged.
+
+**Verified:** typecheck, build, dry-run; tests **2433** after rebasing on main (11 new). Replay suite: 3 new cases pass (English website lead is asked before booking; visitor is quoted $600; a Spanish local is not asked). Five older schedule cases failed or were held in the full run; re-run 4× on this branch and on untouched `origin/main` they are flaky on both (friday-evening and monday-1759 fail on main too).
+**Not verified:** real traffic. **Needs Evan, in the live panel (Campañas):** the «Sitio web» welcome texts (ES + EN) still open with "Your trial day is FREE…" for everyone — edit them to say free for people who live in Mexico City; and check the EN trigger is a prefix that ends at or before "…and I'd like to book my", because the site's EN prefill drops the word "free" (md-condesa-site, same branch name).
+
 ### "Me queda lejos": weekend re-invite only, no invented reasons (2026-12-03) — pushed 2026-12-03
 
 Case (owner review 2026-11-30, weekday-mornings ad): the lead said "Me queda lejos" and the bot answered "Muchos vienen de la Roma o Condesa porque no hay tráfico a esa hora", then re-offered the same 9 / 10 am. Cause: the persona's only distance instruction was a one-line slogan ("muchos vienen sábado o domingo, sin tráfico") and the campaign told the model to use only the weekday-morning schedule; the model kept the slogan's shape and filled it with weekday mornings. Training wheels were off and the reply was rated high, so nobody saw it.

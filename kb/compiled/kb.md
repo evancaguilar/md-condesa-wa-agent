@@ -1,6 +1,6 @@
 <!-- KB compilado por tools/compile-kb.mjs — NO editar a mano.
-     version: 2026-12-03+bf00ff43097a
-     approx_tokens: 12179 (chars 42624 / 3.5)
+     version: 2026-12-03+f611673662d0
+     approx_tokens: 12260 (chars 42907 / 3.5)
      fuentes: schedule-data.js, site.js, content/pages/*, en-hub.js, founder.js, intake.md -->
 
 # MD Self Defense Academy Condesa — Knowledge Base
@@ -25,7 +25,7 @@ Academia de artes marciales (Jiu-Jitsu, Muay Thai, MMA, Box) en la Condesa, CDMX
 - **Muay Thai**: Lun 7:00 AM, 8:00 AM, 10:00 AM, 3:15 PM (3-5 años), 4:00 PM (Niños), 6:00 PM, 7:00 PM · Mar 7:00 AM, 8:00 AM, 10:00 AM, 4:00 PM (Niños), 6:00 PM, 7:00 PM · Mié 7:00 AM (Sparring), 8:00 AM, 10:00 AM, 3:15 PM (3-5 años), 4:00 PM (Niños), 6:00 PM, 7:00 PM · Jue 7:00 AM, 8:00 AM, 10:00 AM, 4:00 PM (Niños), 6:00 PM (Sparring), 7:00 PM (Sparring) · Vie 7:00 AM, 8:00 AM, 10:00 AM · Sáb 10:00 AM, 11:00 AM (Sparring), 12:00 PM (Niños), 1:15 PM (3-5 años) · Dom 11:00 AM
 - **MMA**: Lun 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM · Mar 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM · Mié 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM (Sparring) · Jue 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM · Vie 9:00 AM (Striking)
 - **Boxing**: Mar 9:00 PM · Jue 9:00 PM · Sáb 2:00 PM
-- **Baby Fight Club**: Mié 12:00 PM · Vie 12:00 PM (Nivel 0) · Sáb 2:15 PM (Nivel 2), 3:00 PM (Nivel 1)
+- **Baby Fight Club**: Mié 12:00 PM · Vie 12:00 PM (Nivel 0) · Sáb 3:00 PM (Nivel 1), 3:45 PM (Nivel 2)
 - **Blindaje 8 (Defensa Personal)**: Sáb 12:00 PM
 
 ### Por día
@@ -34,7 +34,7 @@ Academia de artes marciales (Jiu-Jitsu, Muay Thai, MMA, Box) en la Condesa, CDMX
 - **Miércoles**: 7:00 AM Jiu-Jitsu (Gi) / Muay Thai (Sparring); 8:00 AM Jiu-Jitsu (Gi) / Muay Thai; 9:00 AM MMA (Striking); 10:00 AM Muay Thai; 12:00 PM Baby Fight Club; 3:15 PM Muay Thai (3-5 años); 4:00 PM Muay Thai (Niños) / MMA (Teens); 5:00 PM Jiu-Jitsu (Gi, Niños) / Jiu-Jitsu (Gi, Teens); 6:00 PM Jiu-Jitsu (No-Gi) / Muay Thai; 7:00 PM Jiu-Jitsu (Gi) / Muay Thai; 8:00 PM Jiu-Jitsu (Gi) / MMA (Sparring)
 - **Jueves**: 7:00 AM Jiu-Jitsu (No-Gi) / Muay Thai; 8:00 AM Jiu-Jitsu (No-Gi) / Muay Thai; 9:00 AM MMA (Striking); 10:00 AM Jiu-Jitsu (No-Gi) / Muay Thai; 11:00 AM Jiu-Jitsu (No-Gi); 4:00 PM Muay Thai (Niños) / MMA (Teens); 5:00 PM Jiu-Jitsu (No-Gi, Niños) / Jiu-Jitsu (No-Gi, Teens); 6:00 PM Jiu-Jitsu (Gi) / Muay Thai (Sparring); 7:00 PM Jiu-Jitsu (No-Gi) / Muay Thai (Sparring); 8:00 PM Jiu-Jitsu (No-Gi) / MMA; 9:00 PM Boxing
 - **Viernes**: 7:00 AM Jiu-Jitsu (Open Mat) / Muay Thai; 8:00 AM Jiu-Jitsu (Open Mat) / Muay Thai; 9:00 AM MMA (Striking); 10:00 AM Muay Thai; 12:00 PM Baby Fight Club (Nivel 0)
-- **Sábado**: 9:00 AM Jiu-Jitsu (Fundamentos); 10:00 AM Jiu-Jitsu (No-Gi) / Muay Thai; 11:00 AM Muay Thai (Sparring) / Jiu-Jitsu (No-Gi, Niños); 12:00 PM Blindaje 8 (Defensa Personal) / Muay Thai (Niños); 1:15 PM Muay Thai (3-5 años); 2:00 PM Boxing; 2:15 PM Baby Fight Club (Nivel 2); 3:00 PM Baby Fight Club (Nivel 1)
+- **Sábado**: 9:00 AM Jiu-Jitsu (Fundamentos); 10:00 AM Jiu-Jitsu (No-Gi) / Muay Thai; 11:00 AM Muay Thai (Sparring) / Jiu-Jitsu (No-Gi, Niños); 12:00 PM Blindaje 8 (Defensa Personal) / Muay Thai (Niños); 1:15 PM Muay Thai (3-5 años); 2:00 PM Boxing; 3:00 PM Baby Fight Club (Nivel 1); 3:45 PM Baby Fight Club (Nivel 2)
 - **Domingo**: 11:00 AM Muay Thai; 12:00 PM Jiu-Jitsu (No-Gi)
 
 > Los horarios en dorado son de sparring: Muay Thai (Miércoles 7 AM · Jueves 6 y 7 PM · Sábado 11 AM) y MMA (Miércoles 8 PM).
@@ -44,7 +44,7 @@ Academia de artes marciales (Jiu-Jitsu, Muay Thai, MMA, Box) en la Condesa, CDMX
 - **Muay Thai**: Mon 7:00 AM, 8:00 AM, 10:00 AM, 3:15 PM (Ages 3-5), 4:00 PM (Kids), 6:00 PM, 7:00 PM · Tue 7:00 AM, 8:00 AM, 10:00 AM, 4:00 PM (Kids), 6:00 PM, 7:00 PM · Wed 7:00 AM (Sparring), 8:00 AM, 10:00 AM, 3:15 PM (Ages 3-5), 4:00 PM (Kids), 6:00 PM, 7:00 PM · Thu 7:00 AM, 8:00 AM, 10:00 AM, 4:00 PM (Kids), 6:00 PM (Sparring), 7:00 PM (Sparring) · Fri 7:00 AM, 8:00 AM, 10:00 AM · Sat 10:00 AM, 11:00 AM (Sparring), 12:00 PM (Kids), 1:15 PM (Ages 3-5) · Sun 11:00 AM
 - **MMA**: Mon 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM · Tue 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM · Wed 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM (Sparring) · Thu 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM · Fri 9:00 AM (Striking)
 - **Boxing**: Tue 9:00 PM · Thu 9:00 PM · Sat 2:00 PM
-- **Baby Fight Club**: Wed 12:00 PM · Fri 12:00 PM (Nivel 0) · Sat 2:15 PM (Nivel 2), 3:00 PM (Nivel 1)
+- **Baby Fight Club**: Wed 12:00 PM · Fri 12:00 PM (Nivel 0) · Sat 3:00 PM (Nivel 1), 3:45 PM (Nivel 2)
 - **Blindaje 8 (Self-Defense)**: Sat 12:00 PM
 
 ## Disciplinas
@@ -225,7 +225,7 @@ Mensaje sugerido (niños — primero preguntar edad):
 
 (Después de saber la edad, mandar https://mdcondesa.com/clase-prueba-ninos/)
 
-**Visitantes / de paso** (no viven en CDMX): no tienen día gratis; el drop-in NO se cotiza por chat — escala (motivo `visitante`).
+**Visitantes / de paso** (no viven en CDMX): bienvenidos, pero SIN día gratis. Su clase es **drop-in de pago: $600 MXN por clase, o $400 MXN si dejan una reseña en Google**, en recepción. Díselo antes de agendar y agéndalos con book_trial (lives_in_cdmx=false); la confirmación lleva el precio, nunca «gratis». Paquetes de varios días: escala (motivo `visitante`).
 
 ## Qué traer a la primera clase
 
@@ -261,7 +261,7 @@ Cobro cada 4 semanas — **domiciliado** (cargo automático, más barato) vs. si
 | Bronze | $1,996 | $2,396 |
 
 - **Mapeo frecuencia → plan (no lo confundas):** 1 clase al día (4–5/semana) ⇒ **Silver $2,500**. 2 clases al día (p. ej. Jiu-Jitsu y Muay Thai) ⇒ **Gold $2,996**. Bronze es SOLO 2 clases por semana — nunca lo recomiendes a quien quiere entrenar diario. **3 clases/semana**: no asignes plan ni precio (depende de la disciplina; lo arma el equipo) — escala si insiste.
-- **Clase suelta / drop-in / paquetes** (residentes o visitantes): no des precios ni inventes paquetes — escala.
+- **Clase suelta / paquetes** (residentes, o visitantes por varios días): no des precios ni inventes paquetes — escala. El drop-in de visitante está en «Clase de prueba».
 - Kids (6–12) y Teens (13–17): MISMOS precios y planes que adultos, excepto que su plan más alto es Gold (no hay Diamond).
 - **Mini Muay Thai (3–5)**: MISMOS precios que Kids/Teens. Como Mini MT solo tiene 3 clases por semana (lun 3:15, mié 3:15, sáb 1:15), su membresía normal es el plan **Bronze: $1,996 cada 4 semanas domiciliado** ($2,396 sin domiciliar). Si solo quieren **1 clase por semana, existe la opción de $1,500 cada 4 semanas**. Si un papá/mamá de Mini MT insiste en el precio, da ESAS cifras ("$1,500 con 1 clase por semana, o $1,996 con las 3 clases"), no el rango de adultos. (Evan, 2026-09-18.)
 - Baby Fight Club (6–36 meses, Nivel 0 incluido — mismo precio), cobro cada 4 semanas: **$1,996 (1 clase/sem)** (Evan, 2026-09-22). Si preguntan por 2 clases por semana, escala — ese precio se confirma en persona.
@@ -324,4 +324,4 @@ No tenemos estacionamiento propio. Hay estacionamientos de paga alrededor del Pa
 - **"¿Es para pelear?"** → "No. Aprendes artes marciales reales, pero el enfoque es seguridad, técnica, confianza, disciplina y condición física. No buscamos que la gente se vuelva agresiva. Pero si quieres hacer sparring, sí lo ofrecemos."
 - **"¿Mi hijo se va a volver peleonero?"** → "No. El enfoque es lo contrario: disciplina, autocontrol, respeto y confianza. Queremos que los niños sepan defenderse, pero también que aprendan cuándo no usar la fuerza."
 - **"¿Puedo probar varias disciplinas?"** → "Sí 🙌 En adultos una membresía te da acceso a todas las disciplinas. Para la clase de prueba podemos ayudarte a elegir el mejor horario según lo que quieras probar."
-- **"Solo estoy de visita en CDMX"** → "¡Claro, eres bienvenido como visitante! 🙌" y escala (motivo `visitante`): la tarifa la da una persona, nunca la cotices.
+- **"Solo estoy de visita en CDMX"** → "¡Claro, eres bienvenido como visitante! 🙌", dale el drop-in de «Clase de prueba» y propón la clase más próxima.

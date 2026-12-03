@@ -135,6 +135,9 @@ export interface Qualification {
   /** Weekday keys (lun|mar|mie|jue|vie|sab|dom) the lead said work / don't. */
   preferred_days?: string[];
   declined_days?: string[];
+  /** Where the lead lives, as THEY said it (services/residency.ts): the free
+   *  trial day is for Mexico City residents; a visitor books a paid drop-in. */
+  residency?: "resident" | "visitor";
 }
 
 /** Age/program band a lead books into. "adults" also covers unknown ages. */
@@ -149,6 +152,8 @@ export interface QualUpdate {
   child_age_months?: number;
   preferred_days?: string[];
   declined_days?: string[];
+  /** send_reply.lives_in_cdmx / book_trial.lives_in_cdmx. */
+  residency?: "resident" | "visitor";
 }
 
 /** Row of the `contacts` table. Epoch fields are seconds. */
@@ -476,6 +481,12 @@ export interface ConvoContext {
    * Loaded once per turn in buildBrainContext. Absent ⇒ both ON.
    */
   replySwitches?: ReplySwitches;
+  /**
+   * Residency gate (services/residency.ts, kv `residency_gate`; missing = ON,
+   * "0" = off): the free trial is for Mexico City residents. false ⇒ no
+   * residency line in <context> and book_trial never asks. Absent ⇒ ON.
+   */
+  residencyGate?: boolean;
 }
 
 /** See ConvoContext.replySwitches. */
@@ -519,6 +530,11 @@ export interface BookTrialInput {
   program?: ProgramBand;
   /** Child age in months when known (persisted into qualification at booking). */
   childAgeMonths?: number;
+  /** The lead does NOT live in Mexico City: a paid drop-in, not a free trial
+   *  (services/residency.ts). Tags the Airtable row and the Slack FYI. */
+  visitor?: boolean;
+  /** The lead confirmed they live in Mexico City (persisted into qualification). */
+  resident?: boolean;
 }
 
 /**

@@ -420,6 +420,7 @@ function renderClientTs(cfg, persona, version) {
     ...(cfg.airtableLeads ? { airtableLeads: cfg.airtableLeads } : {}),
     ...(cfg.airtableMetrics ? { airtableMetrics: cfg.airtableMetrics } : {}),
     ...(cfg.whatsappPricing ? { whatsappPricing: cfg.whatsappPricing } : {}),
+    ...(cfg.dropIn ? { dropIn: cfg.dropIn } : {}),
     ...(cfg.metaAudiences ? { metaAudiences: cfg.metaAudiences } : {}),
     savedVideos: savedVideos(cfg.savedVideos),
     ...(cfg.nudgePolicy ? { nudgePolicy: nudgePolicy(cfg.nudgePolicy) } : {}),

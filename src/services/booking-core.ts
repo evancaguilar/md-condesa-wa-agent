@@ -479,5 +479,7 @@ export function bookingQualification(currentJson: string | null, b: BookTrialInp
   if (b.childName) next.child_name = b.childName;
   if (typeof b.childAgeMonths === "number") next.child_age_months = b.childAgeMonths;
   if (b.program) next.program = b.program;
+  if (b.visitor) next.residency = "visitor";
+  else if (b.resident) next.residency = "resident";
   return next;
 }

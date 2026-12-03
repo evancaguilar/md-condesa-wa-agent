@@ -16,6 +16,7 @@
 import type { ConvoContext, Qualification, StoredMessage } from "../types.js";
 import { CLIENT } from "../client.gen.js";
 import type { ClosedDate, PriceExperimentConfig } from "../client-config.js";
+import { residencyContextLine, residencyOf, residencySignals } from "../services/residency.js";
 import { PRICE_VARIANT_B_LINES, priceVariantForTurn } from "../services/price-experiment.js";
 import { classifyProgram, leadDiscipline, weekdaySet } from "../cron/nudge-copy.js";
 import {
@@ -836,6 +837,22 @@ export function scheduleImageLines(
   return line ? [line] : [];
 }
 
+/** The residency line (services/residency.ts): [] when the gate is off or
+ *  there is neither a signal nor an answer on file. */
+function residencyLines(ctx: ConvoContext, q: Qualification): string[] {
+  if (ctx.residencyGate === false) return [];
+  const line = residencyContextLine(
+    residencyOf(q),
+    residencySignals({
+      phone: ctx.phone,
+      ...(ctx.channel ? { channel: ctx.channel } : {}),
+      lang: ctx.contact.lang,
+      history: ctx.history,
+    }),
+  );
+  return line ? [line] : [];
+}
+
 export function buildContextBlock(
   ctx: ConvoContext,
   opts: { priceExperiment?: PriceExperimentConfig | null } = {},
@@ -873,6 +890,7 @@ export function buildContextBlock(
     `local time (12h): ${to12h(ctx.nowCdmx)}`,
     `contact: { ${known.join(", ")} }`,
     ...(facts ? [facts] : []),
+    ...residencyLines(ctx, q),
     ...(channelLine ? [channelLine] : []),
     windowLine,
     ...closureLines(ctx.nowCdmx),

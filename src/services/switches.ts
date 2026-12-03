@@ -52,6 +52,11 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     off: "Un mensaje que dice que la clase se movió, sin reserva nueva, ya no dispara el reintento.",
   },
   {
+    key: "residency_gate",
+    label: "Día gratis solo para residentes de CDMX",
+    off: "El bot deja de preguntar si viven en CDMX (número extranjero, chat en inglés, \"estoy de visita\") y agenda a cualquiera como clase gratis.",
+  },
+  {
     key: "ctx_promo_lines",
     label: "Promos: quién califica",
     off: "El bot deja de recibir, por conversación, si ese lead califica para cada promo vigente.",

@@ -78,6 +78,7 @@ import {
 import { greetingName } from "../cron/display-name.js";
 import { nameParam, tpl } from "./template-params.js";
 import type { BookingCapture, HumanSendSource } from "./booking-claims.js";
+import { visitorChargeLine } from "./residency.js";
 import { autoModeEndLabel, getAutoModeUntil } from "./auto-mode.js";
 import { AUTO_SEND_DAILY_CAP, isAutoSendEnabled, releaseAutoSendSlot, tryClaimAutoSendSlot } from "./auto-send.js";
 import { claimsBooking } from "./booking-claims.js";
@@ -505,7 +506,9 @@ export async function postBookingFyi(env: Env, booking: BookTrialInput): Promise
   const chatUrl = dashboardChatUrl(env, booking.phone);
   const blocks = [
     section(
-      `📅 *Clase de prueba agendada*\n*${booking.name}* · ${booking.phone}`,
+      booking.visitor
+        ? `📅 *Drop-in agendado (visitante)*\n*${booking.name}* · ${booking.phone}\n${visitorChargeLine()}`
+        : `📅 *Clase de prueba agendada*\n*${booking.name}* · ${booking.phone}`,
     ),
     context(
       `${booking.discipline} · ${booking.audience === "kid" ? "niños" : "adultos"} · ${when}` +
@@ -513,7 +516,13 @@ export async function postBookingFyi(env: Env, booking: BookTrialInput): Promise
     ),
   ];
   // #wa-leads, silent (no <!here>): the team preps for the visit.
-  await postMessage(env, blocks, `Clase de prueba agendada — ${booking.name}`, undefined, "task");
+  await postMessage(
+    env,
+    blocks,
+    `${booking.visitor ? "Drop-in agendado (visitante)" : "Clase de prueba agendada"} — ${booking.name}`,
+    undefined,
+    "task",
+  );
 }
 
 /**
