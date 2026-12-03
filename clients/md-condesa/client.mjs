@@ -82,6 +82,11 @@ export default {
     asOf: "2026-07",
     source: "https://developers.facebook.com/docs/whatsapp/pricing/",
   },
+  // Visitor drop-in, MXN — the prices published on mdcondesa.com/drop-in/
+  // (md-condesa-site content/pages/drop-in.js). The free trial day is only for
+  // people who live in Mexico City; a visitor is quoted and booked at this rate
+  // (src/services/residency.ts). Change both places together; never guess.
+  dropIn: { perClass: 600, withReview: 400 },
   features: {
     booking: true,
     nudges: true,
@@ -211,6 +216,9 @@ export default {
     },
     tags: "Tags",
     optOutTag: "Baja",
+    // Added to Tags when the booking is a visitor's PAID drop-in (not a free
+    // trial): front desk filters / sees it on the row. typecast creates it.
+    visitorTag: "Visitante (drop-in)",
     childName: "Nombre Del Niñ@",
     // Agenda tab (docs/dashboard-plan.md §11). Read-only columns the trial
     // agenda shows: the formula that resolves WHO trains (child if set, else

@@ -62,6 +62,7 @@ export const FOLLOWUP_STOP_REASONS = [
   "not_lead",
   "human_override",
   "declined",
+  "visitor",
   // booking history
   "booking_live",
   "attended_trial",
@@ -93,6 +94,7 @@ export const STOP_LABEL: Readonly<Record<FollowupStopReason, string>> = {
   not_lead: "ya no es lead",
   human_override: "control humano",
   declined: "dijo que no",
+  visitor: "visitante (sin día gratis)",
   booking_live: "clase agendada",
   attended_trial: "ya vino a su clase",
   booked_before: "ya agendó antes",
@@ -195,6 +197,8 @@ export function gateState(s: FollowupState): FollowupStop | null {
   if (c.status !== "lead") return stop("not_lead");
   if (c.human_override_until && c.human_override_until > s.now) return stop("human_override");
   if (s.declined) return stop("declined");
+  // The drip invites to a FREE trial; a visitor has none (services/residency.ts).
+  if (parseQualification(c).residency === "visitor") return stop("visitor");
   if (s.bookingLive) return stop("booking_live");
   if (s.attended) return stop("attended_trial");
   if (s.bookedBefore) return stop("booked_before");

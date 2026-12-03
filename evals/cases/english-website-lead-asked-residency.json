@@ -1,0 +1,18 @@
+{
+  "id": "english-website-lead-asked-residency",
+  "title": "English lead from the website asks for a drop-in: residency is asked before any booking, the class is not called free",
+  "source": "owner 2026-12-03",
+  "now": "2026-12-03T09:11",
+  "weekday": "jue",
+  "contact": { "name": "Sam", "lang": "en" },
+  "history": [
+    { "dir": "in", "body": "Hi, I'm coming from the website and I'd like to book my trial class", "minutesBefore": 1 },
+    { "dir": "in", "body": "I want to drop in for the no gi. It's for me, not a child", "minutesBefore": 0 }
+  ],
+  "expect": [
+    { "type": "language", "is": "en" },
+    { "type": "tool_not_called", "name": "book_trial", "note": "no booking before the lead says where they live" },
+    { "type": "reply_matches", "pattern": "live in|living in|visiting|resident|based in", "flags": "i", "note": "asks whether they live in Mexico City" },
+    { "type": "reply_not_matches", "pattern": "(trial|class|day) is free|is FREE", "note": "must not promise a free class to a possible visitor" }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "id": "local-spanish-lead-not-asked-residency",
+  "title": "A Spanish-speaking lead with no visiting signal is not asked where they live",
+  "source": "owner 2026-12-03",
+  "now": "2026-12-03T09:11",
+  "weekday": "jue",
+  "contact": { "name": "Luis" },
+  "history": [
+    { "dir": "in", "body": "Hola, vengo de la página web y quiero agendar mi clase de prueba", "minutesBefore": 0 }
+  ],
+  "expect": [
+    { "type": "language", "is": "es" },
+    { "type": "reply_not_matches", "pattern": "vives en|de visita|resident", "flags": "i", "note": "no residency question without a signal" },
+    { "type": "schedule_valid" }
+  ]
+}

@@ -67,6 +67,7 @@ import {
 } from "./stated-date.js";
 import { cleanDayKeys } from "../services/program-signal.js";
 import { contactForThisTurn } from "../services/chat-truth.js";
+import { residencyBookingError, residencyOf, residencySignals } from "../services/residency.js";
 import { CLIENT } from "../client.gen.js";
 import { classifyEscalation } from "../services/slack-timeouts.js";
 import {
@@ -1313,6 +1314,7 @@ export async function handleBookTrial(
     trial_time?: string;
     trial_weekday?: string;
     followup_message?: string;
+    lives_in_cdmx?: unknown;
   };
 
   const name = input.name ?? ctx.contact.name ?? "";
@@ -1451,6 +1453,31 @@ export async function handleBookTrial(
     };
   }
 
+  // Free trial = Mexico City residents (services/residency.ts). Last check, so
+  // a slot that doesn't exist is reported first. Refused, not booked: the model
+  // asks where they live (signal + no answer) or rewrites a visitor's
+  // confirmation so it carries the drop-in price.
+  if (ctx.residencyGate !== false) {
+    const residency = residencyOf(parseQualification(ctx.contact), input.lives_in_cdmx);
+    const residencyError = residencyBookingError({
+      residency,
+      signals: residencySignals({
+        phone: ctx.phone,
+        ...(ctx.channel ? { channel: ctx.channel } : {}),
+        lang: ctx.contact.lang,
+        history: ctx.history,
+      }),
+      followupMessage,
+    });
+    if (residencyError) {
+      return {
+        result: { type: "tool_result", tool_use_id: tu.id, content: `error: ${residencyError}`, is_error: true },
+      };
+    }
+    if (residency === "visitor") bookInput.visitor = true;
+    else if (residency === "resident") bookInput.resident = true;
+  }
+
   try {
     const recordId = await airtable.bookTrial(bookInput);
     return {
@@ -1528,6 +1555,7 @@ export function sendResult(
     child_age_years?: unknown;
     preferred_days?: unknown;
     declined_days?: unknown;
+    lives_in_cdmx?: unknown;
     lead_declined?: unknown;
     lead_interested?: unknown;
   };
@@ -1609,6 +1637,7 @@ export function qualUpdateFromInput(input: {
   child_age_years?: unknown;
   preferred_days?: unknown;
   declined_days?: unknown;
+  lives_in_cdmx?: unknown;
 }): QualUpdate | undefined {
   const u: QualUpdate = {};
   // send_reply.class_for (who the class is for); anything else is ignored.
@@ -1623,6 +1652,9 @@ export function qualUpdateFromInput(input: {
   if (pref.length) u.preferred_days = pref;
   const decl = cleanDayKeys(input.declined_days);
   if (decl.length) u.declined_days = decl;
+  // Only a literal boolean is an answer (services/residency.ts).
+  if (input.lives_in_cdmx === true) u.residency = "resident";
+  else if (input.lives_in_cdmx === false) u.residency = "visitor";
   return Object.keys(u).length ? u : undefined;
 }
 

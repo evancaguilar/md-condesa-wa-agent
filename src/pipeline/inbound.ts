@@ -191,6 +191,7 @@ import {
   sendScheduleImageAfterText,
   withScheduleMarker,
 } from "../services/schedule-image.js";
+import { RESIDENCY_GATE_KEY, dropInPrices } from "../services/residency.js";
 import { detectLanguage } from "../services/lang-detect.js";
 import { setQualification } from "../db/queries.js";
 import type { InboundReferral } from "../routes/webhook-parse.js";
@@ -1101,6 +1102,8 @@ export async function buildBrainContext(
   // day the lead now asks about stops being declined before the context is built.
   const chatTruth = await loadChatTruthSwitches(env.DB);
   if (chatTruth.profile) fresh = await reviveAskedDaysFor(env.DB, fresh, history);
+  // Residency gate kill switch (services/residency.ts): missing / unreadable = ON.
+  const residencyGate = ((await kvGet(env.DB, RESIDENCY_GATE_KEY).catch(() => null)) ?? "").trim() !== "0";
   const windowOpen =
     (fresh.last_inbound_at ?? 0) > nowSec - WINDOW_SECONDS;
   const trainingWheels = await getTrainingWheels(env);
@@ -1187,6 +1190,7 @@ export async function buildBrainContext(
     ...(offer ? { offer } : {}),
     chatTruth,
     replySwitches,
+    residencyGate,
   };
 
   return { ctx: brainCtx, history };
@@ -1870,6 +1874,13 @@ async function autoConfirmFor(
   confirmation: string,
   opts?: BrainTurnOptions,
 ): Promise<{ auto: boolean; blockedBy?: string }> {
+  // A visitor's paid drop-in names its price on purpose (services/residency.ts).
+  const turnBookings = result.bookings?.length ? result.bookings : [result];
+  const dropIn = dropInPrices();
+  const dropInFigures =
+    dropIn && turnBookings.every((b) => b.visitor === true)
+      ? [dropIn.perClass, ...(dropIn.withReview ? [dropIn.withReview] : [])]
+      : null;
   const decision = decideAutoConfirm({
     featureOn: CLIENT.features.autoConfirmBookings === true,
     forceReview: !!opts?.forceReview,
@@ -1888,6 +1899,7 @@ async function autoConfirmFor(
       ...(typeof b.childAgeMonths === "number" ? { childAgeMonths: b.childAgeMonths } : {}),
     })),
     storedAgeMonths: parseQualification(ctx.contact).child_age_months ?? null,
+    ...(dropInFigures ? { dropInFigures } : {}),
   });
   if (!decision.auto) return decision;
   try {
