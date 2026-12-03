@@ -769,6 +769,14 @@ function guardNoteForModel(note: string): string {
  * retry (ConvoContext.claimsCheckInstruction), last in <context>. The guard
  * may be wrong (a correct reply phrased so a regex misread it), so the model
  * either fixes the fact or rewrites the reply unambiguously.
+ *
+ * 2026-12-03: after a false alarm on a correct Box offer, the rewrite that went
+ * out was "Box sí existe hoy jueves a las 9 pm 🥊" — an answer to the NOTE,
+ * not to the lead, and the lead's real questions (schedule, prices) were
+ * dropped. So the block says the note is internal, the lead never saw the first
+ * draft, the rewrite is a complete reply to the lead's last message, and a note
+ * the model thinks is wrong is never argued with. brain/guard-rebuttal.ts
+ * holds a rewrite that argues anyway.
  */
 export function guardRetryInstruction(lang: Language, reply: string, notes: readonly string[]): string {
   const q = oneLine(reply, 300).replace(/[«»]/g, "");
@@ -776,17 +784,21 @@ export function guardRetryInstruction(lang: Language, reply: string, notes: read
   if (lang === "en") {
     return [
       "<revision_guardia>",
-      `Your previous reply («${q}») was NOT sent: the automatic checker stopped it with this note:`,
+      `Your previous reply («${q}») was NOT sent: the automatic checker stopped it with this INTERNAL note:`,
       ...lines,
-      "If the note is right, correct that fact. If your reply was already right, rewrite it so it cannot be misread: one option per sentence, each with its day, hour and discipline together, and no talk of places, spots or capacity. End with send_reply. Do not mention that you corrected anything.",
+      "The lead never saw your previous reply nor this note. Write your FULL reply to the lead's last message again, answering everything they asked (schedule, prices, etc.).",
+      "If the note is right, correct that fact. If you believe the note is wrong, still write a normal, complete reply — never argue with it: one option per sentence, each with its day, hour and discipline together, and no talk of places, spots or capacity.",
+      "Never mention, confirm or dispute the correction (no «yes, it exists», «as I said», «correction», «sorry, my mistake»). End with send_reply.",
       "</revision_guardia>",
     ].join("\n");
   }
   return [
     "<revision_guardia>",
-    `Tu respuesta anterior («${q}») NO se envió: el revisor automático la detuvo con esta nota:`,
+    `Tu respuesta anterior («${q}») NO se envió: el revisor automático la detuvo con esta nota INTERNA:`,
     ...lines,
-    "Si la nota tiene razón, corrige ese dato. Si tu respuesta ya era correcta, reescríbela para que no se pueda malinterpretar: una opción por oración, cada una con su día, hora y disciplina juntos, y sin hablar de lugares, cupo o disponibilidad. Termina con send_reply. No menciones que corregiste algo.",
+    "El lead nunca vio tu respuesta anterior ni esta nota. Escribe de nuevo tu respuesta COMPLETA al último mensaje del lead, contestando todo lo que preguntó (horarios, precios, etc.).",
+    "Si la nota tiene razón, corrige ese dato. Si crees que la nota se equivoca, igual escribe una respuesta normal y completa, sin discutirla: una opción por oración, cada una con su día, hora y disciplina juntos, y sin hablar de lugares, cupo o disponibilidad.",
+    "Nunca menciones, confirmes ni contradigas la corrección (nada de «sí existe», «como te decía», «corrijo», «perdón, me equivoqué»). Termina con send_reply.",
     "</revision_guardia>",
   ].join("\n");
 }
