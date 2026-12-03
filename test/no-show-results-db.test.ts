@@ -143,8 +143,7 @@ test("loader: end-to-end summary from D1 rows", async () => {
   assert.equal(r.steps.d2.all.outcomes.signedUp, 0);
   assert.equal(r.totals.rebooked14d, 1);
   assert.equal(r.totals.medianHoursToRebook, 120);
-  assert.ok(r.budget.length >= 6);
-});
+  assert.ok(r.budget.length >= 6);});
 
 test("loader: empty window", async () => {
   const { env } = openDb();
