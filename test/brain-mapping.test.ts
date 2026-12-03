@@ -1142,3 +1142,14 @@ test("ensureUserFirst leaves a user-first history untouched and seeds an empty o
   assert.deepEqual(ensureUserFirst(ok.slice()), ok);
   assert.deepEqual(ensureUserFirst([]), [{ role: "user", content: "Hola" }]);
 });
+
+test("slot guard: 'después de las 8:30 pm' is a boundary, not a Boxing hour (replay 2026-12-03)", () => {
+  const r = guardUnverifiedSlotClaim(
+    sendRes("Después de las 8:30 pm tenemos Boxing mañana martes a las 9 pm 🥊 ¿Te late?"),
+    { nowCdmx: "2026-12-07T15:40" },
+  );
+  assert.equal(r.action, "send");
+  // a real impossible hour is still caught
+  const bad = guardUnverifiedSlotClaim(sendRes("Tenemos Boxing mañana martes a las 8:30 pm 🥊"), { nowCdmx: "2026-12-07T15:40" });
+  assert.equal(bad.action, "draft");
+});

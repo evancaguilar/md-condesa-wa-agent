@@ -660,6 +660,24 @@ export function attendedCardText(name: string, phone: string): string {
 
 // ---- send-time processing ----
 
+/**
+ * Why a no-show touch did not go out, for the results report
+ * (services/no-show-results.ts reads ops_log meta.skip). Before 2026-12-03 a
+ * stopped or unsendable step only left a `cancelled` row and a console line,
+ * so the report had to guess. Other chains get no note (undefined).
+ */
+function skipNote(
+  row: { kind: string; phone: string },
+  skip: string,
+  detail?: string,
+): { note?: string; noteMeta?: Record<string, unknown> } {
+  if (!row.kind.startsWith("no_show_")) return {};
+  return {
+    note: `↪️ ${row.kind} no se envió (${skip}${detail ? `: ${detail.slice(0, 160)}` : ""}).`,
+    noteMeta: { skip, ...(detail ? { detail: detail.slice(0, 300) } : {}) },
+  };
+}
+
 export type PostTrialOutcome =
   /** `task` ⇒ post this text to the Slack TASK channel (end of the no-show chain). */
   | { outcome: "sent"; task?: string }
@@ -786,7 +804,7 @@ export async function processPostTrial(
   if (!contact) return { outcome: "cancelled" };
   if (contact.status === "opted_out") return { outcome: "skipped_optout" };
   // Enrolled since the row was armed (student sync, Airtable, or a human).
-  if (contact.status === "student") return { outcome: "cancelled", stopChain: true };
+  if (contact.status === "student") return { outcome: "cancelled", stopChain: true, ...skipNote(row, "enrolled") };
   // The lead wrote in: they are in a real conversation now. For the first
   // no-show touch (armed together with the booking) only messages since the
   // class started count — "ok, ahí nos vemos" the night before is not a stop.
@@ -799,17 +817,17 @@ export async function processPostTrial(
   }
   // A new class on the calendar makes the whole chain obsolete.
   if (await hasScheduledFollowupOfKind(env.DB, row.phone, BOOKING_KINDS)) {
-    return { outcome: "cancelled", stopChain: true };
+    return { outcome: "cancelled", stopChain: true, ...skipNote(row, "rebooked") };
   }
   if (bookingMarkerLive(await kvGet(env.DB, bookingRecordedKey(row.phone)), nowEpoch)) {
-    return { outcome: "cancelled", stopChain: true };
+    return { outcome: "cancelled", stopChain: true, ...skipNote(row, "rebooked") };
   }
   // The lead called THIS class off in chat (pipeline/lead-cancel.ts): never
   // "te esperábamos" — even when the front desk later marks "No asistió" and
   // the result watcher arms d2/d7 (audit 2026-10-14/21).
   if (noShow && isCancelledTrial(await kvGet(env.DB, trialCancelledKey(row.phone)), chain.trial)) {
     console.log(`[post-trial] ${row.kind} ${row.phone} stopped: lead cancelled that class in chat`);
-    return { outcome: "cancelled", stopChain: true };
+    return { outcome: "cancelled", stopChain: true, ...skipNote(row, "lead_cancelled") };
   }
   // No-show chain: Airtable is the truth about whether they came — and when it
   // says nothing, the chat may (cron/no-show-evidence.ts, 2026-12-01).
@@ -836,7 +854,7 @@ export async function processPostTrial(
     }
     if (decision.action === "stop") {
       console.log(`[post-trial] ${row.kind} ${row.phone} stopped: ${decision.why}`);
-      return { outcome: "cancelled", stopChain: true };
+      return { outcome: "cancelled", stopChain: true, ...skipNote(row, "result_or_chat_stop", decision.why) };
     }
     if (decision.action === "hold" && chain.trial !== null) {
       return holdNoShow(env, row, contact, chain.trial, record, decision.why, nowEpoch);
@@ -945,7 +963,7 @@ export async function processPostTrial(
     if (step === "hoy" && (chain.trial === null || !sameCdmxDate(chain.trial, nowEpoch))) {
       // no_show_hoy says "hoy": on any other day there is no right template.
       console.log(`[post-trial] ${row.kind} ${row.phone}: window closed, not the class day — skipped`);
-      return finish(false);
+      return { ...(await finish(false)), ...skipNote(row, "window_closed_not_class_day") };
     }
     if (step === "hoy" || step === "d2") {
       // {{2}} = the program's booking page (adults vs kids / baby), 2026-10-15.
@@ -972,6 +990,6 @@ export async function processPostTrial(
     // v2 templates are drafts until Meta approves them (docs/templates.md):
     // skip quietly, never fail loudly.
     console.log(`[post-trial] ${row.kind} ${row.phone}: template ${template} not sent (${error}) — skipped`);
-    return finish(false);
+    return { ...(await finish(false)), ...skipNote(row, "template_error", `${template}: ${error}`) };
   }
 }

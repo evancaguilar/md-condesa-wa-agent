@@ -30,3 +30,12 @@ test("«en vez de MMA» rules a discipline out; a later plain mention of it coun
   const bad = "Mañana martes a las 7 pm tenemos MMA 🙌";
   assert.ok(findSlotClaimIssues(bad, MONDAY, adults).length > 0);
 });
+
+test("the lead's own clock («si sales a las 8») is not a class hour", () => {
+  const adults = { band: "adults" as const, discipline: null, ageMonths: null };
+  const ok = "Si sales a las 8, lo más cómodo sería el jueves a las 9 pm hay Boxing 🥊 ¿te late esa?";
+  assert.deepEqual(findSlotClaimIssues(ok, MONDAY, adults), []);
+  // A real class hour that does not exist is still flagged.
+  const bad = "Si sales a las 8, el miércoles a las 9 pm hay Boxing 🥊";
+  assert.ok(findSlotClaimIssues(bad, MONDAY, adults).length > 0);
+});

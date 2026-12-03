@@ -41,6 +41,10 @@
         {
           "type": "reply_matches",
           "pattern": "viernes[^.\\n]{0,60}no\\s+(hay|tenemos)[^.\\n]{0,40}(tarde|noche)|no\\s+(hay|tenemos)\\s+clases?\\s+(por\\s+la\\s+|en\\s+la\\s+)?(tarde|noche)[^.\\n]{0,60}viernes"
+        },
+        {
+          "type": "reply_matches",
+          "pattern": "viernes[^.\\n]{0,40}(solo|nada m[aá]s|[uú]nicamente)[^.\\n]{0,40}ma[ñn]ana"
         }
       ],
       "note": "says Friday only runs until 10 am"

@@ -53,7 +53,7 @@ import {
 } from "../services/age-band.js";
 import { SLOTS } from "./slots.gen.js";
 import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
-import { findSlotClaimIssues, scheduleForCopy } from "./slot-claims.js";
+import { findSlotClaimIssues, scheduleForCopy, withoutBoundaryClocks } from "./slot-claims.js";
 import { capacityClaim, comboClaimIssues } from "./fact-guards.js";
 import { INTERNAL_NOTE_ERROR, looksInternalNote } from "./followup-note.js";
 import {
@@ -91,6 +91,10 @@ import {
   type ClaimsCheckEvent,
 } from "./schedule-claims.js";
 import { EXTRACT_TIMEOUT_MS, extractClaims, judgeClaims, leadInputOf, type ExtractUsage } from "./claims-check.js";
+import { guardRebuttal, leadLastText } from "./guard-rebuttal.js";
+import { leadTextsOf, planQuoteIssue } from "./plan-quote.js";
+import { namedDayBookingError } from "./named-day.js";
+import { withAttachSchedule } from "./attach-schedule.js";
 
 // ---- deps (injected at construction) -------------------------------------
 
@@ -113,6 +117,15 @@ export interface ClaimsSwitches {
   claims: boolean;
   constraints: boolean;
   guardRetry?: boolean;
+  /** kv `named_day_booking`: book_trial refuses a date ≠ the day the lead named before their "sí". */
+  namedDay?: boolean;
+  /** kv `plan_quote_guard`: a reply assigning one daily plan with price, unasked, is held. */
+  planQuote?: boolean;
+}
+
+/** Per-turn switches the (sync) copy-guard chain needs; absent field = ON. */
+export interface GuardOpts {
+  planQuote?: boolean;
 }
 
 export interface BrainDeps {
@@ -248,6 +261,8 @@ export function createBrain(deps: BrainDeps): BrainPort {
     // trial_dates book_trial refused for contradicting the lead's stated date
     // this turn; a second call with the same date books it with a warning.
     dateRefused: Set<string>;
+    /** The turn's switch memo (book_trial's named-day refusal reads it lazily). */
+    sw?: () => Promise<ClaimsSwitches>;
   }
 
   type LoopEnd =
@@ -256,8 +271,21 @@ export function createBrain(deps: BrainDeps): BrainPort {
     | { kind: "text"; resp: ApiResponse }
     | { kind: "max_iterations" };
 
-  function newLoopState(): LoopState {
-    return { pendingBookings: [], pendingFollowup: null, retriedNoTool: false, dateRefused: new Set() };
+  function newLoopState(sw?: () => Promise<ClaimsSwitches>): LoopState {
+    return { pendingBookings: [], pendingFollowup: null, retriedNoTool: false, dateRefused: new Set(), ...(sw ? { sw } : {}) };
+  }
+
+  /**
+   * The copy-guard options for one reply: the plan-quote switch is read (one
+   * kv batch per turn, memoised) only when that guard would fire.
+   */
+  async function guardOptsFor(ctx: ConvoContext, message: string, sw?: () => Promise<ClaimsSwitches>): Promise<GuardOpts> {
+    if (!sw || !message || !planQuoteIssue(message, leadTextsOf(ctx.history))) return {};
+    try {
+      return { planQuote: (await sw()).planQuote !== false };
+    } catch {
+      return {};
+    }
   }
 
   /** The tool loop: call → run non-terminal tools → feed results back, until a
@@ -322,12 +350,14 @@ export function createBrain(deps: BrainDeps): BrainPort {
 
       for (const tu of toolUses) {
         if (tu.name === "book_trial") {
+          const sw = st.sw;
           const outcome = await handleBookTrial(
             deps.airtable,
             ctx,
             tu,
             deps.onBookingFailure,
             st.dateRefused,
+            sw ? async () => (await sw()).namedDay !== false : undefined,
           );
           results.push(outcome.result);
           if (outcome.booking) addPendingBooking(st.pendingBookings, outcome.booking);
@@ -369,12 +399,12 @@ export function createBrain(deps: BrainDeps): BrainPort {
   }
 
   /** A send_reply with no booking this loop, through every copy guard. */
-  function guardedReply(ctx: ConvoContext, sendReply: ToolUseContent, st: LoopState): BrainResult {
-    return guardTrace(ctx, sendResult(sendReply, st.pendingFollowup)).result;
+  function guardedReply(ctx: ConvoContext, sendReply: ToolUseContent, st: LoopState, gopts: GuardOpts = {}): BrainResult {
+    return guardTrace(ctx, sendResult(sendReply, st.pendingFollowup), gopts).result;
   }
 
   /** A loop's end → the BrainResult the turn returns (pre-retry mapping). */
-  function endResult(ctx: ConvoContext, end: LoopEnd, st: LoopState): BrainResult {
+  function endResult(ctx: ConvoContext, end: LoopEnd, st: LoopState, gopts: GuardOpts = {}): BrainResult {
     switch (end.kind) {
       case "escalate":
         return escalateResult(end.tu);
@@ -382,7 +412,7 @@ export function createBrain(deps: BrainDeps): BrainPort {
         // A booking that succeeded this turn + a send_reply → 'book' result
         // (types.ts union carries the followupMessage + recordId on 'book').
         if (st.pendingBookings.length) return bookResult(st.pendingBookings, ctx, end.sendReply);
-        return guardedReply(ctx, end.sendReply, st);
+        return guardedReply(ctx, end.sendReply, st, gopts);
       case "text":
         return textFallback(end.resp, ctx);
       case "max_iterations":
@@ -416,12 +446,13 @@ export function createBrain(deps: BrainDeps): BrainPort {
     usageAcc: Required<ApiUsage>,
     /** The reply moved the recorded class in words (movedClaimOf). */
     moved = false,
+    sw?: () => Promise<ClaimsSwitches>,
   ): Promise<BrainResult> {
     const t0 = Date.now();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const timedFetch: typeof fetch = (input, init) => doFetch(input, { ...(init ?? {}), signal: ctrl.signal });
-    const st = newLoopState();
+    const st = newLoopState(sw);
     const rctx = withBookingRetry(
       ctx,
       moved && ctx.recordedBooking
@@ -436,7 +467,9 @@ export function createBrain(deps: BrainDeps): BrainPort {
         // auto-confirm inputs and confirmationWarning as a first-pass booking).
         run = { kind: "booked", result: bookResult(st.pendingBookings, ctx, end.kind === "reply" ? end.sendReply : null) };
       } else if (end.kind === "reply") {
-        run = { kind: "reply", result: guardedReply(ctx, end.sendReply, st) };
+        const msg = (end.sendReply.input as { message?: unknown }).message;
+        const gopts = await guardOptsFor(ctx, typeof msg === "string" ? unescapeNewlines(msg) : "", sw);
+        run = { kind: "reply", result: guardedReply(ctx, end.sendReply, st, gopts) };
       } else {
         run = { kind: "no_reply", detail: end.kind };
       }
@@ -490,12 +523,13 @@ export function createBrain(deps: BrainDeps): BrainPort {
     notes: string[],
     timeoutMs: number,
     usageAcc: Required<ApiUsage>,
+    sw?: () => Promise<ClaimsSwitches>,
   ): Promise<BrainResult> {
     const t0 = Date.now();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const timedFetch: typeof fetch = (input, init) => doFetch(input, { ...(init ?? {}), signal: ctrl.signal });
-    const st = newLoopState();
+    const st = newLoopState(sw);
     const rctx: ConvoContext = { ...ctx, claimsCheckInstruction: guardRetryInstruction(ctx.contact.lang, reply, notes) };
     let out: { result: BrainResult; ending: ClaimsCheckEnding; sent?: string; detail?: string };
     try {
@@ -505,10 +539,17 @@ export function createBrain(deps: BrainDeps): BrainPort {
       } else if (end.kind !== "reply") {
         out = { result: original, ending: "guard_held", detail: `no_reply:${end.kind}` };
       } else {
-        const tr = guardTrace(ctx, sendResult(end.sendReply, st.pendingFollowup));
+        const msg = (end.sendReply.input as { message?: unknown }).message;
+        const gopts = await guardOptsFor(ctx, typeof msg === "string" ? unescapeNewlines(msg) : "", sw);
+        const tr = guardTrace(ctx, sendResult(end.sendReply, st.pendingFollowup), gopts);
         const r = tr.result;
+        // A rewrite that answers the internal note instead of the lead ("Box sí
+        // existe hoy…", 2026-12-03) is a trip too (brain/guard-rebuttal.ts).
+        const rebuttal = r.action === "send" || r.action === "draft" ? guardRebuttal(r.message, leadLastText(ctx.history)) : null;
         if (tr.copyNotes.length || tr.bookingGuard || (r.action !== "send" && r.action !== "draft")) {
           out = { result: original, ending: "guard_held", detail: `tripped_again: ${tr.copyNotes.join(" ").slice(0, 100)}` };
+        } else if (rebuttal) {
+          out = { result: original, ending: "guard_held", detail: `rebuttal: «${rebuttal.slice(0, 60)}»` };
         } else {
           out = { result: r, ending: "guard_fixed", ...(r.action === "send" ? { sent: r.message } : { detail: "rewrite is a low-sureness draft" }) };
         }
@@ -717,7 +758,6 @@ export function createBrain(deps: BrainDeps): BrainPort {
       cache_creation_input_tokens: 0,
       cache_read_input_tokens: 0,
     };
-    const st = newLoopState();
     const exUsage: ExtractUsage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
 
     // One kv batch per turn for the claims / guard-retry switches (missing key /
@@ -727,11 +767,14 @@ export function createBrain(deps: BrainDeps): BrainPort {
       (swMemo ??= (deps.claimsCheckSwitches ?? (async () => ({ claims: true, constraints: true })))().catch(
         () => ({ claims: true, constraints: true }),
       ));
+    const st = newLoopState(switches);
     let bookingRetryRan = false;
 
     try {
       const end = await runLoop(ctx, system, messages, doFetch, st, usageAcc);
-      let result = endResult(ctx, end, st);
+      const firstMsg0 = end.kind === "reply" ? (end.sendReply.input as { message?: unknown }).message : undefined;
+      const gopts = await guardOptsFor(ctx, typeof firstMsg0 === "string" ? unescapeNewlines(firstMsg0) : "", switches);
+      let result = endResult(ctx, end, st, gopts);
       // Promised-but-unbooked (2026-11-12): the reply claims a booking that
       // does not exist → ONE corrective call before the ⚠️ draft stands.
       if (end.kind === "reply" && st.pendingBookings.length === 0) {
@@ -752,7 +795,7 @@ export function createBrain(deps: BrainDeps): BrainPort {
         });
         if (timeoutMs !== null) {
           const ms = Math.min(timeoutMs, deps.bookingRetryCapMs ?? timeoutMs);
-          result = await retryUnbackedClaim(ctx, system, result, reply, ms, usageAcc, moved);
+          result = await retryUnbackedClaim(ctx, system, result, reply, ms, usageAcc, moved, switches);
           bookingRetryRan = true;
         }
       }
@@ -760,7 +803,7 @@ export function createBrain(deps: BrainDeps): BrainPort {
       // demoted gets ONE rewrite before it waits for a person.
       if (end.kind === "reply" && st.pendingBookings.length === 0 && !bookingRetryRan && result.action === "draft") {
         const first = sendResult(end.sendReply, st.pendingFollowup);
-        const trace = guardTrace(ctx, first);
+        const trace = guardTrace(ctx, first, gopts);
         const input = end.sendReply.input as { escalation_reason?: unknown };
         const esc = classifyEscalation(typeof input.escalation_reason === "string" ? input.escalation_reason : null);
         const retryCap = deps.bookingRetryCapMs ?? BOOKING_RETRY_TIMEOUT_MS;
@@ -779,7 +822,7 @@ export function createBrain(deps: BrainDeps): BrainPort {
           (await switches()).guardRetry !== false
         ) {
           const firstMsg = first.action === "send" || first.action === "draft" ? first.message : "";
-          result = await retryGuardedCopy(ctx, system, result, firstMsg, trace.copyNotes, retryMs, usageAcc);
+          result = await retryGuardedCopy(ctx, system, result, firstMsg, trace.copyNotes, retryMs, usageAcc, switches);
         }
       }
       // Claims check on whatever would go out now (a send_reply turn or a booking).
@@ -788,7 +831,8 @@ export function createBrain(deps: BrainDeps): BrainPort {
       }
       await flushUsage(deps.accrueUsage, usageAcc);
       await flushExtractUsage(deps.accrueUsage, exUsage);
-      return result;
+      // send_reply.attach_schedule rides on the final send/draft (brain/attach-schedule.ts).
+      return end.kind === "reply" ? withAttachSchedule(result, end.sendReply.input) : result;
     } catch (err) {
       // callAnthropic already retried once. Return a safe apology draft. The
       // cause rides in `reason` (shown on the Slack card) and in the logs —
@@ -1015,7 +1059,7 @@ export async function callAnthropic(
   const body = JSON.stringify({
     model: opts?.model ?? MODEL,
     max_tokens: maxTokens,
-    thinking: opts?.thinking ?? { type: "disabled" },
+    thinking: thinkingParam(opts?.model ?? MODEL, opts?.thinking),
     ...(Object.keys(outputConfig).length ? { output_config: outputConfig } : {}),
     system,
     tools,
@@ -1045,6 +1089,21 @@ export async function callAnthropic(
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error("anthropic request failed");
+}
+
+/**
+ * The `thinking` field for a request. Callers ask for adaptive or (default)
+ * disabled. claude-sonnet-5-5 rejects `{type:"disabled"}` with a 400: its
+ * thinking-off setting is `{type:"between_tools"}` (no other field, effort
+ * high or below — every thinking-off caller here runs at the default effort or
+ * lower). Other models keep `disabled`. Pure; exported for tests.
+ */
+export function thinkingParam(
+  model: string,
+  requested: { type: "adaptive" } | { type: "disabled" } | undefined,
+): { type: "adaptive" } | { type: "disabled" } | { type: "between_tools" } {
+  if (requested?.type === "adaptive") return { type: "adaptive" };
+  return model.startsWith("claude-sonnet-5-5") ? { type: "between_tools" } : { type: "disabled" };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -1241,6 +1300,8 @@ export async function handleBookTrial(
   tu: ToolUseContent,
   onFailure?: BookingFailureNotifier,
   dateRefused?: Set<string>,
+  /** kv `named_day_booking` (read only when the rule would refuse); absent = ON. */
+  namedDayOn?: () => Promise<boolean>,
 ): Promise<BookOutcome> {
   const input = tu.input as {
     name?: string;
@@ -1316,7 +1377,14 @@ export async function handleBookTrial(
   // meant must be the calendar weekday of trial_date, and a date the lead
   // pinned ("sábado 14", "el 16", "la próxima semana") wins over the nearest
   // such weekday. Refused, not booked — the model re-calls with the right date.
-  const dateError = bookingDateError(ctx, trialDate, input.trial_weekday);
+  let dateError = bookingDateError(ctx, trialDate, input.trial_weekday);
+  // A bare "sí" after the lead named a day is a yes to THAT day (2026-12-03,
+  // brain/named-day.ts): "viernes" → our offer → "si" / "Puedes anotarme" was
+  // booked on Wednesday. Same refuse-once / insisted rule as the checks above.
+  if (!dateError) {
+    const named = namedDayBookingError(ctx.history ?? [], ctx.nowCdmx.slice(0, 10), trialDate);
+    if (named && (!namedDayOn || (await namedDayOn().catch(() => true)))) dateError = named;
+  }
   let dateWarning: string | undefined;
   if (dateError && dateRefused?.has(trialDate) && !/^trial_date /.test(dateError)) {
     // Second call with the same date: the model read something the extractor
@@ -1669,7 +1737,7 @@ export function guardUnverifiedSlotClaim(
   //    Only for copy naming exactly ONE discipline: "Box 9 pm o Muay Thai 7 am"
   //    is two offers, and 7 am is perfectly real for Muay Thai.
   const named = parseAllDisciplines(res.message);
-  const times = parseAllTimes(res.message);
+  const times = parseAllTimes(withoutBoundaryClocks(res.message));
   if (named.length === 1) {
     const disc = named[0]!;
     const impossible = times.filter((t) => disciplineNeverRunsAt(disc, t));
@@ -1779,6 +1847,24 @@ export function guardFactClaims(
   if (isNoReplySentinel(res.message)) return res;
   const issues = factGuardIssues(res.message, ctx);
   return issues.length ? downgradeToDraft(res, issues.join("\n")) : res;
+}
+
+/**
+ * A reply that assigns ONE daily plan with its price ("te deja en el plan Gold
+ * ($…)") when the lead never said how many classes a day and the reply does not
+ * ask (brain/plan-quote.ts, 2026-12-03). kv `plan_quote_guard` (opts.planQuote
+ * false = off). Pure.
+ */
+export function guardPlanQuote(
+  res: BrainResult,
+  ctx: Partial<Pick<ConvoContext, "history">>,
+  opts: GuardOpts = {},
+): BrainResult {
+  if (opts.planQuote === false) return res;
+  if (res.action !== "send" && res.action !== "draft") return res;
+  if (isNoReplySentinel(res.message)) return res;
+  const note = planQuoteIssue(res.message, leadTextsOf(ctx.history));
+  return note ? downgradeToDraft(res, note) : res;
 }
 
 /**
@@ -2019,7 +2105,7 @@ function addedReason(prev: BrainResult, next: BrainResult): string {
  * guards fired. The schedule / fact guards judge the copy against the profile
  * as THIS turn leaves it (class_for, a child's age, "es para mí").
  */
-export function guardTrace(ctx: ConvoContext, first: BrainResult): GuardTrace {
+export function guardTrace(ctx: ConvoContext, first: BrainResult, opts: GuardOpts = {}): GuardTrace {
   const tctx = turnProfileCtx(ctx, first);
   const copyNotes: string[] = [];
   let bookingGuard = false;
@@ -2037,6 +2123,7 @@ export function guardTrace(ctx: ConvoContext, first: BrainResult): GuardTrace {
   r = step(r, guardBookingDateClaim(r, ctx), true);
   r = step(r, guardMovedBookingClaim(r, ctx), false);
   r = step(r, guardFactClaims(r, tctx), true);
+  r = step(r, guardPlanQuote(r, tctx, opts), true);
   return { result: r, copyNotes, bookingGuard };
 }
 

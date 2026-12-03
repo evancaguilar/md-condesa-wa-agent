@@ -12,3 +12,10 @@ declare module "*.html" {
   const content: string;
   export default content;
 }
+
+// Data modules (wrangler.jsonc Data rule): bundled bytes.
+//   *.jpg → public media served by routes/media.ts (the schedule image)
+declare module "*.jpg" {
+  const content: ArrayBuffer;
+  export default content;
+}

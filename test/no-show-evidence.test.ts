@@ -397,7 +397,7 @@ test("processPostTrial: the lead wrote after class — 'ya llegué' holds for st
     seedContact(raw, contact({ last_inbound_at: TUE_9 + H }));
     seedMessage(raw, "in", "No pude llegar, perdón", TUE_9 + H);
     const r = await runRow(env, "no_show_hoy", { trial: TUE_9, now: TUE_9 + 2 * H });
-    assert.deepEqual(r.res, { outcome: "cancelled", stopChain: true });
+    { const { note: _n, noteMeta: _m, ...decision } = r.res as Record<string, unknown>; assert.deepEqual(decision, { outcome: "cancelled", stopChain: true }); }
     assert.equal(kv(raw, noShowHeldKey(PHONE, TUE_9)), null);
   }
 });

@@ -1355,6 +1355,8 @@ function renderPendingCards(pending){
           +'<button class="btn red sm" data-pa="discard">🗑 Descartar</button></div>'
         : '<div class="lbl">🟡 Borrador del bot pendiente</div>'
           +'<div class="pbody" style="font-size:14px;white-space:pre-wrap;word-break:break-word">'+esc(p.draft||"")+'</div>'
+          // Draft with send_reply.attach_schedule: the marker line rides in its context.
+          +(String(p.context||"").indexOf("🖼️ Al enviar se adjunta la imagen del horario")>=0?'<div class="muted sm" style="margin-top:4px">🖼️ + imagen del horario al enviar</div>':'')
           +'<div class="row acts" style="flex-wrap:wrap;margin-top:8px">'
           +'<button class="btn green sm" data-pa="approve">✅ Aprobar</button>'
           +'<button class="btn sm" data-pa="edit">✏️ Editar</button>'
@@ -3730,6 +3732,8 @@ function sandboxReplyCard(r){
     return out;
   }
   var extra = (r.action==="escalate") ? (r.summary||r.reason||"") : msg;
+  // attach_schedule: shown only — the sandbox never sends media.
+  if(r.attachSchedule) chip+=' <span class="chip">🖼️ + imagen del horario (no se envía en Probar)</span>';
   return '<div class="bub bot" style="max-width:85%">'+esc(extra)+'<div style="margin-top:6px">'+chip+'</div></div>';
 }
 async function sandboxSend(){

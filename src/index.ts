@@ -18,6 +18,7 @@ import { accrueUsage, kvClaimIfAbsentOrOlder } from "./db/queries.js";
 import { reportInfraError } from "./services/infra-alert.js";
 import { makeAirtablePort } from "./services/airtable.js";
 import { sendText } from "./services/send.js";
+import { handleMedia } from "./routes/media.js";
 import { makeBookingFailureNotifier } from "./services/booking-alerts.js";
 import { bookingRetryNote } from "./brain/booking-retry.js";
 import { claimsCheckNote } from "./brain/schedule-claims.js";
@@ -59,18 +60,22 @@ function makePorts(env: Env): Ports {
         meta: { phone: ev.phone, ending: ev.ending, ms: ev.ms },
       }),
     // Claims check (brain/schedule-claims.ts) + copy-guard self-correction.
-    // Switches: ONE kv batch per turn (three primary-key reads), only on
+    // Switches: ONE kv batch per turn (five primary-key reads), only on
     // replies that name times/days/denials or that a copy guard held.
     claimsCheckSwitches: async () => {
-      const [a, b, c] = await env.DB.batch<{ value: string }>([
+      const [a, b, c, d, e] = await env.DB.batch<{ value: string }>([
         env.DB.prepare(`SELECT value FROM kv WHERE key = 'claims_check_enabled'`),
         env.DB.prepare(`SELECT value FROM kv WHERE key = 'claims_check_constraints'`),
         env.DB.prepare(`SELECT value FROM kv WHERE key = 'guard_retry_enabled'`),
+        env.DB.prepare(`SELECT value FROM kv WHERE key = 'named_day_booking'`),
+        env.DB.prepare(`SELECT value FROM kv WHERE key = 'plan_quote_guard'`),
       ]);
       return {
         claims: a?.results?.[0]?.value !== "0",
         constraints: b?.results?.[0]?.value !== "0",
         guardRetry: c?.results?.[0]?.value !== "0",
+        namedDay: d?.results?.[0]?.value !== "0",
+        planQuote: e?.results?.[0]?.value !== "0",
       };
     },
     onClaimsCheck: (ev) =>
@@ -212,6 +217,11 @@ export default {
     }
 
     if (pathname === "/health") return handleHealth(env);
+
+    // Public media the bot sends by link (the schedule image, routes/media.ts).
+    if (pathname.startsWith("/media/")) {
+      return handleMedia(req, pathname) ?? new Response("not found", { status: 404 });
+    }
 
     // The site's attribution.js reports a Google Ads click under a short code
     // (the WhatsApp prefill then carries "[K7M2QX]", not a 100-char gclid).

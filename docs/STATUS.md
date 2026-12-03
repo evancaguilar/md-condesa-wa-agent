@@ -2,7 +2,7 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-03** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
-### "Me queda lejos": weekend re-invite only, no invented reasons (2026-12-03) — branch `fix/distance-objection`, NOT pushed
+### "Me queda lejos": weekend re-invite only, no invented reasons (2026-12-03) — pushed 2026-12-03
 
 Case (owner review 2026-11-30, weekday-mornings ad): the lead said "Me queda lejos" and the bot answered "Muchos vienen de la Roma o Condesa porque no hay tráfico a esa hora", then re-offered the same 9 / 10 am. Cause: the persona's only distance instruction was a one-line slogan ("muchos vienen sábado o domingo, sin tráfico") and the campaign told the model to use only the weekday-morning schedule; the model kept the slogan's shape and filled it with weekday mornings. Training wheels were off and the reply was rated high, so nobody saw it.
 
@@ -10,9 +10,24 @@ Case (owner review 2026-11-30, weekday-mornings ad): the lead said "Me queda lej
 - `distanceObjectionLines` (prompt.ts, pure) adds one `<context>` line on the turn the lead says it: no claims about other students / traffic / travel time, no repeat of the offer just turned down, the weekend as the only re-invite even when the campaign limits the schedule, `lead_declined`; a second "lejos" after the re-invite gets a goodbye only. Nothing when a class is booked.
 - persona.md: the slogan now points at that line (no new rule).
 - Replay case `morning-ad-lejos-weekend-reframe`: 0/4 on the old code, 5/5 with the fix. Full suite x2 after: 19/22; the three red cases (`friday-evening-no-classes`, `saturday-muay-thai-10-confirmed`, `will-confirm-later-nothing-reserved`) are flaky on unchanged `origin/main` too (2/4, 3/4, 3/4).
-- Tests → 2312.
-- [ ] Evan: OK to push. Branch is off `origin/main`; it does not touch the files of the unpushed `release/2026-12-01` commits except the generated ones.
+- Merged with the 2026-12-03 release before pushing: tests → 2421; full suite once 28/30 (red: `friday-evening-no-classes`, `mini-school-out-at-4`, neither has a distance objection); distance cases and `declined-first-offer-next-three` 3/3 each.
+- [x] **Evan**: OK to push (2026-12-03).
 - [ ] Not changed: the "fw mañanas" welcome text in Campañas still ends with an open "¿Qué día y a qué hora te gustaría venir?" and says "de 7 a 11 am".
+
+### 2026-12-03: next-class steering, schedule image, no-show chain results, first-week fixes — branch `release/2026-12-01`
+
+Part 1 pushed 2026-12-03 (da8c61f): slot guard no longer flags a real hour because the lead's stored discipline differs from the one the reply names; a retry never argues with the internal guard note (`guard-rebuttal.ts` → held for a person); week-wide "solo por la mañana" denial is checked against the grid; a lead who named a day and then only said "sí" is booked on THAT day (`named-day.ts`, switch `named_day_booking`); one daily plan + price without knowing classes per day is held (`plan-quote.ts`, switch `plan_quote_guard`); no-show chain results: `GET /admin/api/metrics/no-show-chain?days=N` + a Monday line in the 08:00 brief. Campaign 16 «fw mañanas» info now says the gym is not morning-only.
+
+Part 2 (this push):
+- **Offers fit the lead** (`src/brain/slot-fit.ts`, switch `ctx_slots_fit_lead`): the soonest-first hours in `<context>` respect what the lead said (hour windows, only/declined days, deferrals) and skip hours we already offered and they declined; a second line carries the next 3; an honest no-fit line when nothing fits.
+- **Asked hour** (`askedHourLine` in stated-date.ts): "¿mañana a las 6 no tienen?" gets a context line with the rows of their group at that hour (am or pm) on that date, or that there is none. Fixes the bot denying a 6 pm class that exists.
+- **Schedule image** (`send_reply.attach_schedule`, `src/brain/attach-schedule.ts`, `/media/horario-clases.jpg`, switch `schedule_image_enabled`): after a second no, or when the lead asks for the horario, the bot sends the image after its text, at most once per 24 h per chat. Not wired for ✨ IA staff drafts, booking confirmations or escalation drafts. **Open: the image and the bot's grid disagree on Baby Fight Club (image Wed 12:00, Sat 3:00/3:45; bot books Wed 1 pm, Sat 2 pm), Saturday 12:00 (image Jiujitsu, site Blindaje 8) and Mon/Tue 9:00 (image MMA striking). Evan to say which is right.**
+- **No-show chain skip reasons**: every step not sent records why in ops_log (`meta.skip`: enrolled, rebooked, lead_cancelled, result_or_chat_stop, window_closed_not_class_day, template_error + Graph error); the results report reads it. Baseline 2026-11-03→12-02: 219 entered, 144 got ≥ 1 message, 24 rebooked within 14 days (11 %), 4 of those attended, ~162 of ~655 steps not sent for reasons not recorded until now.
+- **Booking lead time**: ops_log kind `booking_lead` per bot booking; `GET /admin/api/metrics/booking-lead-time?days=N`.
+- Guards: "te caería en el plan Gold" counts as assigning a plan; "después de las 8:30 pm" / "antes de las 7" is a boundary, not a class hour (slot guard and impossible-hour guard). Claims check reads CDMX wall time with its −06:00 offset.
+- Replay suite: 29 cases, 27 pass ×2. Still flaky: `mini-school-out-at-4` (names Monday 3:15 as a weekday alternative after saying it is before school lets out) and `friday-evening-no-classes` (sometimes offers Friday morning instead of another day).
+- **Sonnet 5.5**: code is ready (`thinkingParam` sends `between_tools` where `disabled` is rejected) but the model stays `claude-sonnet-5`. Trial on 26 cases ×2: 22/26 at medium and at low effort; two booking-claim cases fail consistently ("te cambié al miércoles" without booking; "te aparto hoy a las 8 pm"). Cost per turn ~75 % higher at medium, ~15 % lower at low. Move only after those two are fixed, at low effort.
+- Not verified: panel on a phone, the Slack side of the pre-send warning.
 
 ### 2026-12-01: release — facts enforced in code, scored auditor, human loop, replay suite — branch `release/2026-12-01`
 

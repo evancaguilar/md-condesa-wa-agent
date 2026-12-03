@@ -179,9 +179,18 @@ import {
 import { armNudges, BOOKING_KINDS, cancelNudges } from "../cron/nudges.js";
 import { asksPrivateClass, promiseOwnerAlertText, promiseTaskText, routeHandoffSource } from "./handoff.js";
 import { applyHandoff } from "../services/handoff-hold.js";
-import { parseQualification } from "../cron/nudge-copy.js";
+import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
+import { BOOKING_LEAD_KIND, bookingLeadMessage, bookingLeadMeta } from "../services/booking-lead-time.js";
+import { writeOpsLog } from "../services/ops-log.js";
 import { mergeQualUpdate, programSignalUpdate } from "../services/program-signal.js";
 import { leadRunBodies, loadChatTruthSwitches, profileUpdateForTurn, reviveAskedDaysFor } from "../services/chat-truth.js";
+import { loadReplySwitches } from "../services/reply-switches.js";
+import {
+  attachScheduleFor,
+  scheduleImageApprovalKey,
+  sendScheduleImageAfterText,
+  withScheduleMarker,
+} from "../services/schedule-image.js";
 import { detectLanguage } from "../services/lang-detect.js";
 import { setQualification } from "../db/queries.js";
 import type { InboundReferral } from "../routes/webhook-parse.js";
@@ -1154,6 +1163,8 @@ export async function buildBrainContext(
 
   // Lead stage + live promos for the per-turn offer lines (services/lead-stage.ts).
   const offer = await loadOfferContext(env.DB, fresh, nowSec);
+  // Slot-offer switches (services/reply-switches.ts): one kv read, two rows.
+  const replySwitches = await loadReplySwitches(env.DB);
 
   const cdmx = cdmxNow();
   const brainCtx: ConvoContext = {
@@ -1175,6 +1186,7 @@ export async function buildBrainContext(
     ...(o.turn?.originAnswer ? { originAnswer: o.turn.originAnswer } : {}),
     ...(offer ? { offer } : {}),
     chatTruth,
+    replySwitches,
   };
 
   return { ctx: brainCtx, history };
@@ -1501,6 +1513,16 @@ async function routeResult(
         skipLeadSync: i > 0,
       });
     }
+    // Booking lead time (services/booking-lead-time.ts): one ops_log row per
+    // booked person, read by /admin/api/metrics/booking-lead-time. Fail-soft.
+    {
+      const bookedAt = Math.floor(Date.now() / 1000);
+      const band = classifyProgram(ctx.contact, ctx.campaign?.name ?? null);
+      for (const booking of list) {
+        const meta = bookingLeadMeta({ ...booking, band }, history, bookedAt);
+        await writeOpsLog(env.DB, { level: "info", kind: BOOKING_LEAD_KIND, message: bookingLeadMessage(meta), meta: { ...meta } }, bookedAt);
+      }
+    }
     // ONE confirmation message (owner, 2026-10-16): the brain's text carries
     // the lead's signed /tu-primera-clase/?t= link (its generic link swapped,
     // or added) and the closing paragraph. Done BEFORE queueing, so the
@@ -1616,6 +1638,18 @@ async function routeResult(
     }
   }
 
+  // send_reply.attach_schedule (services/schedule-image.ts): the schedule
+  // image follows the text on every delivery path below — directly after a
+  // send, or via the approval's kv flag when a person (or the best-bet
+  // timeout) sends the draft. Not when the switch is off or the image already
+  // went out in the last 24 h (the send-time kv claim enforces that too).
+  const attachSchedule = attachScheduleFor(
+    result,
+    ctx.replySwitches?.scheduleImage !== false,
+    history,
+    Math.floor(Date.now() / 1000),
+  );
+
   // Override v2 turn: a staff reply paused the bot and nobody answered the
   // lead's next message for an hour. Direct send only when the model is ≥ 70 %
   // sure (wheels off, no correctness guard), else a draft for review.
@@ -1626,7 +1660,7 @@ async function routeResult(
       guarded: result.action === "draft" && (result.reason?.includes("⚠️") ?? false),
     });
     if (route === "send") {
-      const delivered = await deliverOrDraft(env, ports, ctx, result.message, "high", history);
+      const delivered = await deliverOrDraft(env, ports, ctx, result.message, "high", history, false, attachSchedule);
       if (delivered) await supersedeStalePending(env, ports, phone);
       return;
     }
@@ -1641,6 +1675,7 @@ async function routeResult(
       result.awaitingReply ?? true,
       result.confidence,
       result.sureness,
+      attachSchedule,
     );
     return;
   }
@@ -1655,7 +1690,7 @@ async function routeResult(
     !opts?.forceReview;
 
   if (autoSend) {
-    const delivered = await deliverOrDraft(env, ports, ctx, result.message, "high", history);
+    const delivered = await deliverOrDraft(env, ports, ctx, result.message, "high", history, false, attachSchedule);
     // Same staleness rule as the book branch: a reply built from the full
     // conversation just went out, so any older pending card is obsolete.
     // (deliverOrDraft === false means it queued an approval itself, and
@@ -1695,6 +1730,8 @@ async function routeResult(
           result.message,
           "high",
           history,
+          false,
+          attachSchedule,
         );
         if (!delivered) {
           await releaseAutoSendSlot(env.DB, lane.day);
@@ -1754,6 +1791,7 @@ async function routeResult(
     opts?.forceReview ? false : (result.awaitingReply ?? true),
     result.confidence,
     opts?.forceReview ? undefined : result.sureness,
+    attachSchedule,
   );
 }
 
@@ -1780,6 +1818,8 @@ async function deliverOrDraft(
   confidence: "high" | "low",
   history: StoredMessage[],
   bookingOrigin = false,
+  /** send_reply.attach_schedule: the schedule image right after the text. */
+  attachSchedule = false,
 ): Promise<boolean> {
   try {
     await sendText(env, ctx.phone, message);
@@ -1798,11 +1838,16 @@ async function deliverOrDraft(
         bookingOrigin,
         true,
         confidence,
+        undefined,
+        attachSchedule,
       );
       return false;
     }
     throw err;
   }
+  // The text landed: the schedule image goes right after it (never throws;
+  // switch, 24 h limit and window are checked at send time).
+  if (attachSchedule) await sendScheduleImageAfterText(env, ctx.phone);
   // Bot reply landed with the lead. Arm (or re-arm) the nudge drip. armNudges is
   // internally conditional: it only arms status='lead' with no active booking,
   // no override, and under the rolling cap — so booking-confirmation sends and
@@ -2062,8 +2107,11 @@ async function queueApproval(
   confidence: "high" | "low" = "low",
   /** Model's 0–100 self-report; drives the card chip + the 1h best-bet timeout. */
   sureness?: number,
+  /** send_reply.attach_schedule: kv flag + a marker line the approver sees. */
+  attachSchedule = false,
 ): Promise<number> {
-  const contextText = approvalContextText(history);
+  const transcript = approvalContextText(history);
+  const contextText = attachSchedule ? withScheduleMarker(transcript) : transcript;
   const id = await createSupersedingApproval(
     env,
     ports,
@@ -2076,6 +2124,9 @@ async function queueApproval(
   // draft is approved/edited later. Kept off the stored context column, which is
   // rendered verbatim in Slack + the dashboard.
   if (bookingOrigin) await kvSet(env.DB, bookingApprovalKey(id), "1");
+  // Schedule-image marker (same side-channel): approve / edit / best-bet send
+  // the image after the text (services/approvals.ts runPostSendEffects).
+  if (attachSchedule) await kvSet(env.DB, scheduleImageApprovalKey(id), "1");
   // Not-waiting marker (kv, like bookingOrigin): timeout cron skips the holding
   // line for closings. Only written when false — missing key = waiting.
   if (!awaitingReply) await kvSet(env.DB, awaitingReplyKey(id), "0");

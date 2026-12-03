@@ -32,12 +32,14 @@ import {
 import { bandLabel, isNivel0, slotMatchesBand, type ProgramBand } from "../services/age-band.js";
 import { SLOTS, type Slot } from "./slots.gen.js";
 import { closedDateInfo, closureBlocksDay, isKnownDiscipline, normalizeDiscipline, scheduleOn } from "./tools.js";
-import { calendarLine, statedDateLine, weekdayOfYmd } from "./stated-date.js";
+import { askedHourLine, calendarLine, statedDateLine, weekdayOfYmd } from "./stated-date.js";
 import { dayCombos } from "./fact-guards.js";
 import { cdmxToEpoch } from "../cron/time.js";
 import { hasBuyIntent } from "../cron/nudge-signals.js";
 import { offerContextLines } from "../services/promo-eligibility.js";
 import { isDistanceObjection } from "../pipeline/decline.js";
+import { declinedOfferKeys, leadSlotLimits } from "./slot-fit.js";
+import { scheduleImageContextLine } from "../services/schedule-image-core.js";
 
 /**
  * Persona + hard policies. Stable across all turns (the KB is appended).
@@ -294,24 +296,19 @@ export function upcomingSlotLines(ctx: ConvoContext): string[] {
     band === "adults" ? "adultos" : `${label}${ageKnown ? "" : " — edad aún no confirmada: pregúntala antes de agendar"}`;
   lines.push(`programa por edad: ${bandWords}`);
 
-  // One entry per hour (two disciplines at 7 am are ONE option to the lead).
-  const soon: { label: string; whats: string[] }[] = [];
-  for (const s of upcomingBandSlots(band, disc, now, CONTEXT_SLOT_COUNT * 4, opts)) {
-    const hit = soon.find((x) => x.label === s.label);
-    if (hit) {
-      if (!hit.whats.includes(slotWhat(s, band))) hit.whats.push(slotWhat(s, band));
-    } else if (soon.length < CONTEXT_SLOT_COUNT) {
-      soon.push({ label: s.label, whats: [slotWhat(s, band)] });
-    }
-  }
   const imminent = imminentSlotLine(band, disc, now, opts);
   if (imminent) lines.push(imminent);
-  if (soon.length > 0) {
-    lines.push(
-      `próximos horarios válidos${disc ? ` de ${disciplineLabel(disc)}` : ""} (más próximo primero, con buffer de 1h): ${soon
-        .map((s) => `${s.label} (${s.whats.join(" / ")})`)
-        .join(" · ")}`,
-    );
+  if (ctx.replySwitches?.slotsFitLead === false) {
+    // Kill switch `ctx_slots_fit_lead` off: the list as it was before
+    // 2026-12-03 (band, discipline, declined days only).
+    const soon = groupHours(upcomingBandSlots(band, disc, now, CONTEXT_SLOT_COUNT * 4, opts), band, CONTEXT_SLOT_COUNT);
+    if (soon.length > 0) {
+      lines.push(
+        `próximos horarios válidos${disc ? ` de ${disciplineLabel(disc)}` : ""} (más próximo primero, con buffer de 1h): ${hoursText(soon)}`,
+      );
+    }
+  } else {
+    lines.push(...fittedSlotLines(ctx, band, disc, now, opts, excludeWeekdays));
   }
 
   const days = bandDayOptions(band, now, CONTEXT_DAY_COUNT, opts);
@@ -372,6 +369,111 @@ export function upcomingSlotLines(ctx: ConvoContext): string[] {
   lines.push(
     "Ofrece SOLO filas de su grupo de edad, la más próxima primero, salvo que el lead haya pedido otro día.",
   );
+  return lines;
+}
+
+/** One entry per hour (two disciplines at 7 am are ONE option to the lead). */
+interface HourOption {
+  key: string;
+  label: string;
+  whats: string[];
+}
+
+/** Pure. Soonest-first slots → up to `max` hours, each with every class at that hour. */
+function groupHours(
+  slots: readonly NextSlot[],
+  band: ProgramBand,
+  max: number,
+  skip: ReadonlySet<string> = new Set(),
+): HourOption[] {
+  const out: HourOption[] = [];
+  for (const s of slots) {
+    const key = `${s.date} ${s.time}`;
+    if (skip.has(key)) continue;
+    const hit = out.find((x) => x.key === key);
+    if (hit) {
+      if (!hit.whats.includes(slotWhat(s, band))) hit.whats.push(slotWhat(s, band));
+    } else if (out.length < max) {
+      out.push({ key, label: s.label, whats: [slotWhat(s, band)] });
+    }
+  }
+  return out;
+}
+
+function hoursText(hours: readonly HourOption[]): string {
+  return hours.map((h) => `${h.label} (${h.whats.join(" / ")})`).join(" · ");
+}
+
+/**
+ * Pure. The hour lines that already fit what the lead said (2026-12-03,
+ * brain/slot-fit.ts): stated hour windows, "solo lunes y miércoles", declined
+ * days and dates, a deferral, the discipline the lead named (an adult is never
+ * handed another one instead), and never an hour we offered that the lead
+ * turned down.
+ *  1. the 3 soonest that fit — labelled as already filtered; fewer than 3 →
+ *     the nearest ones outside the limit, labelled as such; none → an honest
+ *     "nothing fits" line with the closest real ones;
+ *  2. the next 3 after those, for when the lead says no to the first offer.
+ */
+export function fittedSlotLines(
+  ctx: Pick<ConvoContext, "history">,
+  band: ProgramBand,
+  disc: string | null,
+  now: number,
+  opts: BandSlotOpts,
+  qualDeclined: ReadonlySet<number> = new Set(),
+): string[] {
+  const history = ctx.history ?? [];
+  const limits = leadSlotLimits(history, now, qualDeclined);
+  const named = limits.discipline ? bandDiscipline(limits.discipline, band) : null;
+  const d = named ?? disc;
+  const strict = band === "adults" && named !== null;
+  const turnedDown = declinedOfferKeys(history, now);
+  const base: BandSlotOpts = {
+    ...opts,
+    ...(turnedDown.size ? { excludeKeys: turnedDown } : {}),
+    ...(strict ? { strictDiscipline: true } : {}),
+  };
+  const fitOpts: BandSlotOpts = { ...base, ...limits.opts };
+  const want = CONTEXT_SLOT_COUNT * 2;
+  const fit = groupHours(upcomingBandSlots(band, d, now, want * 4, fitOpts), band, want);
+  const first = fit.slice(0, CONTEXT_SLOT_COUNT);
+  const next = fit.slice(CONTEXT_SLOT_COUNT);
+  const what = d ? ` de ${disciplineLabel(d)}` : "";
+  const rejected = turnedDown.size ? "; sin las que ya rechazó en este chat" : "";
+  const lines: string[] = [];
+
+  if (!limits.label) {
+    if (first.length > 0) {
+      lines.push(`próximos horarios válidos${what} (más próximo primero, con buffer de 1h${rejected}): ${hoursText(first)}`);
+    }
+  } else {
+    const taken = new Set(fit.map((h) => h.key));
+    const outsideFor = (n: number): HourOption[] => {
+      const o = groupHours(upcomingBandSlots(band, d, now, n * 8, base), band, n, taken);
+      if (o.length || !strict) return o;
+      return groupHours(upcomingBandSlots(band, d, now, n * 8, { ...base, strictDiscipline: false }), band, n, taken);
+    };
+    const said = `lo que dijo el lead (${limits.label})`;
+    const head = `próximos horarios válidos${what} (más próximo primero, con buffer de 1h; YA filtrados por ${said}${rejected})`;
+    if (first.length >= CONTEXT_SLOT_COUNT) {
+      lines.push(`${head}: ${hoursText(first)}`);
+    } else if (first.length > 0) {
+      const outside = outsideFor(CONTEXT_SLOT_COUNT - first.length);
+      lines.push(
+        `${head}: solo ${first.length} ${first.length === 1 ? "cabe" : "caben"}: ${hoursText(first)}` +
+          (outside.length ? ` — FUERA de lo que dijo (si las ofreces, dilo así): ${hoursText(outside)}` : ""),
+      );
+    } else {
+      const outside = outsideFor(CONTEXT_SLOT_COUNT);
+      lines.push(
+        `ningún horario${what} de su grupo cabe en ${said}${rejected}: díselo con honestidad y ofrécele las más cercanas reales, aclarando que quedan fuera de lo que dijo${outside.length ? `: ${hoursText(outside)}` : ""}.`,
+      );
+    }
+  }
+  if (next.length > 0) {
+    lines.push(`si dice que no a la primera opción: siguientes horarios que también le caben (después de ésos): ${hoursText(next)}`);
+  }
   return lines;
 }
 
@@ -552,6 +654,8 @@ export function dateLines(ctx: Pick<ConvoContext, "nowCdmx" | "history" | "conta
   const ageMonths = typeof q.child_age_months === "number" ? q.child_age_months : null;
   const stated = statedDateLine(ctx.history ?? [], today, (ymd) => bandOptionsOn(ymd, band, ageMonths));
   if (stated) out.push(stated);
+  const hour = askedHourLine(ctx.history ?? [], today, (ymd) => bandOptionsOn(ymd, band, ageMonths));
+  if (hour) out.push(hour);
   return out;
 }
 
@@ -710,6 +814,17 @@ export function distanceObjectionLines(ctx: Pick<ConvoContext, "history" | "reco
   ];
 }
 
+/**
+ * Pure. The schedule-image line (services/schedule-image-core.ts): switched
+ * off, or already sent in the last 24 h. [] in the normal case.
+ */
+export function scheduleImageLines(ctx: Pick<ConvoContext, "history" | "nowCdmx" | "replySwitches">): string[] {
+  const now = cdmxIsoToEpoch(ctx.nowCdmx);
+  if (now === null) return [];
+  const line = scheduleImageContextLine(ctx.history ?? [], now, ctx.replySwitches?.scheduleImage !== false);
+  return line ? [line] : [];
+}
+
 export function buildContextBlock(
   ctx: ConvoContext,
   opts: { priceExperiment?: PriceExperimentConfig | null } = {},
@@ -752,6 +867,7 @@ export function buildContextBlock(
     ...closureLines(ctx.nowCdmx),
     ...dateLines(ctx),
     ...upcomingSlotLines(ctx),
+    ...scheduleImageLines(ctx),
     "Resolve any date ('hoy', 'mañana', 'el sábado', 'sábado 14') with the calendario line above; a day of the month the lead gives is THE date, never the nearest such weekday.",
     "The timestamp is 24h ISO. Any class time LATER today than `now` is still bookable for TODAY (e.g. at 01:49 it is 1:49 AM — today's 7:00 AM class has NOT passed).",
     ...(ctx.recordedBooking

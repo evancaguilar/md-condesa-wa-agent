@@ -488,8 +488,39 @@ const EDGE_CLAIMS: { re: RegExp; kind: "open" | "close" }[] = [
 ];
 
 /** Text ranges of opening/closing claims: their hour is an edge, not a class start. */
+/**
+ * The LEAD's own clock, echoed back: "Si sales a las 8, …", "como terminas a
+ * las 7 pm". Not a class start — a reply that says "sales a las 8, el jueves a
+ * las 9 pm hay Box" was parked as "jueves 8 pm no existe" (replay suite
+ * 2026-12-03). Text is already folded (no accents, lower case).
+ */
+const LEAD_CLOCK_RE =
+  /\b(?:sal(?:es|go|e|en|imos|gas)|termin(?:as|o|a|an|amos)|te desocupas|me desocupo|se desocupa|trabaj(?:as|o|a) hasta|llegas?(?: del trabajo| de trabajar)?)(?: del trabajo| de trabajar| de la oficina| de la escuela)?\s+(?:como |mas o menos )?(?:a|hasta|despues de)?\s*(?:las?\s+)?\d{1,2}(?::\d{2})?(?:\s*(?:am|pm|a\.?\s?m\.?|p\.?\s?m\.?))?/g;
+
+/**
+ * "después de las 8:30 pm solo tenemos Box", "antes de las 7 no hay nada": the
+ * hour is a boundary, not a class hour (replay suite 2026-12-03: parked as
+ * "Boxing 8:30 pm no existe"). Text is already folded.
+ */
+const BOUNDARY_CLOCK_RE =
+  /\b(?:despues|antes|mas tarde|mas temprano|pasadas?)\s+(?:de\s+)?las?\s+\d{1,2}(?:[:.]\d{2})?(?:\s*(?:am|pm|a\.?\s?m\.?|p\.?\s?m\.?))?/g;
+
+/**
+ * Pure. The reply with boundary hours blanked ("después de las 8:30 pm solo
+ * tenemos Box a las 9 pm" → "… solo tenemos Box a las 9 pm"), for checks that
+ * read every clock time as a class hour. Works on raw (accented) copy.
+ */
+export function withoutBoundaryClocks(message: string): string {
+  return message.replace(
+    /\b(?:despu[eé]s|antes|m[aá]s tarde|m[aá]s temprano|pasadas?)\s+(?:de\s+)?las?\s+\d{1,2}(?:[:.]\d{2})?(?:\s*(?:am|pm|a\.?\s?m\.?|p\.?\s?m\.?))?/gi,
+    (m) => m.replace(/\d/g, " "),
+  );
+}
+
 function edgeClaimRanges(t: string): { at: number; end: number }[] {
   const out: { at: number; end: number }[] = [];
+  for (const m of t.matchAll(BOUNDARY_CLOCK_RE)) out.push({ at: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
+  for (const m of t.matchAll(LEAD_CLOCK_RE)) out.push({ at: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
   for (const { re } of EDGE_CLAIMS) {
     for (const m of t.matchAll(re)) out.push({ at: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
   }
@@ -748,6 +779,16 @@ export function findSlotClaimIssues(
       if (mine.length > 0) candidates = mine;
     }
     const seg = t.slice(sa, sb);
+    // The sentence names no discipline, but the REPLY does elsewhere ("Tenemos
+    // Box martes y jueves. Hoy jueves es a las 9 pm 🥊" to a lead stored as
+    // Muay Thai — 2026-12-03: the 9 pm was judged against Muay Thai only and a
+    // correct Box offer was held). An hour that exists that day for the band
+    // under a discipline the reply names anywhere passes. A reply naming no
+    // discipline at all still falls back to the lead's own above.
+    if (!disc && sentenceDiscs.length === 0 && !fits(candidates)) {
+      const anywhere = offeredDisciplinesIn(t);
+      if (anywhere.length && fits(rows.filter((s) => anywhere.includes(s.discipline) && !s.name))) continue;
+    }
     if (fits(candidates)) {
       // "12 pm (Jiu-Jitsu)" on a Saturday: the only row at that hour is a
       // renamed class (Blindaje 8, booked under `jiu`) — offering it under the
@@ -843,5 +884,126 @@ export function findSlotClaimIssues(
     });
   }
   issues.push(...findRangeClaimIssues(t, todayWd, opts, schedule, spans, times, seen));
+  issues.push(...findPartOfDayClaimIssues(t, todayWd, opts, schedule));
+  return issues;
+}
+
+// ---- week-wide part-of-day claims (2026-12-03) ------------------------------
+//
+// "Solo por la mañana manejamos clases de adultos (7 a 11 am)" and "Por ahora
+// solo manejamos clases de adultos en la mañana" went to a lead who asked "Y no
+// hay por la tarde" — adults train Mon–Thu 6–9 pm. Neither guard read it: the
+// whole-day denial above needs a named day, the range tier needs a day range.
+// Here: an exclusivity ("solo / únicamente en la mañana") or a denial ("no hay
+// / no manejamos clases por la tarde") with NO day in its sentence is a claim
+// about the whole week, judged against every weekday of the band's trial grid.
+// Day-scoped versions ("No hay clases por la tarde los viernes") stay with the
+// tiers above.
+
+const PART_WINDOWS: Record<"manana" | "tarde" | "noche", { label: string; from: number; to: number }> = {
+  manana: { label: "la mañana", from: 0, to: 12 * 60 + 59 },
+  tarde: { label: "la tarde", from: 13 * 60, to: 19 * 60 + 59 },
+  noche: { label: "la noche", from: 19 * 60, to: 24 * 60 - 1 },
+};
+const PART_WORD = "(?:(?:por|en)\\s+la\\s+(manana|tarde|noche)|(?:por|en)\\s+las\\s+(mananas|tardes|noches))";
+/** "solo (manejamos clases de adultos) en la mañana" — up to 6 filler words, no digits. */
+const EXCLUSIVE_PART_RE = new RegExp(
+  `\\b(?:solo|solamente|unicamente|nada\\s+mas)\\s+((?:[a-z-]+\\s+){0,6}?)${PART_WORD}\\b`,
+  "g",
+);
+const DENIED_PART_RE = new RegExp(
+  `\\bno\\s+(?:hay|tenemos|manejamos|damos|ofrecemos|impartimos|abrimos)\\s+((?:[a-z-]+\\s+){0,5}?)${PART_WORD}\\b` +
+    `|${PART_WORD}\\s+no\\s+(?:hay|tenemos|manejamos|damos|ofrecemos|impartimos|abrimos)\\b`,
+  "g",
+);
+/** Filler that makes "solo … en la mañana" the LEAD's limit, not our grid ("si solo puedes en la mañana"). */
+const LEAD_LIMIT_RE =
+  /\b(?:puedes|puede|pueden|puedo|podrias|podria|quieres|quiere|quieren|queda|quedan|tienes|tiene|trabajas|trabaja|sales|estas|vas|vienes|prefieres|prefiere|te|les|le)\b/;
+const WD_SHORT = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"] as const;
+
+function partOf(m: RegExpMatchArray, a: number, b: number): "manana" | "tarde" | "noche" | null {
+  const w = m[a] ?? (m[b] ? m[b]!.replace(/s$/, "") : undefined);
+  return w === "manana" || w === "tarde" || w === "noche" ? w : null;
+}
+
+/** "lun, mié, vie" / "lun–jue": weekdays with consecutive runs of 3+ merged. */
+function weekdaysText(days: readonly number[]): string {
+  const ds = [...new Set(days)].sort((a, b) => a - b);
+  const out: string[] = [];
+  let i = 0;
+  while (i < ds.length) {
+    let j = i;
+    while (j + 1 < ds.length && ds[j + 1] === ds[j]! + 1) j++;
+    if (j - i >= 2) out.push(`${WD_SHORT[ds[i]!]}–${WD_SHORT[ds[j]!]}`);
+    else for (let k = i; k <= j; k++) out.push(WD_SHORT[ds[k]!]!);
+    i = j + 1;
+  }
+  return out.join(", ");
+}
+
+/** "6:00 pm (lun–jue), 9:00 pm (mar, jue), 2:00 pm (sáb)": each start time with its days, from the grid. */
+function weekOptionsText(rows: readonly Slot[]): string {
+  const byTime = new Map<string, number[]>();
+  for (const s of rows) byTime.set(s.time, [...(byTime.get(s.time) ?? []), s.weekday]);
+  return [...byTime.entries()]
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([time, days]) => `${time12(time)} (${weekdaysText(days)})`)
+    .join(", ");
+}
+
+function findPartOfDayClaimIssues(
+  t: string,
+  todayWd: number,
+  opts: SlotClaimOpts,
+  schedule: readonly Slot[],
+): SlotClaimIssue[] {
+  const issues: SlotClaimIssue[] = [];
+  const groups = dayGroups(t, todayWd);
+  const seen = new Set<string>();
+  const judge = (at: number, end: number, filler: string, part: "manana" | "tarde" | "noche", kind: "only" | "none") => {
+    const [sa, sb] = sentenceBounds(t, at);
+    // A day in the sentence scopes the claim to that day: the tiers above.
+    if (groups.some((g) => g.at >= sa && g.at < sb)) return;
+    const seg = t.slice(sa, sb);
+    if (kind === "only" && (LEAD_LIMIT_RE.test(filler) || /\bsi\s+$/.test(t.slice(Math.max(sa, at - 4), at)))) return;
+    const band = groupHint(seg) ?? opts.band;
+    const discs = offeredDisciplinesIn(t.slice(Math.max(sa, at - 40), Math.min(sb, end + 40)));
+    const win = PART_WINDOWS[part];
+    const inWin = (s: Slot) => {
+      const m = minutesOf(s.time);
+      return m >= win.from && m <= win.to;
+    };
+    const rows = schedule.filter(
+      (s) =>
+        s.trial !== false &&
+        (band === null ? !s.pp : slotMatchesBand(s, band)) &&
+        (discs.length === 0 || discs.includes(s.discipline)),
+    );
+    // "solo en la mañana" denies every other part; "no hay por la tarde" denies that part.
+    const contradicting = rows.filter((s) => (kind === "only" ? !inWin(s) : inWin(s)));
+    if (contradicting.length === 0) return;
+    // One claim per sentence ("No hay clases por la tarde, solo en la mañana" is one).
+    const key = `${sa}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const discLabel = discs.length
+      ? ` de ${discs.map((d) => CLIENT.services.find((x) => x.key === d)?.label ?? d).join("/")}`
+      : "";
+    const forWho = band ? ` para ${bandLabel(band)}` : "";
+    const claim = kind === "only" ? `solo hay clases${discLabel}${forWho} en ${win.label}` : `no hay clases${discLabel}${forWho} en ${win.label}`;
+    const where = kind === "only" ? `fuera de ${win.label}` : `en ${win.label}`;
+    issues.push({
+      band,
+      note: `dice que ${claim}, pero SÍ hay clases${discLabel}${forWho} ${where}: ${weekOptionsText(contradicting)}.`,
+    });
+  };
+  for (const m of t.matchAll(EXCLUSIVE_PART_RE)) {
+    const part = partOf(m, 2, 3);
+    if (part) judge(m.index ?? 0, (m.index ?? 0) + m[0].length, m[1] ?? "", part, "only");
+  }
+  for (const m of t.matchAll(DENIED_PART_RE)) {
+    const part = partOf(m, 2, 3) ?? partOf(m, 4, 5);
+    if (part) judge(m.index ?? 0, (m.index ?? 0) + m[0].length, m[1] ?? "", part, "none");
+  }
   return issues;
 }

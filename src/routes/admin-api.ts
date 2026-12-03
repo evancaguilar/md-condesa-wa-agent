@@ -153,6 +153,7 @@ import {
 } from "../db/queries-admin.js";
 import { parseApprovalHistoryParams } from "../db/approvals-history.js";
 import { ensureIndexes } from "../db/indexes.js";
+import { clampDays, loadNoShowChainSummary } from "../services/no-show-results-db.js";
 import { parseCatchupBody, parseCatchupCancelBody } from "../services/nudge-catchup.js";
 import { cancelNudgeCatchup, runNudgeCatchup } from "../services/nudge-catchup-db.js";
 import { parseBackfillBody, runDeclineBackfill } from "../services/decline-backfill.js";
@@ -300,6 +301,8 @@ import {
 } from "../services/auto-send.js";
 import { KB } from "../kb.js";
 import { listOpsLog, OPS_KINDS, OPS_LEVELS, OPS_LOG_RETENTION_DAYS, parseOpsLogParams } from "../services/ops-log.js";
+import { bookingLeadTimeReport } from "../services/booking-lead-report.js";
+import { parseLeadDays } from "../services/booking-lead-time.js";
 import { isReleaseSwitch, loadSwitchStates, RELEASE_SWITCHES, switchNote } from "../services/switches.js";
 
 // Overlay hard cap (estimated tokens). A resulting overlay above this is rejected
@@ -806,6 +809,14 @@ export async function handleAdminApi(
       return handleMetricsRelink(req, env);
     }
     if (path === "/admin/api/metrics/brief" && method === "POST") return handleMetricsBrief(env, ports);
+    // No-show rebook chain: does it work? (services/no-show-results*.ts) ?days=N (default 30, max 90).
+    if (path === "/admin/api/metrics/no-show-chain" && method === "GET") {
+      await ensureIndexes(env.DB);
+      return json(await loadNoShowChainSummary(env, { days: clampDays(url.searchParams.get("days")), now: nowSec() }));
+    }
+    if (path === "/admin/api/metrics/booking-lead-time" && method === "GET") {
+      return json(await bookingLeadTimeReport(env.DB, parseLeadDays(url.searchParams.get("days")), nowSec()));
+    }
     return json({ error: "not_found" }, 404);
   }
 
@@ -3403,6 +3414,8 @@ function brainResultJson(result: BrainResult): Record<string, unknown> {
         language: result.language,
         confidence: result.confidence,
         sureness: result.sureness ?? null,
+        // Shown only: the sandbox never sends anything, media included.
+        ...(result.attachSchedule ? { attachSchedule: true } : {}),
       };
     case "draft":
       return {
@@ -3412,6 +3425,7 @@ function brainResultJson(result: BrainResult): Record<string, unknown> {
         confidence: result.confidence,
         sureness: result.sureness ?? null,
         reason: result.reason,
+        ...(result.attachSchedule ? { attachSchedule: true } : {}),
       };
     case "escalate":
       return {
