@@ -182,6 +182,7 @@ import { applyHandoff } from "../services/handoff-hold.js";
 import { parseQualification } from "../cron/nudge-copy.js";
 import { mergeQualUpdate, programSignalUpdate } from "../services/program-signal.js";
 import { leadRunBodies, loadChatTruthSwitches, profileUpdateForTurn, reviveAskedDaysFor } from "../services/chat-truth.js";
+import { loadReplySwitches } from "../services/reply-switches.js";
 import { detectLanguage } from "../services/lang-detect.js";
 import { setQualification } from "../db/queries.js";
 import type { InboundReferral } from "../routes/webhook-parse.js";
@@ -1154,6 +1155,8 @@ export async function buildBrainContext(
 
   // Lead stage + live promos for the per-turn offer lines (services/lead-stage.ts).
   const offer = await loadOfferContext(env.DB, fresh, nowSec);
+  // Slot-offer switches (services/reply-switches.ts): one kv read, two rows.
+  const replySwitches = await loadReplySwitches(env.DB);
 
   const cdmx = cdmxNow();
   const brainCtx: ConvoContext = {
@@ -1175,6 +1178,7 @@ export async function buildBrainContext(
     ...(o.turn?.originAnswer ? { originAnswer: o.turn.originAnswer } : {}),
     ...(offer ? { offer } : {}),
     chatTruth,
+    replySwitches,
   };
 
   return { ctx: brainCtx, history };

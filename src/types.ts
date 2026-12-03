@@ -470,6 +470,20 @@ export interface ConvoContext {
    * in buildBrainContext. Absent ⇒ every switch ON.
    */
   chatTruth?: ChatTruthSwitches;
+  /**
+   * Kill switches of the slot-offer flow (services/reply-switches.ts, kv
+   * `ctx_slots_fit_lead` / `schedule_image_enabled`; missing = ON, "0" = off).
+   * Loaded once per turn in buildBrainContext. Absent ⇒ both ON.
+   */
+  replySwitches?: ReplySwitches;
+}
+
+/** See ConvoContext.replySwitches. */
+export interface ReplySwitches {
+  /** The <context> hour list is filtered by what the lead said + a "next 3" line. */
+  slotsFitLead: boolean;
+  /** send_reply.attach_schedule sends the schedule image after the text. */
+  scheduleImage: boolean;
 }
 
 /** See ConvoContext.chatTruth. */
