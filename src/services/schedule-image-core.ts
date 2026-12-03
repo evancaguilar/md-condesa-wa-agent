@@ -53,9 +53,17 @@ export function lastScheduleImageAt(history: readonly Pick<StoredMessage, "direc
  * Club leads until the image is redrawn (Evan 2026-12-03: its Saturday baby
  * times are the old ones — 3:00 / 3:45 instead of 2:15 / 3:00).
  */
-export function scheduleImageOnFor(switchOn: boolean, band: string | null | undefined): boolean {
-  return switchOn && band !== "baby";
+export function scheduleImageOnFor(
+  switchOn: boolean,
+  band: string | null | undefined,
+  /** Text that can give a baby lead away before the profile does: what the
+   *  lead wrote this turn, or the reply about to go out. */
+  text = "",
+): boolean {
+  return switchOn && band !== "baby" && !BABY_TEXT_RE.test(text);
 }
+
+const BABY_TEXT_RE = /\bbaby\b|\bbeb[eé]s?\b|\bbebit[oa]s?\b|\b\d{1,2}\s*mes(?:es)?\b|\b(?:1|un|2|dos)\s+a[ñn]i?(?:t)?os?\b/i;
 
 export function scheduleImageContextLine(
   history: readonly Pick<StoredMessage, "direction" | "body" | "ts">[],

@@ -1648,7 +1648,7 @@ async function routeResult(
   // went out in the last 24 h (the send-time kv claim enforces that too).
   const attachSchedule = attachScheduleFor(
     result,
-    scheduleImageOnFor(ctx.replySwitches?.scheduleImage !== false, classifyProgram(ctx.contact, ctx.campaign?.name ?? null)),
+    scheduleImageOnFor(ctx.replySwitches?.scheduleImage !== false, classifyProgram(ctx.contact, ctx.campaign?.name ?? null), result.message),
     history,
     Math.floor(Date.now() / 1000),
   );

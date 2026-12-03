@@ -824,7 +824,15 @@ export function scheduleImageLines(
   const now = cdmxIsoToEpoch(ctx.nowCdmx);
   if (now === null) return [];
   const band = ctx.contact ? classifyProgram(ctx.contact, ctx.campaign?.name ?? null) : null;
-  const line = scheduleImageContextLine(ctx.history ?? [], now, scheduleImageOnFor(ctx.replySwitches?.scheduleImage !== false, band));
+  const line = scheduleImageContextLine(
+    ctx.history ?? [],
+    now,
+    scheduleImageOnFor(
+      ctx.replySwitches?.scheduleImage !== false,
+      band,
+      (ctx.history ?? []).filter((m) => m.direction === "in").map((m) => m.body ?? "").join("\n"),
+    ),
+  );
   return line ? [line] : [];
 }
 
