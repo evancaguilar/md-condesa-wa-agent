@@ -163,7 +163,9 @@ const DAY_ES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado",
  * and dates, and preferred days only when the lead said "solo …".
  */
 export function leadConstraintsFromHistory(history: readonly StoredMessage[], nowCdmx: string): LeadConstraints | null {
-  const nowSec = Math.floor(Date.parse(nowCdmx) / 1000);
+  // nowCdmx is Mexico City wall time; without an offset Date.parse reads it in
+  // the runtime's zone (UTC on Workers = 6 h behind). CDMX is UTC-6 all year.
+  const nowSec = Math.floor(Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(nowCdmx) ? nowCdmx : `${nowCdmx}-06:00`) / 1000);
   if (!Number.isFinite(nowSec) || history.length === 0) return null;
   const facts = conversationFacts(history, nowSec);
   const hard = facts.timeRanges?.some((r) => !SOFT_RANGES.some((s) => s[0] === r[0] && s[1] === r[1]))

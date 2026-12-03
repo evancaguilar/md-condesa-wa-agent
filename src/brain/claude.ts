@@ -94,6 +94,7 @@ import { EXTRACT_TIMEOUT_MS, extractClaims, judgeClaims, leadInputOf, type Extra
 import { guardRebuttal, leadLastText } from "./guard-rebuttal.js";
 import { leadTextsOf, planQuoteIssue } from "./plan-quote.js";
 import { namedDayBookingError } from "./named-day.js";
+import { withAttachSchedule } from "./attach-schedule.js";
 
 // ---- deps (injected at construction) -------------------------------------
 
@@ -830,7 +831,8 @@ export function createBrain(deps: BrainDeps): BrainPort {
       }
       await flushUsage(deps.accrueUsage, usageAcc);
       await flushExtractUsage(deps.accrueUsage, exUsage);
-      return result;
+      // send_reply.attach_schedule rides on the final send/draft (brain/attach-schedule.ts).
+      return end.kind === "reply" ? withAttachSchedule(result, end.sendReply.input) : result;
     } catch (err) {
       // callAnthropic already retried once. Return a safe apology draft. The
       // cause rides in `reason` (shown on the Slack card) and in the logs —

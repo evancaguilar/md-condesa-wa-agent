@@ -97,6 +97,11 @@ const sendReply: AnthropicTool = {
         description:
           "true ONLY when, after an objection, the lead now asks for a class, day, time or schedule, or accepts an offer. Never for a bare 'hola' / 'gracias' / 'ok'.",
       },
+      attach_schedule: {
+        type: "boolean",
+        description:
+          "true ONLY when the lead asks for the full schedule ('¿me mandas el horario?', 'pásame los horarios') or already said no to the hours you offered twice: the system sends the schedule IMAGE right after your message. Your message must NOT list the schedule in text — one short line plus ONE question (which day works for them). Omit otherwise. The system sends it at most once per 24 h.",
+      },
     },
     required: ["message", "language", "sureness", "confidence", "awaiting_reply"],
     additionalProperties: false,

@@ -38,6 +38,19 @@ export async function sendVideo(
     : messenger.sendAttachmentUrl(env, phone, "video", videoUrl, caption);
 }
 
+/** Image by link: WhatsApp Cloud API, or a Messenger attachment for IG/FB. */
+export async function sendImage(
+  env: Env,
+  phone: string,
+  imageUrl: string,
+  caption?: string,
+  opts?: Parameters<typeof wa.sendImage>[4],
+): Promise<string> {
+  return channelOf(phone) === "wa"
+    ? wa.sendImage(env, phone, imageUrl, caption, opts)
+    : messenger.sendAttachmentUrl(env, phone, "image", imageUrl, caption);
+}
+
 /** Fire-and-forget booking video; best-effort on every channel. */
 export async function sendBookingVideo(env: Env, phone: string): Promise<void> {
   if (channelOf(phone) === "wa") return wa.sendBookingVideo(env, phone);

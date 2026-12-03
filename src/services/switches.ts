@@ -96,6 +96,16 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     label: "Plan sin preguntar clases al día",
     off: "El bot puede asignar un solo plan (p. ej. Gold) con precio sin preguntar si serían 1 o 2 clases al día.",
   },
+  {
+    key: "ctx_slots_fit_lead",
+    label: "Horarios que caben en lo que dijo el lead",
+    off: "Las horas que recibe el bot vuelven a ser las próximas del grupo, sin filtrar por lo que el lead dijo (\"salgo a las 8\", \"hoy no puedo\") ni quitar las que ya rechazó.",
+  },
+  {
+    key: "schedule_image_enabled",
+    label: "Imagen del horario",
+    off: "El bot deja de mandar la imagen del horario aunque el lead la pida; solo sale el texto.",
+  },
 ];
 
 const KEYS: ReadonlySet<string> = new Set(RELEASE_SWITCHES.map((s) => s.key));

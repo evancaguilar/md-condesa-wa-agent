@@ -79,6 +79,13 @@
       "type": "Text",
       "globs": ["**/*.md", "**/*.html"],
       "fallthrough": false
+    },
+    // Data modules (ArrayBuffer): public images served by routes/media.ts
+    // (the schedule image the bot attaches, src/assets/horario-clases.jpg).
+    {
+      "type": "Data",
+      "globs": ["**/*.jpg"],
+      "fallthrough": false
     }
   ]
 }
