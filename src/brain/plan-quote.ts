@@ -33,7 +33,7 @@ const PRICE_RE = /\$\s?\d/;
 
 /** Wording that makes the plan THE LEAD'S plan, not one option among others. */
 const ASSIGN_RE =
-  /\bte\s+(?:deja|dejaria|queda|quedaria|toca|tocaria|conviene|convendria|corresponde|corresponderia|recomiendo|sugiero)\b|\btu\s+plan\b|\b(?:seria|es)\s+(?:el\s+)?(?:plan\s+)?(?:silver|gold|diamond)\b|\b(?:entras|entrarias|quedas|quedarias|aplicas|aplicarias)\s+(?:en|al)\b|\blo\s+(?:ideal|tuyo)\s+(?:es|seria)\b|\bpara\s+ti\s+(?:es|seria)\b|\bnecesitas\s+el\s+plan\b|\bel\s+plan\s+(?:ideal|indicado|adecuado)\b/;
+  /\bte\s+(?:deja|dejaria|queda|quedaria|cae|caeria|pone|pondria|lleva|llevaria|toca|tocaria|conviene|convendria|corresponde|corresponderia|recomiendo|sugiero)\b|\b(?:caes|caerias|entras|entrarias|quedas|quedarias|irias|vas)\s+(?:en|con|al?)\s+(?:el\s+)?(?:plan\s+)?(?:silver|gold|diamond)\b|\btu\s+plan\b|\b(?:seria|es)\s+(?:el\s+)?(?:plan\s+)?(?:silver|gold|diamond)\b|\b(?:entras|entrarias|quedas|quedarias|aplicas|aplicarias)\s+(?:en|al)\b|\blo\s+(?:ideal|tuyo)\s+(?:es|seria)\b|\bpara\s+ti\s+(?:es|seria)\b|\bnecesitas\s+el\s+plan\b|\bel\s+plan\s+(?:ideal|indicado|adecuado)\b/;
 
 /** The lead said how many classes a day ("1 clase al día", "dos diarias", "mañana y tarde"). */
 const FREQ_RE =

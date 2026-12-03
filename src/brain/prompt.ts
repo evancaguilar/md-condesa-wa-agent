@@ -32,7 +32,7 @@ import {
 import { bandLabel, isNivel0, slotMatchesBand, type ProgramBand } from "../services/age-band.js";
 import { SLOTS, type Slot } from "./slots.gen.js";
 import { closedDateInfo, closureBlocksDay, isKnownDiscipline, normalizeDiscipline, scheduleOn } from "./tools.js";
-import { calendarLine, statedDateLine, weekdayOfYmd } from "./stated-date.js";
+import { askedHourLine, calendarLine, statedDateLine, weekdayOfYmd } from "./stated-date.js";
 import { dayCombos } from "./fact-guards.js";
 import { cdmxToEpoch } from "../cron/time.js";
 import { hasBuyIntent } from "../cron/nudge-signals.js";
@@ -653,6 +653,8 @@ export function dateLines(ctx: Pick<ConvoContext, "nowCdmx" | "history" | "conta
   const ageMonths = typeof q.child_age_months === "number" ? q.child_age_months : null;
   const stated = statedDateLine(ctx.history ?? [], today, (ymd) => bandOptionsOn(ymd, band, ageMonths));
   if (stated) out.push(stated);
+  const hour = askedHourLine(ctx.history ?? [], today, (ymd) => bandOptionsOn(ymd, band, ageMonths));
+  if (hour) out.push(hour);
   return out;
 }
 

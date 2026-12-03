@@ -497,8 +497,29 @@ const EDGE_CLAIMS: { re: RegExp; kind: "open" | "close" }[] = [
 const LEAD_CLOCK_RE =
   /\b(?:sal(?:es|go|e|en|imos|gas)|termin(?:as|o|a|an|amos)|te desocupas|me desocupo|se desocupa|trabaj(?:as|o|a) hasta|llegas?(?: del trabajo| de trabajar)?)(?: del trabajo| de trabajar| de la oficina| de la escuela)?\s+(?:como |mas o menos )?(?:a|hasta|despues de)?\s*(?:las?\s+)?\d{1,2}(?::\d{2})?(?:\s*(?:am|pm|a\.?\s?m\.?|p\.?\s?m\.?))?/g;
 
+/**
+ * "después de las 8:30 pm solo tenemos Box", "antes de las 7 no hay nada": the
+ * hour is a boundary, not a class hour (replay suite 2026-12-03: parked as
+ * "Boxing 8:30 pm no existe"). Text is already folded.
+ */
+const BOUNDARY_CLOCK_RE =
+  /\b(?:despues|antes|mas tarde|mas temprano|pasadas?)\s+(?:de\s+)?las?\s+\d{1,2}(?:[:.]\d{2})?(?:\s*(?:am|pm|a\.?\s?m\.?|p\.?\s?m\.?))?/g;
+
+/**
+ * Pure. The reply with boundary hours blanked ("después de las 8:30 pm solo
+ * tenemos Box a las 9 pm" → "… solo tenemos Box a las 9 pm"), for checks that
+ * read every clock time as a class hour. Works on raw (accented) copy.
+ */
+export function withoutBoundaryClocks(message: string): string {
+  return message.replace(
+    /\b(?:despu[eé]s|antes|m[aá]s tarde|m[aá]s temprano|pasadas?)\s+(?:de\s+)?las?\s+\d{1,2}(?:[:.]\d{2})?(?:\s*(?:am|pm|a\.?\s?m\.?|p\.?\s?m\.?))?/gi,
+    (m) => m.replace(/\d/g, " "),
+  );
+}
+
 function edgeClaimRanges(t: string): { at: number; end: number }[] {
   const out: { at: number; end: number }[] = [];
+  for (const m of t.matchAll(BOUNDARY_CLOCK_RE)) out.push({ at: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
   for (const m of t.matchAll(LEAD_CLOCK_RE)) out.push({ at: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
   for (const { re } of EDGE_CLAIMS) {
     for (const m of t.matchAll(re)) out.push({ at: m.index ?? 0, end: (m.index ?? 0) + m[0].length });

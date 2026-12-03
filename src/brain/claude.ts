@@ -53,7 +53,7 @@ import {
 } from "../services/age-band.js";
 import { SLOTS } from "./slots.gen.js";
 import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
-import { findSlotClaimIssues, scheduleForCopy } from "./slot-claims.js";
+import { findSlotClaimIssues, scheduleForCopy, withoutBoundaryClocks } from "./slot-claims.js";
 import { capacityClaim, comboClaimIssues } from "./fact-guards.js";
 import { INTERNAL_NOTE_ERROR, looksInternalNote } from "./followup-note.js";
 import {
@@ -1737,7 +1737,7 @@ export function guardUnverifiedSlotClaim(
   //    Only for copy naming exactly ONE discipline: "Box 9 pm o Muay Thai 7 am"
   //    is two offers, and 7 am is perfectly real for Muay Thai.
   const named = parseAllDisciplines(res.message);
-  const times = parseAllTimes(res.message);
+  const times = parseAllTimes(withoutBoundaryClocks(res.message));
   if (named.length === 1) {
     const disc = named[0]!;
     const impossible = times.filter((t) => disciplineNeverRunsAt(disc, t));

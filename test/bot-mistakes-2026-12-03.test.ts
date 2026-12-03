@@ -418,3 +418,41 @@ test("switches: the two new refusals are registered with Spanish labels", () => 
     assert.match(s!.label, /[a-záéíóúñ]/);
   }
 });
+
+// ---- replay regressions after the merge (2026-12-03) -------------------------
+
+import { askedHourLine } from "../src/brain/stated-date.js";
+
+test("askedHourLine: 'mañana a las 6' resolves a bare hour against that day's rows", () => {
+  const opts = () => ["7:00 am Jiu-Jitsu", "6:00 pm Jiu-Jitsu", "6:00 pm Muay Thai", "7:00 pm Jiu-Jitsu"];
+  const h = [
+    { direction: "out_bot", body: "¿Te late hoy a las 7 pm o mañana a las 7 am?" },
+    { direction: "in", body: "Mañana a las 6 no tienen?" },
+  ];
+  const line = askedHourLine(h, "2026-12-07", opts) ?? "";
+  assert.match(line, /SÍ existe en su grupo: 6:00 pm Jiu-Jitsu, 6:00 pm Muay Thai/);
+  assert.match(line, /martes 8 de diciembre/);
+  // an hour with no row that day
+  assert.match(askedHourLine([{ direction: "in", body: "el martes a las 3 pm?" }], "2026-12-07", opts) ?? "", /NO hay clase de su grupo/);
+  // am/pm stated narrows it
+  assert.match(askedHourLine([{ direction: "in", body: "mañana a las 7 am" }], "2026-12-07", opts) ?? "", /SÍ existe en su grupo: 7:00 am Jiu-Jitsu\./);
+  // today, no date, no hour, closed day: no line
+  assert.equal(askedHourLine([{ direction: "in", body: "hoy a las 6?" }], "2026-12-07", opts), null);
+  assert.equal(askedHourLine([{ direction: "in", body: "a las 6 tienen?" }], "2026-12-07", opts), null);
+  assert.equal(askedHourLine([{ direction: "in", body: "mañana tienen clase?" }], "2026-12-07", opts), null);
+  assert.equal(askedHourLine([{ direction: "in", body: "mañana a las 6?" }], "2026-12-07", () => null), null);
+});
+
+test("plan quote: 'te caería en el plan Gold' is the same assignment", () => {
+  const lead = ["Quiero entrenar diario"];
+  assert.match(planQuoteIssue("Entrenar diario te caería en el plan Gold: $2,996 cada 4 semanas 💪", lead) ?? "", /Plan sin preguntar/);
+  assert.match(planQuoteIssue("Con eso caerías en el Gold, $2,996 cada 4 semanas.", lead) ?? "", /Plan sin preguntar/);
+});
+
+test("slot guard: 'después de las 8:30 pm solo tenemos Box' is a boundary, not a Box class at 8:30", () => {
+  const issues = findSlotClaimIssues("Después de las 8:30 pm solo tenemos Box, martes y jueves a las 9 pm 🥊 ¿Te agendo el martes?", 0, {
+    band: "adults",
+    discipline: null,
+  });
+  assert.deepEqual(issues, []);
+});
