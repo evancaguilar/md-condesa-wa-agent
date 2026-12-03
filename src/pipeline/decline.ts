@@ -182,7 +182,8 @@ export function isNotInterested(body: string): boolean {
   });
 }
 
-const OBJECTION_PATTERNS: RegExp[] = [
+/** Distance inside the city: the trip is the problem, a calmer day can still work. */
+const DISTANCE_PATTERNS: RegExp[] = [
   // distance: "me queda (bastante) lejos", "nos queda muy lejos", "está lejos", "vivo lejos",
   // "es q me queda lejos", "no me queda cerca"
   /(?<!\bno )\b(?:me|nos|les|le) (?:queda|quedan|quedaria) (?:muy |bastante |super |demasiado |algo |un poco |re |mega )?lejos\b/,
@@ -193,7 +194,14 @@ const OBJECTION_PATTERNS: RegExp[] = [
   // Tláhuac" (A153), "no soy de México / no vivo en CDMX" (A290).
   /(?<!\bno )\b(?:me|nos|les|le) (?:queda|quedan|quedaria) (?:muy |bastante |super |demasiado |algo |un poco )?retirad[oa]s?\b/,
   /^(?:estoy|estamos|vivo|vivimos) (?:muy |bastante |super |demasiado )?(?:lejos|retirad[oa]s?)\b/,
+];
+
+/** Not in the city at all: no day of the week fixes that. */
+const OUT_OF_TOWN_PATTERNS: RegExp[] = [
   /\bno (?:soy|somos|vivo|vivimos|estoy) (?:de|en) (?:la )?(?:cdmx|ciudad de mexico|mexico|la ciudad|df)\b/,
+];
+
+const PRICE_PATTERNS: RegExp[] = [
   // price stated as a fact: "está caro", "es muy caro", "no me alcanza", "fuera de mi presupuesto"
   /(?<!\bno (?:me |nos |les |le )?)\b(?:esta|es|sale|salen|estan|son) (?:muy |bastante |super |algo |un poco |demasiado )?car[oa]s?\b/,
   /\bno (?:me|nos) alcanza\b/,
@@ -201,6 +209,19 @@ const OBJECTION_PATTERNS: RegExp[] = [
   // English
   /\b(?:it s |its |it is )?(?:too far|too expensive)\b/,
 ];
+
+const OBJECTION_PATTERNS: RegExp[] = [...DISTANCE_PATTERNS, ...OUT_OF_TOWN_PATTERNS, ...PRICE_PATTERNS];
+
+/**
+ * Pure. "Me queda lejos" stated as a fact by someone who lives in the city
+ * (questions and "no soy de México" never count). The brain gets a per-turn
+ * line for it (brain/prompt.ts distanceObjectionLines).
+ */
+export function isDistanceObjection(body: string): boolean {
+  const clauses = statementClauses(body).map((c) => normalizeText(c)).filter((n) => n !== "");
+  if (clauses.some((n) => OUT_OF_TOWN_PATTERNS.some((re) => re.test(n)))) return false;
+  return clauses.some((n) => DISTANCE_PATTERNS.some((re) => re.test(n)));
+}
 
 /**
  * Pure. A distance / price objection stated as a FACT (questions — "¿está muy

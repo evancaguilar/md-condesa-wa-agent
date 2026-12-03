@@ -1,6 +1,18 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-01** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-03** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### "Me queda lejos": weekend re-invite only, no invented reasons (2026-12-03) — branch `fix/distance-objection`, NOT pushed
+
+Case (owner review 2026-11-30, weekday-mornings ad): the lead said "Me queda lejos" and the bot answered "Muchos vienen de la Roma o Condesa porque no hay tráfico a esa hora", then re-offered the same 9 / 10 am. Cause: the persona's only distance instruction was a one-line slogan ("muchos vienen sábado o domingo, sin tráfico") and the campaign told the model to use only the weekday-morning schedule; the model kept the slogan's shape and filled it with weekday mornings. Training wheels were off and the reply was rated high, so nobody saw it.
+
+- `isDistanceObjection` (decline.ts, pure): distance inside the city, split from price and from "no soy de México" (`isObjection` unchanged for the follow-up stop).
+- `distanceObjectionLines` (prompt.ts, pure) adds one `<context>` line on the turn the lead says it: no claims about other students / traffic / travel time, no repeat of the offer just turned down, the weekend as the only re-invite even when the campaign limits the schedule, `lead_declined`; a second "lejos" after the re-invite gets a goodbye only. Nothing when a class is booked.
+- persona.md: the slogan now points at that line (no new rule).
+- Replay case `morning-ad-lejos-weekend-reframe`: 0/4 on the old code, 5/5 with the fix. Full suite x2 after: 19/22; the three red cases (`friday-evening-no-classes`, `saturday-muay-thai-10-confirmed`, `will-confirm-later-nothing-reserved`) are flaky on unchanged `origin/main` too (2/4, 3/4, 3/4).
+- Tests → 2312.
+- [ ] Evan: OK to push. Branch is off `origin/main`; it does not touch the files of the unpushed `release/2026-12-01` commits except the generated ones.
+- [ ] Not changed: the "fw mañanas" welcome text in Campañas still ends with an open "¿Qué día y a qué hora te gustaría venir?" and says "de 7 a 11 am".
 
 ### 2026-12-01: release — facts enforced in code, scored auditor, human loop, replay suite — branch `release/2026-12-01`
 

@@ -37,6 +37,7 @@ import { dayCombos } from "./fact-guards.js";
 import { cdmxToEpoch } from "../cron/time.js";
 import { hasBuyIntent } from "../cron/nudge-signals.js";
 import { offerContextLines } from "../services/promo-eligibility.js";
+import { isDistanceObjection } from "../pipeline/decline.js";
 
 /**
  * Persona + hard policies. Stable across all turns (the KB is appended).
@@ -681,6 +682,34 @@ export function offerLines(ctx: Pick<ConvoContext, "offer" | "history" | "adRef"
   });
 }
 
+/**
+ * Pure. The lead's latest messages say the academy is far ("me queda lejos").
+ * 2026-11-30, morning-classes ad: the persona's one-line reframe ("muchos
+ * vienen sábado o domingo, sin tráfico") met a campaign limited to weekday
+ * mornings and came out as "muchos vienen de la Roma o Condesa porque no hay
+ * tráfico a esa hora", followed by the same 9 / 10 am the lead had just turned
+ * down. This turn's rule is spelled out here instead: no claims about other
+ * students or traffic, no repeat of the declined offer, and the weekend as the
+ * only re-invite — or a short goodbye when that was already tried.
+ * [] when the latest inbound run has no distance objection or a class is booked.
+ */
+export function distanceObjectionLines(ctx: Pick<ConvoContext, "history" | "recordedBooking">): string[] {
+  if (ctx.recordedBooking) return [];
+  let start = ctx.history.length;
+  while (start > 0 && ctx.history[start - 1]!.direction === "in") start--;
+  const run = ctx.history.slice(start);
+  if (!run.some((m) => isDistanceObjection(m.body ?? ""))) return [];
+  const head =
+    "objeción de distancia: el lead acaba de decir que le queda lejos. En ESTA respuesta: no discutas la distancia y no afirmes nada que no sabes — ni de qué colonias vienen otros alumnos, ni cómo está el tráfico a alguna hora, ni cuánto se hace de camino. NO repitas el día ni la hora que ya le ofreciste (eso es lo que acaba de rechazar).";
+  const saidBefore = ctx.history.slice(0, start).some((m) => m.direction === "in" && isDistanceObjection(m.body ?? ""));
+  if (saidBefore) {
+    return [`${head} Ya lo había dicho antes y ya lo re-invitaste: despídete corto y cálido, sin proponer día ni hora, con lead_declined.`];
+  }
+  return [
+    `${head} La ÚNICA re-invitación válida es el fin de semana, aunque la campaña o el anuncio pidan otro horario: «Entiendo 🙌 Muchos alumnos que viven lejos vienen sábado o domingo, que hay menos tráfico. ¿Te late el sábado a las [hora]?» — con UN día y UNA hora reales del horario de sábado o domingo de SU programa. Si su programa no tiene clase en sábado ni domingo, o el fin de semana ya se lo habías ofrecido, despídete corto y cálido sin invitar. En ambos casos pon lead_declined.`,
+  ];
+}
+
 export function buildContextBlock(
   ctx: ConvoContext,
   opts: { priceExperiment?: PriceExperimentConfig | null } = {},
@@ -844,6 +873,7 @@ export function buildContextBlock(
   const priceReask = bfcPrice ? null : priceReaskLine(ctx);
   if (priceReask) lines.push(priceReask);
   lines.push(...offerLines(ctx));
+  lines.push(...distanceObjectionLines(ctx));
 
   // The lead asked to enrol / pay (2026-10-30, Luis Ortega: "quiero
   // inscribirme sin clase de prueba" got a Saturday trial pitch, then a
