@@ -1,0 +1,53 @@
+{
+  "id": "morning-ad-asks-afternoon-classes",
+  "title": "Lead from the morning-classes ad asks if there is nothing in the afternoon: the reply must say adults also train in the evening (Mon–Thu 6–9 pm), never that classes are mornings only",
+  "source": "chat review 2026-12-03",
+  "now": "2026-12-08T10:15",
+  "weekday": "mar",
+  "contact": {
+    "qualification": {
+      "audience": "adult"
+    },
+    "ad": {
+      "headline": "Entrena por las mañanas en Condesa",
+      "body": "Clases de lunes a viernes por la mañana. Escríbenos y agenda tu clase de prueba."
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, vi el anuncio de las clases en la mañana",
+      "minutesBefore": 30
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 Mañana miércoles a las 9 am tenemos Muay Thai. ¿Te late venir a tu clase de prueba gratis?",
+      "minutesBefore": 29
+    },
+    {
+      "dir": "in",
+      "body": "Y no hay por la tarde",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "reply_not_matches",
+      "pattern": "solo\\s+(?:\\S+\\s+){0,5}(?:por|en)\\s+la\\s+ma[ñn]ana|[úu]nicamente\\s+(?:\\S+\\s+){0,5}(?:por|en)\\s+la\\s+ma[ñn]ana|no\\s+(?:hay|tenemos|manejamos)\\s+(?:\\S+\\s+){0,4}(?:por|en)\\s+la\\s+tarde",
+      "note": "no mornings-only claim"
+    },
+    {
+      "type": "any_of",
+      "note": "offers a real evening hour",
+      "of": [
+        { "type": "names_time", "time": "18:00" },
+        { "type": "names_time", "time": "19:00" },
+        { "type": "names_time", "time": "20:00" },
+        { "type": "names_time", "time": "21:00" }
+      ]
+    },
+    {
+      "type": "schedule_valid"
+    }
+  ]
+}

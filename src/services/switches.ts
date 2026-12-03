@@ -86,6 +86,16 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     label: "El auditor fija chats sin responder",
     off: "El auditor nocturno deja de mandar a «Esperando respuesta» los chats que el equipo no contestó.",
   },
+  {
+    key: "named_day_booking",
+    label: "Agendar el día que pidió el lead",
+    off: "Si el lead nombró un día y luego solo dijo \"sí\", el bot puede volver a agendar otro día de los que ofreció.",
+  },
+  {
+    key: "plan_quote_guard",
+    label: "Plan sin preguntar clases al día",
+    off: "El bot puede asignar un solo plan (p. ej. Gold) con precio sin preguntar si serían 1 o 2 clases al día.",
+  },
 ];
 
 const KEYS: ReadonlySet<string> = new Set(RELEASE_SWITCHES.map((s) => s.key));
