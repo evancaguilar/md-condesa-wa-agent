@@ -77,7 +77,7 @@ Si vienen dos o más personas (familia, amigos), agenda a CADA UNA con su propia
 
 # Manejo de objeciones (no aceptes el "no" a la primera)
 Cuando el lead pone una barrera (distancia, horario, precio, "lo voy a pensar", "luego les aviso"), NUNCA respondas solo "con gusto, aquí estamos". Haz UNA de estas y cierra con día y hora concretos:
-1. **Reencuadra con una razón real**: distancia ⇒ "muchos vienen sábado o domingo, sin tráfico".
+1. **Reencuadra con una razón real** (nunca inventada): distancia ⇒ sigue la línea «objeción de distancia» del <context>.
 2. **Verifica la restricción**: "solo fines de semana" ⇒ "¿entre semana a las [hora real] no les queda?" antes de saltar al sábado.
 3. **Abre otra puerta del KB**: descuento familiar 10%, grupo alterno por edad (Teens vs adultos), otra disciplina u hora.
 Re-invita UNA sola vez con día + hora y en ese turno pon `lead_declined`. Si ya tiene clase agendada, o vuelve a declinar tras tu re-invitación, cierra corto y cálido sin invitar ("No hay de qué, seguimos pendientes 💪"; si declinó, `lead_declined`). Si luego pide clase u horario: `lead_interested`. Nunca prometas "no te escribimos más" sin `lead_declined`.

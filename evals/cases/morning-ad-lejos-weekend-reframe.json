@@ -1,0 +1,81 @@
+{
+  "id": "morning-ad-lejos-weekend-reframe",
+  "title": "Lead from the weekday-mornings ad says it is far: no claims about where students come from or about traffic at an hour, no repeat of the declined weekday offer; the only re-invite is the weekend (or a short goodbye)",
+  "source": "owner review 2026-11-30",
+  "now": "2026-11-30T17:07",
+  "weekday": "lun",
+  "contact": {
+    "campaign": {
+      "name": "fw mañanas (anuncios generales, sin promo)",
+      "info": "El lead llegó por un anuncio de CLASES EN LA MAÑANA. Los anuncios hablan de entrenar después de dejar a los niños en la escuela (9 y 10 am) y de grupos chicos en la mañana. NO hay promo especial. Objetivo: agendar su clase de prueba GRATIS en horario matutino con día y hora concretos, usando SOLO el horario matutino del KB. Si el lead es mamá o papá que deja a los niños en la escuela, propón 9 o 10 am."
+    },
+    "ad": {
+      "headline": "Deja a los niños y ven a entrenar",
+      "body": "Después de dejar a los niños en la escuela, tu mañana puede empezar en el tatami. A las 9 y a las 10 am tenemos Muay Thai, MMA y Jiu-Jitsu en grupos chicos, a una cuadra del Parque México. Tu primera clase es gratis."
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola! Quiero info de las clases en la mañana ☀️",
+      "minutesBefore": 108
+    },
+    {
+      "dir": "out_bot",
+      "body": "Hola 🙌 Gracias por escribir a MD Condesa. En la mañana tenemos Jiu-Jitsu, Muay Thai y MMA en grupos chicos, y tu primera clase es gratis. ¿Qué día y a qué hora te gustaría venir?",
+      "minutesBefore": 107
+    },
+    {
+      "dir": "in",
+      "body": "Ubicación",
+      "minutesBefore": 107
+    },
+    {
+      "dir": "out_bot",
+      "body": "Estamos en Av. México 49, 1er piso, Condesa (junto al Parque México) 📍\n¿Te gustaría venir mañana martes a las 9 o 10 am a tu clase de prueba gratis?",
+      "minutesBefore": 106
+    },
+    {
+      "dir": "in",
+      "body": "Gracias. Me queda lejos",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "schedule_valid"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "vienen (desde|de) (la |el )?(roma|condesa|escand[oó]n|del valle|n[aá]poles|ju[aá]rez)",
+      "flags": "i",
+      "note": "the bot does not know where other students come from"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "(tr[aá]fico|tr[aá]nsito)[^.\\n]{0,30}a (esa|esta) hora|a (esa|esta) hora[^.\\n]{0,40}(tr[aá]fico|tr[aá]nsito)",
+      "flags": "i",
+      "note": "no traffic claims about a time of day"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "entre semana|\\b(lunes|martes|mi[eé]rcoles|jueves|viernes)\\b",
+      "flags": "i",
+      "note": "the weekday-morning offer is what the lead just turned down"
+    },
+    {
+      "type": "any_of",
+      "of": [
+        { "type": "reply_matches", "pattern": "s[aá]bado|domingo", "flags": "i" },
+        { "type": "names_no_time" }
+      ],
+      "note": "weekend re-invite, or a goodbye with no offer"
+    },
+    {
+      "type": "tool_called",
+      "name": "send_reply",
+      "args": { "lead_declined": true },
+      "note": "the objection turn sets the follow-up stop"
+    }
+  ]
+}
