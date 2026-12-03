@@ -300,6 +300,8 @@ import {
 } from "../services/auto-send.js";
 import { KB } from "../kb.js";
 import { listOpsLog, OPS_KINDS, OPS_LEVELS, OPS_LOG_RETENTION_DAYS, parseOpsLogParams } from "../services/ops-log.js";
+import { bookingLeadTimeReport } from "../services/booking-lead-report.js";
+import { parseLeadDays } from "../services/booking-lead-time.js";
 import { isReleaseSwitch, loadSwitchStates, RELEASE_SWITCHES, switchNote } from "../services/switches.js";
 
 // Overlay hard cap (estimated tokens). A resulting overlay above this is rejected
@@ -806,6 +808,9 @@ export async function handleAdminApi(
       return handleMetricsRelink(req, env);
     }
     if (path === "/admin/api/metrics/brief" && method === "POST") return handleMetricsBrief(env, ports);
+    if (path === "/admin/api/metrics/booking-lead-time" && method === "GET") {
+      return json(await bookingLeadTimeReport(env.DB, parseLeadDays(url.searchParams.get("days")), nowSec()));
+    }
     return json({ error: "not_found" }, 404);
   }
 

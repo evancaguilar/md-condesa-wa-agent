@@ -23,6 +23,7 @@ export const OPS_KINDS = [
   "autosend",
   "blast",
   "booking",
+  "booking_lead",
   "brain",
   "budget",
   "campaign",

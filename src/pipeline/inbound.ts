@@ -179,7 +179,9 @@ import {
 import { armNudges, BOOKING_KINDS, cancelNudges } from "../cron/nudges.js";
 import { asksPrivateClass, promiseOwnerAlertText, promiseTaskText, routeHandoffSource } from "./handoff.js";
 import { applyHandoff } from "../services/handoff-hold.js";
-import { parseQualification } from "../cron/nudge-copy.js";
+import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
+import { BOOKING_LEAD_KIND, bookingLeadMessage, bookingLeadMeta } from "../services/booking-lead-time.js";
+import { writeOpsLog } from "../services/ops-log.js";
 import { mergeQualUpdate, programSignalUpdate } from "../services/program-signal.js";
 import { leadRunBodies, loadChatTruthSwitches, profileUpdateForTurn, reviveAskedDaysFor } from "../services/chat-truth.js";
 import { loadReplySwitches } from "../services/reply-switches.js";
@@ -1510,6 +1512,16 @@ async function routeResult(
         // them, so a family member never overwrites the lead's qualification.
         skipLeadSync: i > 0,
       });
+    }
+    // Booking lead time (services/booking-lead-time.ts): one ops_log row per
+    // booked person, read by /admin/api/metrics/booking-lead-time. Fail-soft.
+    {
+      const bookedAt = Math.floor(Date.now() / 1000);
+      const band = classifyProgram(ctx.contact, ctx.campaign?.name ?? null);
+      for (const booking of list) {
+        const meta = bookingLeadMeta({ ...booking, band }, history, bookedAt);
+        await writeOpsLog(env.DB, { level: "info", kind: BOOKING_LEAD_KIND, message: bookingLeadMessage(meta), meta: { ...meta } }, bookedAt);
+      }
     }
     // ONE confirmation message (owner, 2026-10-16): the brain's text carries
     // the lead's signed /tu-primera-clase/?t= link (its generic link swapped,
