@@ -90,6 +90,8 @@ export const DECLINE_CANCEL_KINDS = [
   "nudge_d4",
   "nudge_d5",
   "nudge_d7",
+  "course_next_day",
+  "course_early_price",
   "reengage_7d",
   "no_show_1",
   "no_show_hoy",

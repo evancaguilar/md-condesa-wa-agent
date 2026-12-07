@@ -107,6 +107,11 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     off: "Las horas que recibe el bot vuelven a ser las próximas del grupo, sin filtrar por lo que el lead dijo (\"salgo a las 8\", \"hoy no puedo\") ni quitar las que ya rechazó.",
   },
   {
+    key: "course_followups",
+    label: "Seguimientos propios del Curso de Invierno",
+    off: "Los papás que llegan por la campaña del curso vuelven a recibir los recordatorios de clase de prueba (con riesgo de ofrecerles clases de adultos) en lugar de los del curso.",
+  },
+  {
     key: "schedule_image_enabled",
     label: "Imagen del horario",
     off: "El bot deja de mandar la imagen del horario aunque el lead la pida; solo sale el texto.",

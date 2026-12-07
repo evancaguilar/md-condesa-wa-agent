@@ -87,6 +87,8 @@ import { engagementByPhone } from "../db/nudge-engagement.js";
 import { isDeclined } from "../services/decline-stop.js";
 import { chatStop, type ChatStop } from "../pipeline/handoff.js";
 import { getHandoffMarker } from "../services/handoff-hold.js";
+import { COURSE_KINDS } from "../services/course.js";
+import { armCourseFollowups, courseFollowupsOn, courseTrackFor } from "./course-followups.js";
 import type { FollowupWrite } from "../types.js";
 import { cdmxHintContext } from "./time.js";
 import {
@@ -622,7 +624,7 @@ export function pendingApprovalRetryAt(now: number): number {
 }
 
 /** True while the phone has a draft waiting in Aprobar (indexed on phone). */
-async function hasPendingApproval(env: Env, phone: string): Promise<boolean> {
+export async function hasPendingApproval(env: Env, phone: string): Promise<boolean> {
   return (await getPendingApprovals(env.DB, phone)).length > 0;
 }
 
@@ -940,8 +942,9 @@ export async function armNudges(env: Env, phone: string): Promise<void> {
 
   // Always clear pending nudges first (re-arm / suppression). The extended
   // rows go too: the re-arm below reschedules the remaining steps off the new
-  // anchor, so a second arm never leaves two chains running.
-  await cancelFollowupsByKinds(env.DB, phone, ALL_NUDGE_KINDS);
+  // anchor, so a second arm never leaves two chains running. The paid-course
+  // follow-ups too: the lead may have left (or joined) the course track.
+  await cancelFollowupsByKinds(env.DB, phone, [...ALL_NUDGE_KINDS, ...COURSE_KINDS]);
 
   if (!(await canArm(env, contact))) return;
 
@@ -970,6 +973,18 @@ export async function armNudges(env: Env, phone: string): Promise<void> {
   // does not fit" ⇒ only the goodbye, like a soft deferral.
   const stop = chatStop({ marker: await getHandoffMarker(env.DB, phone), recent: convo, now });
   if (stop?.level === "hard") return;
+  // A parent from a paid-course campaign (Curso de Invierno) gets the course's
+  // own follow-ups, never the free-trial drip (services/course.ts). A failed
+  // lookup falls through to the drip, whose send-time gate re-checks the track.
+  try {
+    const course = await courseTrackFor(env, contact, convo, now);
+    if (course) {
+      await armCourseFollowups(env, phone, contact, course, withLeadDeferral(withChatStop(facts, stop), convo), now);
+      return;
+    }
+  } catch (err) {
+    console.warn(`[nudges] course track lookup failed for ${phone}: ${String(err)}`);
+  }
   facts = withChatStop(facts, stop);
   // "Yo confirmo" / "luego te aviso" earlier in the thread, not taken back
   // (followup-gate.ts withLeadDeferral): arm the same goodbye-only chain the
@@ -1080,7 +1095,7 @@ export async function cancelNudges(
   phone: string,
   status: string = "cancelled",
 ): Promise<void> {
-  await cancelFollowupsByKinds(env.DB, phone, ALL_NUDGE_KINDS, status);
+  await cancelFollowupsByKinds(env.DB, phone, [...ALL_NUDGE_KINDS, ...COURSE_KINDS], status);
 }
 
 /**
@@ -1193,6 +1208,7 @@ export async function draftDayOne(
     campaignName,
     recent,
     handoffMarker,
+    courseFollowups: await courseFollowupsOn(env),
   });
   // Copy by the band the gate settled (what the lead SAID beats the stored
   // qualification and the campaign), with the conversation's discipline, days,
@@ -1500,6 +1516,7 @@ export async function processExtendedNudge(
     campaignName,
     recent: convo,
     handoffMarker: await getHandoffMarker(env.DB, phone),
+    courseFollowups: await courseFollowupsOn(env),
   });
   if (verdict.verdict === "wait") return { outcome: "deferred", retryAt: verdict.retryAt };
   if (verdict.verdict === "stop") {

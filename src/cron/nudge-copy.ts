@@ -31,6 +31,7 @@ import {
   type NextSlot,
 } from "./next-slot.js";
 import { bandFromQualification, type ProgramBand } from "../services/age-band.js";
+import { courseForCampaign } from "../services/course.js";
 
 // ---- kinds ----
 
@@ -181,9 +182,13 @@ const KIDS_CAMPAIGN_RE = /\bkids?\b|ni[ñn]os?|peques?|infantil/i;
  *  ("el día gratuito de tu peque") to an adult student reads as a mistake. */
 const ADULT_CAMPAIGN_RE = /\badult(?:o|a)?s?\b|\bmayores\b|\bpara\s+ti\b/i;
 
-/** True for a campaign name aimed only at parents (kids, not mixed). Pure. */
+/** True for a campaign name aimed only at parents (kids, not mixed). Pure.
+ *  A kids COURSE campaign (client.mjs `courses`: «Guerreros de Invierno»)
+ *  counts even though its name has no kids word — 2026-12-07, its leads were
+ *  filed as adults and offered adult trial hours until they said an age. */
 export function isKidsCampaign(campaignName: string | null | undefined): boolean {
   if (campaignName == null) return false;
+  if (courseForCampaign(campaignName)) return true;
   return KIDS_CAMPAIGN_RE.test(campaignName) && !ADULT_CAMPAIGN_RE.test(campaignName);
 }
 

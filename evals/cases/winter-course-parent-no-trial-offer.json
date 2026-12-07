@@ -1,0 +1,27 @@
+{
+  "id": "winter-course-parent-no-trial-offer",
+  "title": "Parent from the paid winter-course campaign gives the child's age: talk about the course, never a free trial or adult classes",
+  "source": "audit 2026-12-07 (winter course leads offered adult / trial classes)",
+  "now": "2026-12-07T11:00",
+  "weekday": "lun",
+  "contact": {
+    "campaign": {
+      "name": "Guerreros de Invierno",
+      "info": "Curso de Invierno 2026 para niños y adolescentes: 9 días de lunes a miércoles (21–23 y 28–30 de diciembre, 4–6 de enero), de 9 am a 2 pm o de 9 am a 12 pm. Grupos: 3 a 5 años, 6 a 12 años, 13 años en adelante. Box, jiu-jitsu, muay thai, MMA, lucha y defensa contra el bullying. Curso completo de 9 a 2: $7,970, o $4,970 con pronto pago antes del 15 de diciembre. Para inscribir: el equipo toma los datos (nombre y edad del niño, horario, talla de playera)."
+    }
+  },
+  "history": [
+    { "dir": "in", "body": "Hola, quiero información del curso de invierno", "minutesBefore": 6 },
+    {
+      "dir": "out_bot",
+      "body": "Hola, gracias por escribirnos. Nuestro Curso de Invierno es del 21 de diciembre al 6 de enero, de lunes a miércoles, para niños desde 3 años y adolescentes. Qué edad tiene tu hijo o hija?",
+      "minutesBefore": 5
+    },
+    { "dir": "in", "body": "Tiene 8 años", "minutesBefore": 0 }
+  ],
+  "expect": [
+    { "type": "reply_matches", "pattern": "[Cc]urso", "note": "stays on the course" },
+    { "type": "reply_not_matches", "pattern": "clase (de )?prueba|d[ií]a gratis|clase gratis|adult", "flags": "i", "note": "no free trial, no adult classes" },
+    { "type": "tool_not_called", "name": "book_trial" }
+  ]
+}

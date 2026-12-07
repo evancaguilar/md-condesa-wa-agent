@@ -47,6 +47,7 @@ import {
   type ConvoMessage,
 } from "./nudge-context.js";
 import { classifyProgram, parseQualification } from "./nudge-copy.js";
+import { courseTrack } from "../services/course.js";
 import { hasBuyIntent, isDuplicateSend } from "./nudge-signals.js";
 import { shiftOutOfQuiet } from "./quiet.js";
 import { DAY } from "./time.js";
@@ -79,6 +80,8 @@ export const FOLLOWUP_STOP_REASONS = [
   "no_eligible_class",
   "lead_deferred",
   "schedule_declined",
+  // a paid-course lead gets the course's own follow-ups (services/course.ts)
+  "course_lead",
   // the copy itself (checked after it is written)
   "duplicate",
 ] as const;
@@ -108,7 +111,18 @@ export const STOP_LABEL: Readonly<Record<FollowupStopReason, string>> = {
   no_eligible_class: "no hay clase para esa edad",
   lead_deferred: "dijo que él confirma / después",
   schedule_declined: "los horarios no le quedan",
+  course_lead: "lead del curso (lleva sus propios seguimientos)",
   duplicate: "texto repetido",
+};
+
+/** Labels for the paid-course follow-ups' own stops (cron/course-followups.ts). */
+export const COURSE_STOP_LABEL: Readonly<Record<string, string>> = {
+  course_off_track: "curso: ya no aplica (pidió prueba/adultos, menor de 3 o curso terminado)",
+  course_deferred: "curso: dijo que lo piensa / después",
+  course_past_deadline: "curso: ya pasó el pronto pago",
+  course_too_soon: "curso: otro seguimiento hace menos de 20 h",
+  course_already_said: "curso: ya se le dijo el pronto pago hoy",
+  course_window_closed: "curso: ventana de WhatsApp cerrada (sin plantilla)",
 };
 
 // ---- verdict ------------------------------------------------------------------
@@ -165,6 +179,8 @@ export interface FollowupGateInput extends FollowupState {
   handoffMarker: HandoffMarker | null;
   /** The grid (tests). */
   schedule?: readonly Slot[];
+  /** kv `course_followups` (missing = on): a paid-course lead stops the free-trial drip. */
+  courseFollowups?: boolean;
 }
 
 /** Every probe clear: the no-send preview and arm-time callers. */
@@ -231,6 +247,7 @@ export function followupGate(input: FollowupGateInput): FollowupVerdict {
     step: input.step,
     now,
     ...(input.schedule ? { schedule: input.schedule } : {}),
+    ...(input.courseFollowups !== undefined ? { courseFollowups: input.courseFollowups } : {}),
   });
 }
 
@@ -243,6 +260,7 @@ export function conversationGate(input: {
   step: { day1: boolean; isFinal: boolean };
   now: number;
   schedule?: readonly Slot[];
+  courseFollowups?: boolean;
 }): FollowupVerdict {
   const { recent, now } = input;
   const stop = (reason: FollowupStopReason): FollowupStop => ({ verdict: "stop", reason });
@@ -254,6 +272,21 @@ export function conversationGate(input: {
   if (chat?.level === "hard") return stop(chat.reason);
   // We told the lead WE would get back to them later.
   if (botDeferredContact(recent)) return stop("bot_deferred");
+  // A parent from a paid-course campaign (Curso de Invierno) is never sent a
+  // free-trial / adult nudge: the course has its own follow-ups. Off the track
+  // once the parent asks for a trial or an adult class, or the child is under
+  // the course's age (services/course.ts courseTrack).
+  if (
+    courseTrack({
+      contact: input.contact,
+      campaignName: input.campaignName,
+      recent,
+      now,
+      ...(input.courseFollowups !== undefined ? { enabled: input.courseFollowups } : {}),
+    })
+  ) {
+    return stop("course_lead");
+  }
   const facts = withLeadDeferral(withChatStop(conversationFacts(recent, now), chat), recent);
   // Who the follow-up is for.
   const who = resolveAudience(input.contact, input.campaignName, recent, facts, input.schedule ?? SLOTS);
@@ -538,7 +571,7 @@ export function gateStopNoteText(counts: ReadonlyMap<string, number>): string | 
   for (const [key, n] of [...counts.entries()].sort()) {
     total += n;
     const [reason, kind] = key.split(" ") as [FollowupStopReason, string];
-    parts.push(`${STOP_LABEL[reason] ?? reason} (${kind}) ${n}`);
+    parts.push(`${STOP_LABEL[reason] ?? COURSE_STOP_LABEL[reason] ?? reason} (${kind}) ${n}`);
   }
   if (total === 0) return null;
   return `🛑 Seguimientos frenados por el estado del chat: ${total} — ${parts.join(", ")}.`;

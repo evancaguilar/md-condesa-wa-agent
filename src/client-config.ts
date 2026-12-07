@@ -550,6 +550,10 @@ export interface ClientConfig {
    *  site. The free trial is for residents; a visitor is quoted and booked at
    *  this rate (services/residency.ts). Absent ⇒ no price is ever quoted. */
   dropIn?: { perClass: number; withReview?: number };
+  /** Paid seasonal courses sold through their own ad campaign (Curso de
+   *  Invierno…). A lead from such a campaign gets the course's own follow-ups
+   *  instead of the free-trial drip (src/services/course.ts). Absent ⇒ none. */
+  courses?: CourseConfig[];
   /** Names of the customer-list audiences the daily sync maintains
    *  (docs/meta-audiences.md). Required when features.metaAudiences. */
   metaAudiences?: MetaAudiencesConfig;
@@ -658,4 +662,43 @@ export function renderCopy(
     .replaceAll("{link}", vars.link ?? "")
     .replaceAll("{cta}", vars.cta ?? "")
     .replaceAll("{group}", vars.group ?? "");
+}
+
+/** One age group of a course, in months (inclusive min, exclusive max; no max = open). */
+export interface CourseGroup {
+  label: string;
+  minMonths: number;
+  maxMonths?: number;
+}
+
+/**
+ * A paid seasonal course (src/services/course.ts). Every fact the follow-ups
+ * say comes from here: the copy strings are written by the owner and may only
+ * quote the prices listed in `prices` (checked by a unit test).
+ */
+export interface CourseConfig {
+  /** Stable key (kv / logs). */
+  key: string;
+  /** How the bot names it ("Curso de Invierno"). */
+  name: string;
+  /** Regex source, case-insensitive, matched against the D1 campaign NAME. */
+  campaignMatch: string;
+  /** Last day of the course (CDMX, "YYYY-MM-DD"): after it the campaign is a plain kids campaign again. */
+  endsOn: string;
+  /** Last day of the early price (CDMX, "YYYY-MM-DD"), if any. */
+  earlyPriceUntil?: string;
+  /** Youngest age the course takes, in months. A younger child leaves the course track. */
+  minAgeMonths: number;
+  groups: CourseGroup[];
+  /** Every price (MXN) the copy may quote. */
+  prices: number[];
+  /** Follow-up copy. Placeholders: {nombre} (" Ana" or ""), {grupo}, {cuando} ("mañana" | "hoy"). */
+  copy: {
+    /** Day after the lead's last message, when the child's age is not known. */
+    nextDayNoAge: string;
+    /** Day after the lead's last message, when the child's group is known. */
+    nextDayWithGroup: string;
+    /** The day before (or the day of) the early-price deadline. */
+    earlyPriceReminder?: string;
+  };
 }

@@ -87,6 +87,37 @@ export default {
   // people who live in Mexico City; a visitor is quoted and booked at this rate
   // (src/services/residency.ts). Change both places together; never guess.
   dropIn: { perClass: 600, withReview: 400 },
+  // Paid seasonal courses with their own ad campaign (src/services/course.ts).
+  // A lead from a matching campaign gets the course's follow-ups, never the
+  // free-trial drip, unless the parent asks for a trial / adult class or the
+  // child is under minAgeMonths. Source of every fact: Evan's guide «Curso de
+  // Invierno 2026 — Guía para recepción y ventas» (2026-12-06). Change prices
+  // and dates only from Evan; the copy may only quote numbers in `prices`.
+  courses: [
+    {
+      key: "invierno-2026",
+      name: "Curso de Invierno",
+      // D1 campaign «Guerreros de Invierno» (and any later "Curso de Invierno …" name).
+      campaignMatch: "invierno|guerrer",
+      endsOn: "2027-01-06",
+      earlyPriceUntil: "2026-12-15",
+      minAgeMonths: 36,
+      groups: [
+        { label: "3 a 5 años", minMonths: 36, maxMonths: 72 },
+        { label: "6 a 12 años", minMonths: 72, maxMonths: 156 },
+        { label: "13 años en adelante", minMonths: 156 },
+      ],
+      prices: [7970, 4970, 5470, 3470, 2970, 2250, 1970, 1550, 1150, 950, 800, 650],
+      copy: {
+        nextDayNoAge:
+          "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Son 9 días de lunes a miércoles (21 al 23 y 28 al 30 de diciembre, 4 al 6 de enero), de 9 am a 2 pm, aquí en la Condesa. Hay grupos de 3 a 5 años, de 6 a 12 y de 13 en adelante. Qué edad tiene tu hijo o hija?",
+        nextDayWithGroup:
+          "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Tu peque entraría al grupo de {grupo}: 9 días de lunes a miércoles (21 al 23 y 28 al 30 de diciembre, 4 al 6 de enero), de 9 am a 2 pm. El precio de pronto pago es hasta el 15 de diciembre y hay máximo 20 lugares por horario. Te aparto su lugar?",
+        earlyPriceReminder:
+          "Hola{nombre}, te escribo porque {cuando} es el último día del precio de pronto pago del Curso de Invierno. El curso completo de 9 am a 2 pm queda en $4,970 hasta el 15 de diciembre y después regresa a $7,970. Te aparto el lugar de tu peque?",
+      },
+    },
+  ],
   features: {
     booking: true,
     nudges: true,

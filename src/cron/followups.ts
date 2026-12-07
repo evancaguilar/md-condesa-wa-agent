@@ -103,11 +103,14 @@ import {
 } from "../services/airtable.js";
 import { SILENT, policySkipNote, type LeadEngagement } from "./nudge-policy.js";
 import { gateStopKey, gateStopNoteText, type FollowupStopReason } from "./followup-gate.js";
+import { armCourseForPhone, processCourseFollowup } from "./course-followups.js";
 import { engagementByPhone } from "../db/nudge-engagement.js";
 import {
   processNudge,
   processExtendedNudge,
   lookupEngagement,
+  loadFollowupState,
+  hasPendingApproval,
   gateNudge,
   endsWithQuestion,
   openQuestionGuardSeconds,
@@ -483,6 +486,14 @@ interface TickCtx {
   ai?: AiFollowupTick;
 }
 
+/** Course follow-up stops ride the gate's per-tick counter (gateStopNoteText
+ *  labels the course_* reasons). */
+function countCourseStop(tick: TickCtx, reason: string, kind: string): void {
+  tick.gateStops ??= new Map();
+  const key = `${reason} ${kind}`;
+  tick.gateStops.set(key, (tick.gateStops.get(key) ?? 0) + 1);
+}
+
 /** Count one follow-up gate stop for the tick's aggregated ops note. */
 function countGateStop(tick: TickCtx, reason: FollowupStopReason, kind: string): void {
   tick.gateStops ??= new Map();
@@ -749,6 +760,7 @@ async function processOne(
     case "nudge_1h":
     case "nudge_6h":
     case "nudge_8h": {
+      let courseLead = false;
       // Quiet-hour re-check: if cron drift fired this inside 21:30–08:00, push to
       // the next 08:00 rather than sending an unsolicited message.
       if (isQuietHour(nowSec())) {
@@ -767,7 +779,10 @@ async function processOne(
         ...(deps.aiFollowup ? { writeFollowup: deps.aiFollowup } : {}),
         ...(tick ? { engagement: tick.engagement } : {}),
         ...(tick?.ai ? { aiTick: tick.ai } : {}),
-        ...(tick ? { onStop: (r: FollowupStopReason) => countGateStop(tick, r, f.kind) } : {}),
+        onStop: (r: FollowupStopReason) => {
+          if (tick) countGateStop(tick, r, f.kind);
+          if (r === "course_lead") courseLead = true;
+        },
         onBuyIntent: async (_e, phone) => {
           await taskNote(deps.slack, 
             `<!here> 💳 ${phone} dijo que quiere pagar/inscribirse (o que ya pagó). Se canceló el seguimiento automático — atiéndelo un humano.`,
@@ -782,6 +797,9 @@ async function processOne(
       } else {
         await markFollowup(env.DB, f.id, status);
       }
+      // A paid-course parent (services/course.ts) whose free-trial row was just
+      // stopped: move them to the course's own follow-ups.
+      if (courseLead) await armCourseForPhone(env, f.phone);
       return;
     }
 
@@ -790,6 +808,7 @@ async function processOne(
     case "nudge_d4":
     case "nudge_d5":
     case "nudge_d7": {
+      let courseLead = false;
       // Extended drip. Quiet re-check first, then free-form-first / template-
       // fallback. A missing/unapproved template → skip + one throttled Slack note.
       if (isQuietHour(nowSec())) {
@@ -803,8 +822,17 @@ async function processOne(
         templateName: tpl,
         isWindowClosed: (err) => err instanceof WindowClosedError,
         campaignName: async (e, id) => (await getCampaign(e.DB, id))?.name ?? null,
-        ...(tick ? { engagement: tick.engagement, onStop: (r: FollowupStopReason) => countGateStop(tick, r, f.kind) } : {}),
+        ...(tick ? { engagement: tick.engagement } : {}),
+        onStop: (r: FollowupStopReason) => {
+          if (tick) countGateStop(tick, r, f.kind);
+          if (r === "course_lead") courseLead = true;
+        },
       });
+      if (courseLead) {
+        await markFollowup(env.DB, f.id, "cancelled");
+        await armCourseForPhone(env, f.phone);
+        return;
+      }
       if (res.outcome === "policy_skip") {
         // nudgePolicy: this step is not in the lead's class any more. Closed
         // quietly (later allowed steps keep their rows); counted for the one
@@ -832,6 +860,34 @@ async function processOne(
       } else {
         await markFollowup(env.DB, f.id, res.outcome);
       }
+      return;
+    }
+
+    case "course_next_day":
+    case "course_early_price": {
+      // Paid-course follow-ups (services/course.ts, ./course-followups.ts):
+      // free-form only, every drip stop applies, quiet hours and the open-
+      // question / staff-reply guards as for the drip.
+      if (isQuietHour(nowSec())) {
+        await rescheduleRow(env, f, next8am(nowSec()));
+        return;
+      }
+      if (await deferForOpenQuestion(env, f)) return;
+      const res = await processCourseFollowup(env, f.phone, f.kind, {
+        sendText,
+        isWindowClosed: (err) => err instanceof WindowClosedError,
+        loadState: loadFollowupState,
+        pendingApproval: hasPendingApproval,
+        onBuyIntent: async (_e, phone) => {
+          await taskNote(
+            deps.slack,
+            `<!here> 💳 ${phone} (Curso de Invierno) dijo que quiere inscribirse o pagar. Se canceló el seguimiento automático — atiéndelo un humano.`,
+          );
+        },
+        ...(tick ? { onStop: (r: string) => countCourseStop(tick, r, f.kind) } : {}),
+      });
+      if (typeof res === "object") await rescheduleRow(env, f, res.retryAt);
+      else await markFollowup(env.DB, f.id, res);
       return;
     }
 

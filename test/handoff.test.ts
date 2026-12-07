@@ -142,7 +142,11 @@ test("marker: encode / parse / live for 7 days / cleared is not live / garbage i
 
 test("hold kinds = every nudge kind, and nothing that follows a booked class or a human's decision", () => {
   for (const k of ALL_NUDGE_KINDS) assert.equal(isHandoffHoldKind(k), true, k);
-  assert.deepEqual([...HANDOFF_HOLD_KINDS].sort(), [...new Set([...ALL_NUDGE_KINDS, "nudge_6h"])].sort());
+  // …plus the paid-course follow-ups (services/course.ts), which chase the same way.
+  assert.deepEqual(
+    [...HANDOFF_HOLD_KINDS].sort(),
+    [...new Set([...ALL_NUDGE_KINDS, "nudge_6h", "course_next_day", "course_early_price"])].sort(),
+  );
   for (const k of ["trial_confirm", "day_before", "same_day", "no_show_hoy", "post_trial_d2", "custom", "staff_later", "blast", "student_kit"]) {
     assert.equal(isHandoffHoldKind(k), false, k);
   }

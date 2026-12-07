@@ -193,6 +193,7 @@ import {
   withScheduleMarker,
 } from "../services/schedule-image.js";
 import { RESIDENCY_GATE_KEY, dropInPrices } from "../services/residency.js";
+import { COURSE_FOLLOWUPS_KEY } from "../services/course.js";
 import { detectLanguage } from "../services/lang-detect.js";
 import { setQualification } from "../db/queries.js";
 import type { InboundReferral } from "../routes/webhook-parse.js";
@@ -1107,6 +1108,8 @@ export async function buildBrainContext(
   if (chatTruth.profile) fresh = await reviveAskedDaysFor(env.DB, fresh, history);
   // Residency gate kill switch (services/residency.ts): missing / unreadable = ON.
   const residencyGate = ((await kvGet(env.DB, RESIDENCY_GATE_KEY).catch(() => null)) ?? "").trim() !== "0";
+  // Paid-course block kill switch (services/course.ts): missing / unreadable = ON.
+  const courseGate = ((await kvGet(env.DB, COURSE_FOLLOWUPS_KEY).catch(() => null)) ?? "").trim() !== "0";
   const windowOpen =
     (fresh.last_inbound_at ?? 0) > nowSec - WINDOW_SECONDS;
   const trainingWheels = await getTrainingWheels(env);
@@ -1194,6 +1197,7 @@ export async function buildBrainContext(
     chatTruth,
     replySwitches,
     residencyGate,
+    courseGate,
   };
 
   return { ctx: brainCtx, history };

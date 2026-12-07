@@ -421,6 +421,7 @@ function renderClientTs(cfg, persona, version) {
     ...(cfg.airtableMetrics ? { airtableMetrics: cfg.airtableMetrics } : {}),
     ...(cfg.whatsappPricing ? { whatsappPricing: cfg.whatsappPricing } : {}),
     ...(cfg.dropIn ? { dropIn: cfg.dropIn } : {}),
+    ...(Array.isArray(cfg.courses) && cfg.courses.length ? { courses: cfg.courses } : {}),
     ...(cfg.metaAudiences ? { metaAudiences: cfg.metaAudiences } : {}),
     savedVideos: savedVideos(cfg.savedVideos),
     ...(cfg.nudgePolicy ? { nudgePolicy: nudgePolicy(cfg.nudgePolicy) } : {}),

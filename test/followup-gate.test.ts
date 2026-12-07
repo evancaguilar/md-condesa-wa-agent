@@ -130,6 +130,11 @@ const TABLE: { reason: string; i: Partial<FollowupGateInput> }[] = [
   { reason: "lead_deferred", i: { recent: [lead("Yo te confirmo después", at(11))] } },
   { reason: "schedule_declined", i: { recent: [lead("La verdad no me acomodan los horarios", at(11))] } },
   {
+    // A parent from the paid winter-course campaign: the course has its own follow-ups.
+    reason: "course_lead",
+    i: { campaignName: "Guerreros de Invierno", recent: [lead("Hola, quiero info del curso de invierno", at(11))] },
+  },
+  {
     reason: "deferral",
     i: { step: { day1: false, isFinal: true }, recent: [lead("Luego te aviso", at(11))] },
   },

@@ -349,6 +349,11 @@ export type FollowupKind =
   | "nudge_d4"
   | "nudge_d5"
   | "nudge_d7"
+  /** Paid-course follow-ups (src/services/course.ts, cron/course-followups.ts):
+   *  the day after the lead's last message, and the eve of the early-price
+   *  deadline. Free-form only — a closed window cancels, never a template. */
+  | "course_next_day"
+  | "course_early_price"
   /** Owner-approved template blast row (src/services/blast.ts BlastPayload in
    *  note; airtable_record_id = 'blast:<runId>' so UNIQUE(phone,kind,record)
    *  dedupes per run). Drained by src/cron/blasts.ts, NOT by runDueFollowups. */
@@ -487,6 +492,10 @@ export interface ConvoContext {
    * residency line in <context> and book_trial never asks. Absent ⇒ ON.
    */
   residencyGate?: boolean;
+  /** Paid-course block (services/course.ts, kv `course_followups`; missing = ON):
+   *  a parent from a course campaign is told to sell the course, never a free
+   *  trial or adult class unless they ask. false ⇒ no block. */
+  courseGate?: boolean;
 }
 
 /** See ConvoContext.replySwitches. */

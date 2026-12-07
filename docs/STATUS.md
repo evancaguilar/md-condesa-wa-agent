@@ -1,6 +1,46 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-03** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-07** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### 2026-12-07: Curso de Invierno leads get the course's own follow-ups — branch `claude/zen-pasteur-xvnt2r` (NOT merged; waiting on Evan's OK of the copy)
+
+Why: an audit found parents from the «Guerreros de Invierno» campaign (kids course, 3+) getting follow-ups for adult classes or a free trial. Cause: `armNudges` arms the free-trial drip for every lead; the drip's audience comes from the child's age, else the campaign NAME (`classifyProgram`), and "Guerreros de Invierno" matched no kids word, so a parent who had not given the age yet was filed as an ADULT (adult hour + adults booking link). With the age known the copy still pushed a free trial. The brain's band lines used the same classifier. Slack #wa-leads 2026-12-07 08:24 shows a course chat with the adults booking link.
+
+- **Course config** in `client.mjs → courses` (facts from Evan's doc «Curso de Invierno 2026 — Guía para recepción y ventas», 2026-12-06): dates, groups 3–5 / 6–12 / 13+, min age 3, prices, pronto pago until 2026-12-15, course ends 2027-01-06, follow-up copy. A test (`courseCopyProblems`) fails if the copy names a price that is not in the config.
+- **Course track** (`src/services/course.ts`, pure): campaign name matches `invierno|guerrer` and the course has not ended. The lead LEAVES the track (back to the normal kids drip / brain) if the parent asks for a trial class, an adult class ("para mí también", "adultos"), or the child is under 3 (Baby Fight Club).
+- **Root-cause fix**: `isKidsCampaign` also counts a course campaign, so even with the switch off a course lead with no age is never filed as adult.
+- **Course follow-ups** (`src/cron/course-followups.ts`, kinds `course_next_day`, `course_early_price`): at most 2 per lead, each at most once (fixed token per course), ≥ 20 h apart. Day after the last message (22 h after, inside the 24 h window; never in quiet hours) and 11:00 on 2026-12-14 (pronto pago reminder; "hoy" if armed on the 15th). **Free-form only, no template fallback**: a closed window cancels the row, so they only reach parents who wrote to us within the last 24 h. All existing stops apply (opt-out, not a lead, human override, decline, hand-off / "alguien te escribe", buy intent → Slack task for a person, Aprobar draft pending, send ceiling, open question, staff replied). The reminder is skipped if a person already mentioned the pronto pago in the last 24 h.
+- **Already-queued generic rows**: the follow-up gate has a new stop `course_lead`; at send time each queued nudge of a course lead is cancelled and the course follow-ups are armed instead. Nothing needs a manual cancel after deploy (SQL below to check).
+- **Brain**: per-turn `<curso>` block for course leads (`courseLines` in prompt.ts): goal is enrolment, no trial / free day / adult classes unless the parent asks, under-3 → Baby Fight Club, a person completes the sign-up.
+- Switch `course_followups` (kv, missing = ON, "0" = off; in `/admin/api/switches`). Off = course leads go back to the kids drip (still never adult).
+- Tests: 14 new in `test/course-invierno-2026-12-07.test.ts` (root cause, timing, copy, exits, SQLite end-to-end with a sample lead). Replay case `winter-course-parent-no-trial-offer`.
+
+**Not verified here:** `npm run evals` (no `ANTHROPIC_API_KEY` in this session; the brain block is new — run before merging), live D1, real traffic.
+**Open (from Evan's doc, still pending):** payment methods, sibling discount, how to sign up beyond "el equipo te escribe". The bot does not quote those. Out-of-window leads get no course message (would need a Meta template for the Dec 14 reminder).
+
+D1 console checks (read-only unless noted):
+
+```sql
+-- queued generic nudges of winter-course leads (stopped + converted at send time after deploy)
+SELECT f.id, f.phone, f.kind, datetime(f.due_at,'unixepoch','-6 hours') AS due_cdmx, k.name AS campaign
+FROM followups f JOIN contacts c ON c.phone = f.phone JOIN campaigns k ON k.id = c.campaign_id
+WHERE f.status = 'scheduled' AND f.kind LIKE 'nudge%'
+  AND (k.name LIKE '%invierno%' OR k.name LIKE '%guerrer%');
+
+-- generic nudges already SENT to them (to review / apologise by hand)
+SELECT f.phone, f.kind, datetime(f.due_at,'unixepoch','-6 hours') AS sent_cdmx, k.name AS campaign
+FROM followups f JOIN contacts c ON c.phone = f.phone JOIN campaigns k ON k.id = c.campaign_id
+WHERE f.status = 'sent' AND f.kind LIKE 'nudge%'
+  AND (k.name LIKE '%invierno%' OR k.name LIKE '%guerrer%')
+ORDER BY f.due_at DESC;
+
+-- WRITES — only if the deploy waits: hold those rows 24 h so no wrong nudge goes out meanwhile
+-- (holding, not cancelling, keeps the send-time conversion to course follow-ups)
+UPDATE followups SET due_at = due_at + 86400
+WHERE status = 'scheduled' AND kind LIKE 'nudge%' AND phone IN (
+  SELECT c.phone FROM contacts c JOIN campaigns k ON k.id = c.campaign_id
+  WHERE k.name LIKE '%invierno%' OR k.name LIKE '%guerrer%');
+```
 
 ### 2026-12-03: free trial = Mexico City residents only — branch `claude/residentes-clase-gratis` (merged to main 2026-12-03 on Evan's OK; «Sitio web» ES+EN welcomes edited in the panel the same day)
 

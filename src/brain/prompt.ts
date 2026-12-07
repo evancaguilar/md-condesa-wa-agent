@@ -17,6 +17,7 @@ import type { ConvoContext, Qualification, StoredMessage } from "../types.js";
 import { CLIENT } from "../client.gen.js";
 import type { ClosedDate, PriceExperimentConfig } from "../client-config.js";
 import { residencyContextLine, residencyOf, residencySignals } from "../services/residency.js";
+import { courseContextLines, courseTrack } from "../services/course.js";
 import { PRICE_VARIANT_B_LINES, priceVariantForTurn } from "../services/price-experiment.js";
 import { classifyProgram, leadDiscipline, weekdaySet } from "../cron/nudge-copy.js";
 import {
@@ -837,6 +838,27 @@ export function scheduleImageLines(
   return line ? [line] : [];
 }
 
+/**
+ * The <curso> block (services/course.ts): a parent from a paid-course campaign
+ * (Curso de Invierno) who has not asked for a trial or an adult class, with no
+ * child under the course's age. 2026-12-07: the course's leads were offered
+ * adult and free-trial classes. [] when the switch is off or off the track.
+ */
+export function courseLines(
+  ctx: Pick<ConvoContext, "contact" | "campaign" | "history" | "nowCdmx" | "courseGate">,
+): string[] {
+  if (ctx.courseGate === false || !ctx.campaign) return [];
+  const now = cdmxIsoToEpoch(ctx.nowCdmx);
+  if (now === null) return [];
+  const track = courseTrack({
+    contact: ctx.contact,
+    campaignName: ctx.campaign.name,
+    recent: ctx.history,
+    now,
+  });
+  return track ? courseContextLines(track) : [];
+}
+
 /** The residency line (services/residency.ts): [] when the gate is off or
  *  there is neither a signal nor an answer on file. */
 function residencyLines(ctx: ConvoContext, q: Qualification): string[] {
@@ -1019,6 +1041,7 @@ export function buildContextBlock(
   if (priceReask) lines.push(priceReask);
   lines.push(...offerLines(ctx));
   lines.push(...distanceObjectionLines(ctx));
+  lines.push(...courseLines(ctx));
 
   // The lead asked to enrol / pay (2026-10-30, Luis Ortega: "quiero
   // inscribirme sin clase de prueba" got a Saturday trial pitch, then a

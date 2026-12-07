@@ -20,6 +20,7 @@
 import { normalizeText } from "../pipeline/campaigns.js";
 import { detectDeferral } from "../pipeline/decline.js";
 import { adultSelfSignal, programSignalFromText } from "../services/program-signal.js";
+import { isCourseCopy } from "../services/course.js";
 import { cdmxParts, cdmxToEpoch, DAY } from "./time.js";
 import { weekdayIndex } from "../brain/tools.js";
 
@@ -470,5 +471,8 @@ export function conversationFacts(msgs: readonly ConvoMessage[], now: number): C
 
 /** Our own drip copy (it names a time too, but it is not a negotiated offer). */
 export function isOwnNudge(body: string | null | undefined): boolean {
-  return /todav[ií]a no has agendado|Te puedo apartar lugar en|Les puedo apartar lugar en|I can save (?:you a|their) spot/.test(body ?? "");
+  return (
+    /todav[ií]a no has agendado|Te puedo apartar lugar en|Les puedo apartar lugar en|I can save (?:you a|their) spot/.test(body ?? "") ||
+    isCourseCopy(body)
+  );
 }
