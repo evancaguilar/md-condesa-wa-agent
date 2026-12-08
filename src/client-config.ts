@@ -690,15 +690,47 @@ export interface CourseConfig {
   /** Youngest age the course takes, in months. A younger child leaves the course track. */
   minAgeMonths: number;
   groups: CourseGroup[];
+  /** First day of the course (CDMX, "YYYY-MM-DD"); the last-call follow-up goes 3 days before. */
+  startsOn?: string;
+  /** The course's landing page (no query string); follow-ups and the brain add utm tags. */
+  landingUrl?: string;
+  /** Sibling discount: 2+ children of one family get this % off each. */
+  siblingPct?: number;
+  /** Interest-free months with a credit card (limited, first families only). */
+  msiMonths?: number;
+  /** The landing page can take the payment itself. false ⇒ a person sends the payment link. */
+  payOnline?: boolean;
   /** Every price (MXN) the copy may quote. */
   prices: number[];
-  /** Follow-up copy. Placeholders: {nombre} (" Ana" or ""), {grupo}, {cuando} ("mañana" | "hoy"). */
+  /** Follow-up copy. Placeholders: {nombre} (" Ana" or ""), {grupo}, {cuando} ("mañana" | "hoy"),
+   *  {link} (landingUrl + utm tags). */
   copy: {
+    /** 2 h after the lead's last message (free-form only), age not known. */
+    sameDayNoAge?: string;
+    /** 2 h after the lead's last message (free-form only), group known. */
+    sameDayWithGroup?: string;
     /** Day after the lead's last message, when the child's age is not known. */
     nextDayNoAge: string;
-    /** Day after the lead's last message, when the child's group is known. */
+    /** Day after the lead's last message, when the child's group is known (early price valid). */
     nextDayWithGroup: string;
+    /** Same, after `earlyPriceUntil` (regular prices). */
+    nextDayWithGroupRegular?: string;
     /** The day before (or the day of) the early-price deadline. */
     earlyPriceReminder?: string;
+    /** 3 days before `startsOn`. */
+    lastCall?: string;
   };
+  /** Meta templates for a closed 24 h window (src/cron/template-seed-course.ts submits them). */
+  templates?: Partial<Record<CourseTemplateKey, CourseTemplate>>;
+  /** Button labels every course template carries (plus the opt-out quick reply). */
+  templateButtons?: { reserve: string; page: string };
+}
+
+/** Which course template (services/course.ts courseTemplateChoice). */
+export type CourseTemplateKey = "info" | "earlyPrice" | "dates";
+
+/** One Spanish MARKETING template of a course: no body variables. */
+export interface CourseTemplate {
+  name: string;
+  body: string;
 }

@@ -112,6 +112,11 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     off: "Los papás que llegan por la campaña del curso vuelven a recibir los recordatorios de clase de prueba (con riesgo de ofrecerles clases de adultos) en lugar de los del curso.",
   },
   {
+    key: "course_templates",
+    label: "Plantillas del Curso de Invierno (ventana cerrada)",
+    off: "Los seguimientos del curso vuelven a ser solo texto libre: si la ventana de 24 h está cerrada, el seguimiento se cancela en lugar de mandar la plantilla aprobada.",
+  },
+  {
     key: "schedule_image_enabled",
     label: "Imagen del horario",
     off: "El bot deja de mandar la imagen del horario aunque el lead la pida; solo sale el texto.",

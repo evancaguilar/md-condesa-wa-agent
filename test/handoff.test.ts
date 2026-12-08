@@ -145,7 +145,7 @@ test("hold kinds = every nudge kind, and nothing that follows a booked class or 
   // …plus the paid-course follow-ups (services/course.ts), which chase the same way.
   assert.deepEqual(
     [...HANDOFF_HOLD_KINDS].sort(),
-    [...new Set([...ALL_NUDGE_KINDS, "nudge_6h", "course_next_day", "course_early_price"])].sort(),
+    [...new Set([...ALL_NUDGE_KINDS, "nudge_6h", "course_same_day", "course_next_day", "course_early_price", "course_last_call"])].sort(),
   );
   for (const k of ["trial_confirm", "day_before", "same_day", "no_show_hoy", "post_trial_d2", "custom", "staff_later", "blast", "student_kit"]) {
     assert.equal(isHandoffHoldKind(k), false, k);

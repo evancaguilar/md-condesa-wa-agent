@@ -17,7 +17,7 @@ import type { ConvoContext, Qualification, StoredMessage } from "../types.js";
 import { CLIENT } from "../client.gen.js";
 import type { ClosedDate, PriceExperimentConfig } from "../client-config.js";
 import { residencyContextLine, residencyOf, residencySignals } from "../services/residency.js";
-import { courseContextLines, courseTrack } from "../services/course.js";
+import { courseContextLines, courseTrack, isCourseLead } from "../services/course.js";
 import { PRICE_VARIANT_B_LINES, priceVariantForTurn } from "../services/price-experiment.js";
 import { classifyProgram, leadDiscipline, weekdaySet } from "../cron/nudge-copy.js";
 import {
@@ -830,7 +830,8 @@ export function scheduleImageLines(
     ctx.history ?? [],
     now,
     scheduleImageOnFor(
-      ctx.replySwitches?.scheduleImage !== false,
+      // The image is the regular class grid: never for a paid-course lead.
+      ctx.replySwitches?.scheduleImage !== false && !isCourseLead(ctx.campaign?.name, now),
       band,
       (ctx.history ?? []).filter((m) => m.direction === "in").map((m) => m.body ?? "").join("\n"),
     ),
@@ -1037,7 +1038,11 @@ export function buildContextBlock(
   if (priceTest.variant === "B") lines.push(...PRICE_VARIANT_B_LINES);
   const bfcPrice = bfcPriceLine(ctx);
   if (bfcPrice) lines.push(bfcPrice);
-  const priceReask = bfcPrice ? null : priceReaskLine(ctx);
+  // A paid course has its own prices and its own close (<curso>): the
+  // trial-first re-ask line and <quiere_inscribirse> stay out.
+  const nowEpoch = cdmxIsoToEpoch(ctx.nowCdmx);
+  const course = nowEpoch !== null && isCourseLead(ctx.campaign?.name, nowEpoch);
+  const priceReask = bfcPrice || course ? null : priceReaskLine(ctx);
   if (priceReask) lines.push(priceReask);
   lines.push(...offerLines(ctx));
   lines.push(...distanceObjectionLines(ctx));
@@ -1047,7 +1052,7 @@ export function buildContextBlock(
   // inscribirme sin clase de prueba" got a Saturday trial pitch, then a
   // silent escalation). Last in the block so a trial-first campaign_info
   // can't outweigh it. Not once a trial is booked or they are a student.
-  if (wantsEnrolBlock(ctx)) {
+  if (!course && wantsEnrolBlock(ctx)) {
     lines.push(
       "<quiere_inscribirse>",
       "El lead dijo que quiere inscribirse o pagar. Ésa es la meta: inscríbelo. La clase de prueba es OPCIONAL, nunca un requisito ni un paso previo.",

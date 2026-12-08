@@ -1,5 +1,5 @@
 <!-- KB compilado por tools/compile-kb.mjs — NO editar a mano.
-     version: 2026-12-07+f611673662d0
+     version: 2026-12-08+71c7e0f8e5d8
      approx_tokens: 12260 (chars 42907 / 3.5)
      fuentes: schedule-data.js, site.js, content/pages/*, en-hub.js, founder.js, intake.md -->
 
@@ -25,7 +25,7 @@ Academia de artes marciales (Jiu-Jitsu, Muay Thai, MMA, Box) en la Condesa, CDMX
 - **Muay Thai**: Lun 7:00 AM, 8:00 AM, 10:00 AM, 3:15 PM (3-5 años), 4:00 PM (Niños), 6:00 PM, 7:00 PM · Mar 7:00 AM, 8:00 AM, 10:00 AM, 4:00 PM (Niños), 6:00 PM, 7:00 PM · Mié 7:00 AM (Sparring), 8:00 AM, 10:00 AM, 3:15 PM (3-5 años), 4:00 PM (Niños), 6:00 PM, 7:00 PM · Jue 7:00 AM, 8:00 AM, 10:00 AM, 4:00 PM (Niños), 6:00 PM (Sparring), 7:00 PM (Sparring) · Vie 7:00 AM, 8:00 AM, 10:00 AM · Sáb 10:00 AM, 11:00 AM (Sparring), 12:00 PM (Niños), 1:15 PM (3-5 años) · Dom 11:00 AM
 - **MMA**: Lun 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM · Mar 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM · Mié 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM (Sparring) · Jue 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM · Vie 9:00 AM (Striking)
 - **Boxing**: Mar 9:00 PM · Jue 9:00 PM · Sáb 2:00 PM
-- **Baby Fight Club**: Mié 12:00 PM · Vie 12:00 PM (Nivel 0) · Sáb 3:00 PM (Nivel 1), 3:45 PM (Nivel 2)
+- **Baby Fight Club**: Mié 12:00 PM · Vie 12:00 PM (Nivel 0) · Sáb 2:15 PM (Nivel 2), 3:00 PM (Nivel 1)
 - **Blindaje 8 (Defensa Personal)**: Sáb 12:00 PM
 
 ### Por día
@@ -34,7 +34,7 @@ Academia de artes marciales (Jiu-Jitsu, Muay Thai, MMA, Box) en la Condesa, CDMX
 - **Miércoles**: 7:00 AM Jiu-Jitsu (Gi) / Muay Thai (Sparring); 8:00 AM Jiu-Jitsu (Gi) / Muay Thai; 9:00 AM MMA (Striking); 10:00 AM Muay Thai; 12:00 PM Baby Fight Club; 3:15 PM Muay Thai (3-5 años); 4:00 PM Muay Thai (Niños) / MMA (Teens); 5:00 PM Jiu-Jitsu (Gi, Niños) / Jiu-Jitsu (Gi, Teens); 6:00 PM Jiu-Jitsu (No-Gi) / Muay Thai; 7:00 PM Jiu-Jitsu (Gi) / Muay Thai; 8:00 PM Jiu-Jitsu (Gi) / MMA (Sparring)
 - **Jueves**: 7:00 AM Jiu-Jitsu (No-Gi) / Muay Thai; 8:00 AM Jiu-Jitsu (No-Gi) / Muay Thai; 9:00 AM MMA (Striking); 10:00 AM Jiu-Jitsu (No-Gi) / Muay Thai; 11:00 AM Jiu-Jitsu (No-Gi); 4:00 PM Muay Thai (Niños) / MMA (Teens); 5:00 PM Jiu-Jitsu (No-Gi, Niños) / Jiu-Jitsu (No-Gi, Teens); 6:00 PM Jiu-Jitsu (Gi) / Muay Thai (Sparring); 7:00 PM Jiu-Jitsu (No-Gi) / Muay Thai (Sparring); 8:00 PM Jiu-Jitsu (No-Gi) / MMA; 9:00 PM Boxing
 - **Viernes**: 7:00 AM Jiu-Jitsu (Open Mat) / Muay Thai; 8:00 AM Jiu-Jitsu (Open Mat) / Muay Thai; 9:00 AM MMA (Striking); 10:00 AM Muay Thai; 12:00 PM Baby Fight Club (Nivel 0)
-- **Sábado**: 9:00 AM Jiu-Jitsu (Fundamentos); 10:00 AM Jiu-Jitsu (No-Gi) / Muay Thai; 11:00 AM Muay Thai (Sparring) / Jiu-Jitsu (No-Gi, Niños); 12:00 PM Blindaje 8 (Defensa Personal) / Muay Thai (Niños); 1:15 PM Muay Thai (3-5 años); 2:00 PM Boxing; 3:00 PM Baby Fight Club (Nivel 1); 3:45 PM Baby Fight Club (Nivel 2)
+- **Sábado**: 9:00 AM Jiu-Jitsu (Fundamentos); 10:00 AM Jiu-Jitsu (No-Gi) / Muay Thai; 11:00 AM Muay Thai (Sparring) / Jiu-Jitsu (No-Gi, Niños); 12:00 PM Blindaje 8 (Defensa Personal) / Muay Thai (Niños); 1:15 PM Muay Thai (3-5 años); 2:00 PM Boxing; 2:15 PM Baby Fight Club (Nivel 2); 3:00 PM Baby Fight Club (Nivel 1)
 - **Domingo**: 11:00 AM Muay Thai; 12:00 PM Jiu-Jitsu (No-Gi)
 
 > Los horarios en dorado son de sparring: Muay Thai (Miércoles 7 AM · Jueves 6 y 7 PM · Sábado 11 AM) y MMA (Miércoles 8 PM).
@@ -44,7 +44,7 @@ Academia de artes marciales (Jiu-Jitsu, Muay Thai, MMA, Box) en la Condesa, CDMX
 - **Muay Thai**: Mon 7:00 AM, 8:00 AM, 10:00 AM, 3:15 PM (Ages 3-5), 4:00 PM (Kids), 6:00 PM, 7:00 PM · Tue 7:00 AM, 8:00 AM, 10:00 AM, 4:00 PM (Kids), 6:00 PM, 7:00 PM · Wed 7:00 AM (Sparring), 8:00 AM, 10:00 AM, 3:15 PM (Ages 3-5), 4:00 PM (Kids), 6:00 PM, 7:00 PM · Thu 7:00 AM, 8:00 AM, 10:00 AM, 4:00 PM (Kids), 6:00 PM (Sparring), 7:00 PM (Sparring) · Fri 7:00 AM, 8:00 AM, 10:00 AM · Sat 10:00 AM, 11:00 AM (Sparring), 12:00 PM (Kids), 1:15 PM (Ages 3-5) · Sun 11:00 AM
 - **MMA**: Mon 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM · Tue 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM · Wed 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM (Sparring) · Thu 9:00 AM (Striking), 4:00 PM (Teens), 8:00 PM · Fri 9:00 AM (Striking)
 - **Boxing**: Tue 9:00 PM · Thu 9:00 PM · Sat 2:00 PM
-- **Baby Fight Club**: Wed 12:00 PM · Fri 12:00 PM (Nivel 0) · Sat 3:00 PM (Nivel 1), 3:45 PM (Nivel 2)
+- **Baby Fight Club**: Wed 12:00 PM · Fri 12:00 PM (Nivel 0) · Sat 2:15 PM (Nivel 2), 3:00 PM (Nivel 1)
 - **Blindaje 8 (Self-Defense)**: Sat 12:00 PM
 
 ## Disciplinas

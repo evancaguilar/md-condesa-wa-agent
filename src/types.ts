@@ -352,8 +352,10 @@ export type FollowupKind =
   /** Paid-course follow-ups (src/services/course.ts, cron/course-followups.ts):
    *  the day after the lead's last message, and the eve of the early-price
    *  deadline. Free-form only — a closed window cancels, never a template. */
+  | "course_same_day"
   | "course_next_day"
   | "course_early_price"
+  | "course_last_call"
   /** Owner-approved template blast row (src/services/blast.ts BlastPayload in
    *  note; airtable_record_id = 'blast:<runId>' so UNIQUE(phone,kind,record)
    *  dedupes per run). Drained by src/cron/blasts.ts, NOT by runDueFollowups. */

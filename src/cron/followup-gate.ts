@@ -120,9 +120,15 @@ export const COURSE_STOP_LABEL: Readonly<Record<string, string>> = {
   course_off_track: "curso: ya no aplica (pidió prueba/adultos, menor de 3 o curso terminado)",
   course_deferred: "curso: dijo que lo piensa / después",
   course_past_deadline: "curso: ya pasó el pronto pago",
-  course_too_soon: "curso: otro seguimiento hace menos de 20 h",
+  course_started: "curso: ya empezó (último aviso tarde)",
+  course_too_soon: "curso: otro seguimiento hace menos de 18 h",
   course_already_said: "curso: ya se le dijo el pronto pago hoy",
-  course_window_closed: "curso: ventana de WhatsApp cerrada (sin plantilla)",
+  course_link_sent: "curso: ya tiene la página en el chat",
+  course_no_copy: "curso: sin texto configurado",
+  course_window_closed: "curso: ventana de WhatsApp cerrada (sin plantilla para este paso)",
+  course_template_cap: "curso: ventana cerrada y ya recibió sus plantillas (máx. 2, sin repetir)",
+  course_template_pending: "curso: ventana cerrada y la plantilla aún no está aprobada en Meta",
+  course_template_unavailable: "curso: ventana cerrada y no se pudo leer el catálogo de plantillas",
 };
 
 // ---- verdict ------------------------------------------------------------------

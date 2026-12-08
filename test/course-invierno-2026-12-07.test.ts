@@ -31,6 +31,7 @@ import {
   courseSendDecision,
   courseTrack,
   isCourseCopy,
+  phoneSpreadMinutes,
   pricesInText,
   type CourseMessage,
 } from "../src/services/course.js";
@@ -176,22 +177,36 @@ test("timing: the day after (inside 24 h, never in quiet hours) and 11:00 on the
   assert.equal(courseEarlyReminderDue(COURSE, at(15, 12)), null);
   const plan = (now: number, over: Partial<Parameters<typeof courseFollowupPlan>[0]> = {}) =>
     courseFollowupPlan({ course: COURSE, lastInbound: now, now, deferred: false, sent: [], ...over });
+  // (2026-12-08: + same_day at +2 h and the last call on Dec 18; no phone ⇒ no per-phone offset.)
   assert.deepEqual(plan(at(7, 10)), [
+    { kind: "course_same_day", dueAt: at(7, 12) },
     { kind: "course_next_day", dueAt: at(8, 8) },
     { kind: "course_early_price", dueAt: at(14, 11) },
+    { kind: "course_last_call", dueAt: at(18, 11) },
   ]);
   // Wrote on the 13th at 13:00: the day-after one would land at 11:00 on the 14th next to the reminder — only the reminder.
-  assert.deepEqual(plan(at(13, 13)), [{ kind: "course_early_price", dueAt: at(14, 11) }]);
-  assert.deepEqual(plan(at(7, 10), { deferred: true }), [{ kind: "course_early_price", dueAt: at(14, 11) }]);
-  assert.deepEqual(plan(at(7, 10), { sent: ["course_next_day", "course_early_price"] }), []);
-  // After the deadline: the day-after one only, and none once the course ended.
-  assert.deepEqual(plan(at(20, 10)), [{ kind: "course_next_day", dueAt: at(21, 8) }]);
-  assert.deepEqual(plan(at(6, 10, 0, 1, 2027)), []);
+  assert.deepEqual(plan(at(13, 13)), [
+    { kind: "course_same_day", dueAt: at(13, 15) },
+    { kind: "course_early_price", dueAt: at(14, 11) },
+    { kind: "course_last_call", dueAt: at(18, 11) },
+  ]);
+  assert.deepEqual(plan(at(7, 10), { deferred: true }), [
+    { kind: "course_early_price", dueAt: at(14, 11) },
+    { kind: "course_last_call", dueAt: at(18, 11) },
+  ]);
+  assert.deepEqual(plan(at(7, 10), { sent: [...COURSE_KINDS] }), []);
+  // After the deadline and the last call: same day + day after only; on the last day, only the same-day one.
+  assert.deepEqual(plan(at(20, 10)), [
+    { kind: "course_same_day", dueAt: at(20, 12) },
+    { kind: "course_next_day", dueAt: at(21, 8) },
+  ]);
+  assert.deepEqual(plan(at(6, 10, 0, 1, 2027)), [{ kind: "course_same_day", dueAt: at(6, 12, 0, 1, 2027) }]);
+  assert.deepEqual(plan(at(7, 10, 0, 1, 2027)), [], "nothing once the course ended");
 });
 
 test("copy: age question, group pitch, and the deadline reminder that names the right day", () => {
   assert.match(courseNextDayText(COURSE, "Ana", null), /^Hola Ana, te escribo para seguir con el Curso de Invierno\..*Qué edad tiene tu hijo o hija\?$/);
-  assert.match(courseNextDayText(COURSE, "", 96), /^Hola, .*grupo de 6 a 12 años:/);
+  assert.match(courseNextDayText(COURSE, "", 96), /^Hola, .*grupo de 6 a 12 años\./);
   assert.match(courseNextDayText(COURSE, "", 40), /grupo de 3 a 5 años/);
   assert.match(courseNextDayText(COURSE, "", 14 * 12), /grupo de 13 años en adelante/);
   for (const t of [courseNextDayText(COURSE, "", null), courseNextDayText(COURSE, "", 96)]) {
@@ -221,7 +236,7 @@ test("send decision: spacing, deferrals, a deadline already said, a live chat", 
     });
   assert.equal(d({}).act, "send");
   assert.deepEqual(d({ track: null }), { act: "stop", reason: "off_track" });
-  assert.deepEqual(d({ lastCourseSendTs: at(14, 8) }), { act: "wait", retryAt: at(15, 4) }, "the reminder waits out the 20 h gap");
+  assert.deepEqual(d({ lastCourseSendTs: at(14, 8) }), { act: "wait", retryAt: at(15, 2) }, "the reminder waits out the 18 h gap");
   assert.deepEqual(d({ kind: "course_next_day", lastCourseSendTs: at(14, 8) }), { act: "stop", reason: "too_soon" });
   assert.deepEqual(d({ kind: "course_next_day", deferred: true }), { act: "stop", reason: "deferred" });
   assert.equal(d({ deferred: true }).act, "send", "a 'lo pienso' still gets the dated reminder the guide asks for");
@@ -358,12 +373,15 @@ test("end to end — sample winter-course lead: course follow-ups only, the righ
   const s = setup();
   s.say(lead(PREFILL, at(7, 10)));
   await s.botSays(FIRST_CONTACT, at(7, 10, 1));
-  // No free-trial drip at all; the two course follow-ups instead.
+  // No free-trial drip at all; the course follow-ups instead (dated ones at 11:00 + the phone's offset).
+  const off = phoneSpreadMinutes(PHONE) * 60;
   assert.deepEqual(
     s.rows().map((r) => [r.kind, r.due_at]),
     [
+      ["course_same_day", at(7, 12)],
       ["course_next_day", at(8, 8)],
-      ["course_early_price", at(14, 11)],
+      ["course_early_price", at(14, 11) + off],
+      ["course_last_call", at(18, 11) + off],
     ],
   );
   // Day after, 08:00: the age question.
@@ -376,8 +394,11 @@ test("end to end — sample winter-course lead: course follow-ups only, the righ
   // The parent answers with the age; the bot replies — the day-after step is not armed again.
   s.say(lead("Tiene 8 años", at(8, 9)));
   await s.botSays("Perfecto, entraría al grupo de 6 a 12 años. El curso completo de 9 am a 2 pm…", at(8, 9, 1));
-  assert.deepEqual(s.rows().map((r) => r.kind), ["course_early_price"]);
-  // Eve of the deadline, 11:00: the early-price reminder.
+  assert.deepEqual(s.rows().map((r) => r.kind), ["course_same_day", "course_early_price", "course_last_call"]);
+  // Eve of the deadline, 11:00: the early-price reminder, free-form while the
+  // 24 h window is open (2026-12-08: a closed one goes to the template path,
+  // test/course-ventas-2026-12-08.test.ts) — the parent wrote again on the 13th.
+  s.raw.prepare(`UPDATE contacts SET last_inbound_at = ? WHERE phone = ?`).run(at(13, 12), PHONE);
   await withClock(at(14, 11), async () => {
     assert.equal(await processCourseFollowup(s.env, PHONE, "course_early_price", courseDeps(sent)), "sent");
   });

@@ -53,6 +53,7 @@ import {
 } from "../services/age-band.js";
 import { SLOTS } from "./slots.gen.js";
 import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
+import { cdmxIsoEpoch, skipClaimsForCourse } from "../services/course.js";
 import { findSlotClaimIssues, scheduleForCopy, withoutBoundaryClocks } from "./slot-claims.js";
 import { capacityClaim, comboClaimIssues } from "./fact-guards.js";
 import { INTERNAL_NOTE_ERROR, looksInternalNote } from "./followup-note.js";
@@ -628,6 +629,12 @@ export function createBrain(deps: BrainDeps): BrainPort {
     if (!text || isNoReplySentinel(text) || !needsClaimsCheck(text)) return result;
     const sw = await switches();
     if (!sw.claims) return result;
+    // A paid-course lead (services/course.ts): the course's dates and hours are
+    // not on the class grid, so the grid cannot judge them (Dec 5–8: "9 am a
+    // 2 pm" parked 39 replies, rewrote 63). A booking is still checked, and so
+    // is a reply that talks about a trial class.
+    const nowEpoch = cdmxIsoEpoch(ctx.nowCdmx);
+    if (result.action !== "book" && nowEpoch !== null && skipClaimsForCourse(ctx.campaign?.name, text, nowEpoch)) return result;
 
     const extractCap = deps.claimsExtractCapMs ?? EXTRACT_TIMEOUT_MS;
     const left = () => BOOKING_RETRY_TURN_BUDGET_MS - (Date.now() - startedAt);

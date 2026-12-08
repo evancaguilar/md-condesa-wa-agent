@@ -55,6 +55,7 @@ import { seedStudentKitTemplates } from "./template-seed-student.js";
 import { seedChainTemplates } from "./template-seed-chains.js";
 import { seedConfirmTemplates, seedCuestionarioTemplates } from "./template-seed-cuestionario.js";
 import { seedNivel0Templates } from "./template-seed-nivel0.js";
+import { seedCourseTemplates } from "./template-seed-course.js";
 import { runRedrive } from "./redrive.js";
 import { runMissedTurnRescue } from "./missed-turns.js";
 import { gcGoogleRefs } from "../routes/google-click.js";
@@ -174,6 +175,11 @@ export async function runCron(env: Env, _ports: Ports): Promise<void> {
   // (Marketing; the blast to the 6–12-month parents, src/cron/template-seed-nivel0.ts).
   await safe("seedNivel0Templates", () =>
     seedNivel0Templates(env, { postNote: (t) => cronDeps.slack.postNote(t, { kind: "template" }) }),
+  );
+  // One-shot submission of the paid-course templates (closed-window fallback
+  // of the course follow-ups; src/cron/template-seed-course.ts).
+  await safe("seedCourseTemplates", () =>
+    seedCourseTemplates(env, { postNote: (t) => cronDeps.slack.postNote(t, { kind: "template" }) }),
   );
 
   // One-shot post-switch delta (2026-10-06 D1 migration): DB_TARGET is the OLD

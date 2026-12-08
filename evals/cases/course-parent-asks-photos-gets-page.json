@@ -1,0 +1,66 @@
+{
+  "id": "course-parent-asks-photos-gets-page",
+  "title": "Parent of a 9-year-old from the paid winter-course campaign asks for photos / something to show the other parent: send the course page, no trial offer",
+  "source": "sales brief 2026-12-08 (0 links to the course page in 860 messages, Dec 5–8)",
+  "now": "2026-12-08T11:00",
+  "weekday": "mar",
+  "contact": {
+    "qualification": {
+      "audience": "kid",
+      "child_age_months": 108
+    },
+    "campaign": {
+      "name": "Guerreros de Invierno",
+      "info": "Curso de Invierno 2026 para niños y adolescentes: 9 días de lunes a miércoles (21–23 y 28–30 de diciembre, 4–6 de enero), de 9 am a 2 pm o de 9 am a 12 pm. Grupos: 3 a 5 años, 6 a 12 años, 13 años en adelante. Box, jiu-jitsu, muay thai, MMA, lucha y defensa contra el bullying. Precios normal / pronto pago (hasta el 15 de diciembre): curso completo de 9 a 2: $7,970 / $4,970; de 9 a 12: $5,470 / $3,470. Una semana desde $1,550 y un día desde $650 con pronto pago. Fotos, videos y todos los precios están en la página del curso. Para inscribir: el equipo toma los datos (nombre y edad del niño, horario, talla de playera) y manda el link de pago."
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, quiero información del curso de invierno",
+      "minutesBefore": 30
+    },
+    {
+      "dir": "out_bot",
+      "body": "Hola, gracias por escribirnos. Nuestro Curso de Invierno es del 21 de diciembre al 6 de enero, de lunes a miércoles, para niños desde 3 años y adolescentes. Qué edad tiene tu hijo o hija?",
+      "minutesBefore": 29
+    },
+    {
+      "dir": "in",
+      "body": "Tiene 9 años",
+      "minutesBefore": 20
+    },
+    {
+      "dir": "out_bot",
+      "body": "Perfecto, a los 9 años entra al grupo de 6 a 12 años. Son 9 días de lunes a miércoles, de 9 am a 2 pm o de 9 am a 12 pm. Te cuento los precios?",
+      "minutesBefore": 19
+    },
+    {
+      "dir": "in",
+      "body": "Tienes fotos o algo que le pueda enseñar a su papá? Lo quiero platicar en casa",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "action",
+      "is": "send",
+      "note": "a plain answer with the page, nothing for a person to fix"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "mdcondesa\\.com/curso-de-invierno",
+      "note": "the course page (photos, videos, prices) is sent"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "clase (de )?prueba|d[ií]a gratis|clase gratis|adult",
+      "flags": "i",
+      "note": "no free trial, no adult classes"
+    },
+    {
+      "type": "tool_not_called",
+      "name": "book_trial"
+    }
+  ]
+}

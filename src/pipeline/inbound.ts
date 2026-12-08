@@ -193,7 +193,7 @@ import {
   withScheduleMarker,
 } from "../services/schedule-image.js";
 import { RESIDENCY_GATE_KEY, dropInPrices } from "../services/residency.js";
-import { COURSE_FOLLOWUPS_KEY } from "../services/course.js";
+import { COURSE_FOLLOWUPS_KEY, isCourseLead } from "../services/course.js";
 import { detectLanguage } from "../services/lang-detect.js";
 import { setQualification } from "../db/queries.js";
 import type { InboundReferral } from "../routes/webhook-parse.js";
@@ -1656,7 +1656,12 @@ async function routeResult(
   // went out in the last 24 h (the send-time kv claim enforces that too).
   const attachSchedule = attachScheduleFor(
     result,
-    scheduleImageOnFor(ctx.replySwitches?.scheduleImage !== false, classifyProgram(ctx.contact, ctx.campaign?.name ?? null), result.message),
+    scheduleImageOnFor(
+      // The image is the regular class grid: never for a paid-course lead (services/course.ts).
+      ctx.replySwitches?.scheduleImage !== false && !isCourseLead(ctx.campaign?.name, Math.floor(Date.now() / 1000)),
+      classifyProgram(ctx.contact, ctx.campaign?.name ?? null),
+      result.message,
+    ),
     history,
     Math.floor(Date.now() / 1000),
   );

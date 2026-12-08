@@ -103,7 +103,7 @@ import {
 } from "../services/airtable.js";
 import { SILENT, policySkipNote, type LeadEngagement } from "./nudge-policy.js";
 import { gateStopKey, gateStopNoteText, type FollowupStopReason } from "./followup-gate.js";
-import { armCourseForPhone, processCourseFollowup } from "./course-followups.js";
+import { armCourseForPhone, processCourseFollowup, type CourseTemplateTick } from "./course-followups.js";
 import { engagementByPhone } from "../db/nudge-engagement.js";
 import {
   processNudge,
@@ -484,6 +484,8 @@ interface TickCtx {
   ceilingHits?: Map<string, number>;
   /** AI follow-ups this tick: the per-tick budget + outcome counts (one aggregated ops note). */
   ai?: AiFollowupTick;
+  /** Course templates this tick: the per-tick cap + one catalog read (cron/course-followups.ts). */
+  courseTemplates?: CourseTemplateTick;
 }
 
 /** Course follow-up stops ride the gate's per-tick counter (gateStopNoteText
@@ -543,6 +545,7 @@ export async function runDueFollowups(
     gateStops: new Map(),
     ceilingHits: new Map(),
     ai: newAiFollowupTick(),
+    courseTemplates: { sent: 0 },
   };
   for (const f of due) {
     // Claim BEFORE any send: an overlapping tick that read the same row loses
@@ -863,10 +866,13 @@ async function processOne(
       return;
     }
 
+    case "course_same_day":
     case "course_next_day":
-    case "course_early_price": {
+    case "course_early_price":
+    case "course_last_call": {
       // Paid-course follow-ups (services/course.ts, ./course-followups.ts):
-      // free-form only, every drip stop applies, quiet hours and the open-
+      // free-form first, an APPROVED course template when the window is closed
+      // (never same_day), every drip stop applies, quiet hours and the open-
       // question / staff-reply guards as for the drip.
       if (isQuietHour(nowSec())) {
         await rescheduleRow(env, f, next8am(nowSec()));
@@ -876,6 +882,8 @@ async function processOne(
       const res = await processCourseFollowup(env, f.phone, f.kind, {
         sendText,
         isWindowClosed: (err) => err instanceof WindowClosedError,
+        sendTemplate,
+        ...(tick ? { templateTick: (tick.courseTemplates ??= { sent: 0 }) } : {}),
         loadState: loadFollowupState,
         pendingApproval: hasPendingApproval,
         onBuyIntent: async (_e, phone) => {
