@@ -130,7 +130,14 @@ async function slackCall(
     },
     body: JSON.stringify(body),
   });
-  const data = (await res.json()) as SlackResponse;
+  // A non-JSON body is an edge/proxy error page, not Slack's answer: name
+  // Slack in the error rather than throwing a bare SyntaxError.
+  let data: SlackResponse;
+  try {
+    data = (await res.json()) as SlackResponse;
+  } catch {
+    throw new Error(`slack ${method} failed: HTTP ${res.status} (non-JSON response body)`);
+  }
   if (!data.ok) {
     throw new Error(`slack ${method} failed: ${data.error ?? res.status}`);
   }

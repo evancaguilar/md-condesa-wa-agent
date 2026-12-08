@@ -43,6 +43,20 @@ function graphUrl(env: Env, path: string): string {
   return `https://graph.facebook.com/${GRAPH_VERSION}/${env.WA_PHONE_NUMBER_ID}/${path}`;
 }
 
+/**
+ * Parse a Graph response body. A body that is not JSON is an edge/proxy error
+ * page ("error code: 522"), not Meta's answer: throw it under the caller's own
+ * label and status so the outage alarm names the right service, instead of a
+ * bare SyntaxError that could have come from any fetch in the turn.
+ */
+async function jsonOrLabel<T>(res: Response, label: string): Promise<T> {
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new Error(`${label} (${res.status}): non-JSON response body`);
+  }
+}
+
 async function post(env: Env, body: unknown): Promise<string> {
   const res = await fetch(graphUrl(env, "messages"), {
     method: "POST",
@@ -52,7 +66,7 @@ async function post(env: Env, body: unknown): Promise<string> {
     },
     body: JSON.stringify(body),
   });
-  const data = (await res.json()) as WaSendResponse;
+  const data = await jsonOrLabel<WaSendResponse>(res, "WA send failed");
   if (!res.ok || data.error || !data.messages?.[0]?.id) {
     // The Graph error code rides in brackets so callers can classify without
     // parsing Meta's prose (blast drain: template vs. recipient vs. transient).
@@ -253,7 +267,7 @@ export async function uploadMedia(
     headers: { Authorization: `Bearer ${env.WA_ACCESS_TOKEN}` },
     body: form,
   });
-  const data = (await res.json()) as { id?: string; error?: { message?: string } };
+  const data = await jsonOrLabel<{ id?: string; error?: { message?: string } }>(res, "WA media upload failed");
   if (!res.ok || !data.id) {
     throw new Error(
       `WA media upload failed (${res.status}): ${data.error?.message ?? "no id returned"}`,

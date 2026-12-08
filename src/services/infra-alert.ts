@@ -18,7 +18,7 @@
 // goes out while the DB is down (a handful of isolates ⇒ a handful of notes,
 // never a flood). Pure: D1 and Slack arrive as injected functions.
 
-export type InfraKind = "d1_overloaded" | "d1_error" | "anthropic" | "meta_api" | "wa_auth";
+export type InfraKind = "d1_overloaded" | "d1_error" | "anthropic" | "meta_api" | "wa_auth" | "upstream_network";
 
 export interface InfraClassification {
   kind: InfraKind;
@@ -83,11 +83,26 @@ export function classifyInfraError(err: unknown): InfraClassification | null {
         "y actualiza el secreto WA_ACCESS_TOKEN en Cloudflare (Workers → md-condesa-wa-agent → Settings → Variables).",
     };
   }
-  if (/WA send failed \((5\d\d|429)\)|error code: 5\d\d|graph\.facebook\.com.*(5\d\d|ECONN)/i.test(text)) {
+  if (/WA (send|media upload) failed \((5\d\d|429)\)|graph\.facebook\.com.*(5\d\d|ECONN)/i.test(text)) {
     return {
       kind: "meta_api",
       detail,
       hint: "Meta Cloud API con errores 5xx/429 — suele ser de Meta; si dura >30 min revisa WhatsApp Manager → Estado.",
+    };
+  }
+  // A bare "error code: 52x" is Cloudflare's own body for an outbound call
+  // that never reached its destination. It does not say WHICH service
+  // (2026-12-08: one such blip after the reply had gone out was announced as
+  // "Meta está fallando — el bot NO está procesando mensajes"). WhatsApp and
+  // Slack calls now label their own failures; anything still unlabeled is
+  // reported as what it is.
+  if (/error code: 5\d\d/i.test(text)) {
+    return {
+      kind: "upstream_network",
+      detail,
+      hint:
+        "Error de red de Cloudflare al llamar a un servicio externo (el error no dice cuál). Uno aislado no requiere acción. " +
+        "Si se repite cada 15 min: Cloudflare → Workers → md-condesa-wa-agent → Logs, y revisa Chats → No leídos.",
     };
   }
   return null;
@@ -156,12 +171,15 @@ export function formatInfraAlert(
     anthropic: "El cerebro (Anthropic) está fallando",
     meta_api: "La API de WhatsApp (Meta) está fallando",
     wa_auth: "El token de WhatsApp (Meta) no es válido",
+    upstream_network: "Una llamada a un servicio externo falló (red)",
   };
   // A failing dashboard request proves the panel is failing, not that leads
   // are being dropped: the webhook/cron scopes report that themselves.
   const effect =
     c.kind === "wa_auth"
       ? "el bot NO puede enviar mensajes"
+      : c.kind === "upstream_network"
+        ? "falló un paso de un turno; el bot sigue activo"
       : scope === "admin"
         ? "el panel está fallando; el bot puede verse afectado"
         : "el bot NO está procesando mensajes";

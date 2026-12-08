@@ -291,3 +291,22 @@ test("report: wa_auth alarm names the token and how to rotate it", async () => {
     "meta_api",
   );
 });
+
+test("classify: a bare edge 52x is not blamed on Meta; a labeled WhatsApp 52x is", async () => {
+  // 2026-12-08: this exact error, raised after the reply had already gone out,
+  // paged "La API de WhatsApp (Meta) está fallando — el bot NO está procesando".
+  const bare = new SyntaxError(`Unexpected token 'e', "error code: 522 " is not valid JSON`);
+  assert.equal(classifyInfraError(bare)?.kind, "upstream_network");
+  assert.equal(classifyInfraError(new Error("WA send failed (522): non-JSON response body"))?.kind, "meta_api");
+  assert.equal(classifyInfraError(new Error("WA media upload failed (502): non-JSON response body"))?.kind, "meta_api");
+  // Slack being unreachable cannot be announced through Slack: not an alarm.
+  assert.equal(classifyInfraError(new Error("slack chat.postMessage failed: HTTP 522 (non-JSON response body)")), null);
+
+  resetInfraAlertMemoryForTests();
+  const posts: string[] = [];
+  const deps = { postNote: async (t: string) => void posts.push(t), kvClaim: async () => true };
+  assert.equal(await reportInfraError(deps, "turn runner", bare, 20000), "upstream_network");
+  const first = posts[0]!.split("\n")[0]!;
+  assert.doesNotMatch(first, /Meta|NO está procesando/);
+  assert.match(first, /el bot sigue activo/);
+});

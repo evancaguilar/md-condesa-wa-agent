@@ -2,6 +2,13 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-08** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
+### 2026-12-08: Outage alarm no longer blames Meta for an unlabeled 52x — pushed to main 2026-12-08
+
+Why: at 15:17 one outbound call after a reply had gone out returned Cloudflare's "error code: 522"; the alarm announced «La API de WhatsApp (Meta) está fallando — el bot NO está procesando mensajes». The bot was healthy.
+
+- `services/wa.ts` (send, media upload) and `services/slack.ts` throw under their own label and status when the body is not JSON, so a real Meta 5xx still classifies as `meta_api`.
+- `services/infra-alert.ts`: a bare `error code: 5xx` is the new kind `upstream_network` — «Una llamada a un servicio externo falló (red) — falló un paso de un turno; el bot sigue activo». Slack being unreachable is not an alarm.
+- Test: `test/infra-alert.test.ts` (the exact 2026-12-08 error).
 ### 2026-12-08: seminar chats (Yazmin Jauregui, Jan 7) — branch `claude/seminario-jauregui` (NOT merged, NOT deployed; waiting on Evan)
 
 The seminar page (mdcondesa.com/jauregui/) prefills «Hola, quiero mi lugar para el seminario con Yazmin Jáuregui (JAUREGUI)». Those chats have no campaign, so the brain knew nothing about the seminar and handled the person as a free-trial lead.
