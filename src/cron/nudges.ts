@@ -88,7 +88,7 @@ import { isDeclined } from "../services/decline-stop.js";
 import { chatStop, type ChatStop } from "../pipeline/handoff.js";
 import { getHandoffMarker } from "../services/handoff-hold.js";
 import { COURSE_KINDS } from "../services/course.js";
-import { armCourseFollowups, courseFollowupsOn, courseTrackFor } from "./course-followups.js";
+import { armCourseFollowups, courseFollowupsOn, courseTrackFor, loadCoursePaid } from "./course-followups.js";
 import type { FollowupWrite } from "../types.js";
 import { cdmxHintContext } from "./time.js";
 import {
@@ -593,7 +593,9 @@ export async function loadFollowupState(env: Env, contact: Contact | null, now: 
   const declined = await isDeclined(env.DB, phone);
   const bookingLive = await hasScheduledFollowupOfKind(env.DB, phone, BOOKING_KINDS);
   const h = bookingLive || declined ? { bookedBefore: false, attended: false } : await bookingHistory(env, phone);
-  return { contact, now, declined, bookingLive, attended: h.attended, bookedBefore: h.bookedBefore };
+  // The site's paid signal (services/course.ts): one kv read, [] on failure / switch off.
+  const coursePaid = (await loadCoursePaid(env, phone, now)).length > 0;
+  return { contact, now, declined, bookingLive, attended: h.attended, bookedBefore: h.bookedBefore, ...(coursePaid ? { coursePaid } : {}) };
 }
 
 /**

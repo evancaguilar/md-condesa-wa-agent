@@ -97,3 +97,48 @@ When the page charges online (`mpPublicKey` set in the site's `config.js` and `p
 - Parents can stay or drop off and pick up, either is fine.
 - The day has one 30-minute food break and a second, shorter free-time break.
 - Teens: 13 años en adelante. They train with the adults; a 13 or 14 year old who prefers the kids group can join it.
+
+## 5. Paid signal from the site
+
+Added 2026-12-08 (branch `feat/course-paid-webhook`, NOT merged, NOT deployed). The page charges online; this tells the bot a family paid so it stops chasing them.
+
+**Secret (set on BOTH sides, same value):** `COURSE_PAID_SECRET` — Worker secret on `md-condesa-wa-agent` (Cloudflare → Workers → Settings → Variables and Secrets → type Secret) and Pages secret on `md-condesa-site`. A long random string (for example `openssl rand -hex 32`). Until it is set on the Worker, the route answers 503 to every call.
+
+**Request** (server to server, from the site's Pages Function, never from the browser):
+
+```
+POST https://md-condesa-wa-agent.evancaguilar.workers.dev/api/course/paid
+Authorization: Bearer <COURSE_PAID_SECRET>
+Content-Type: application/json
+
+{
+  "phone": "5512345678",                       // required: the parent's WhatsApp as typed (10 digits, +52…, 521…); 10–15 digits
+  "courseKey": "invierno-2026",                // required: client.mjs → courses[].key
+  "paymentId": "123456789",                    // required: Mercado Pago payment id (string or integer; [A-Za-z0-9_-], ≤ 64)
+  "amount": 4970,                              // optional: number > 0 (MXN, what was charged)
+  "option": "Curso completo 9 am – 2 pm",      // optional: string ≤ 120 (plan + schedule label)
+  "children": 1,                               // optional: integer 1–20 (an array is accepted; only its length is used)
+  "payerName": "…"                             // optional: string ≤ 80 (validated, not stored or shown)
+}
+```
+
+Unknown fields are ignored; a known field with the wrong type is a 400. Body ≤ 8 KB. Send only APPROVED payments.
+
+**Responses** (JSON):
+
+| Status | Body | Site should |
+|---|---|---|
+| 200 | `{"ok":true,"duplicate":false,"applied":true,"contact":true\|false,"cancelled":N}` | done |
+| 200 | `{"ok":true,"duplicate":false,"applied":false,...}` | done (switch `course_paid_signal` is off: marker stored, nothing else) |
+| 200 | `{"ok":true,"duplicate":true}` | done (this `paymentId` was already applied) |
+| 400 | `{"ok":false,"error":"bad_json"\|"bad_body"\|"phone"\|"courseKey"\|"paymentId"\|"amount"\|"option"\|"children"\|"payerName"}` | do not retry; log it (a bug on our side) |
+| 401 | `{"ok":false,"error":"unauthorized"}` | do not retry; the secrets differ |
+| 405 / 413 | `method_not_allowed` / `too_large` | do not retry |
+| 503 | `{"ok":false,"error":"not_configured"}` | retry later (secret not set on the Worker yet) |
+| 500 | `{"ok":false,"error":"server"}` | retry (nothing was stored) |
+
+**Retry guidance.** The call is idempotent on `paymentId`, so retrying (or calling from both `/api/invierno/pagar` and `/api/invierno/webhook` for the same payment) is safe: the second call answers `duplicate:true` and does nothing. Never block or fail the family's checkout on this call: run it in `waitUntil` after the payment is approved, with a 5 s timeout, and retry on network errors / 5xx / 503 up to 3 times (1 s, 5 s, 30 s). The Mercado Pago webhook is the natural safety net: calling it there too (after the existing `saveSignup`) covers a failed call from `/pagar`.
+
+**What the bot does.** Matches the phone to an existing chat (exact 521 / 52 shapes, then last 10 digits); stores kv `course_paid:<courseKey>:<phone>`; cancels the phone's scheduled course steps and free-trial drip nudges; posts ONE line to #wa-leads (last 4 digits, option, amount; never the name). From then on, while the course runs: no course step or drip nudge is armed or sent (stop `course_paid`), and the brain's `<curso>` block says the family already paid (logistics only; payment, invoices, changes, another child → a person). An unknown phone still gets the marker and the note; no contact is created and nothing is sent to the parent. `contacts.status` is not changed.
+
+**Today (site `origin/main`)** nothing calls the bot: `functions/api/invierno/pagar.js` `onRequestPost` charges (`createPayment`), saves the Airtable rows (`saveSignup`) and posts to `INVIERNO_SLACK_WEBHOOK` (`notifySlack`); `functions/api/invierno/webhook.js` re-reads the payment and re-saves on a missed write. Both have the parent's phone at that point (`order.parent.phone`, from the form, normalized by `normPhone` in `functions/_lib/agendar.js` to 10 digits or `+<digits>`; the webhook unpacks it from the payment's `metadata.invierno`). The site change is one helper, called in both places with `{ phone: order.parent.phone, courseKey: "invierno-2026", paymentId: String(p.id), amount: p.transaction_amount, option: describe(order), children: order.kids.length }`.

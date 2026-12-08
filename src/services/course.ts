@@ -214,6 +214,8 @@ export function courseExit(
 export interface CourseTrack {
   course: CourseConfig;
   ageMonths: number | null;
+  /** The family already paid this course (the site's paid signal, kv `course_paid:<key>:<phone>`). */
+  paid?: CoursePaidMarker | null;
 }
 
 /**
@@ -228,9 +230,24 @@ export function courseTrack(input: {
   /** kv `course_followups` (missing = on). */
   enabled?: boolean;
   courses?: readonly CourseConfig[];
+  /**
+   * Paid-signal markers of this phone (kv `course_paid:<key>:<phone>`, read
+   * only while the `course_paid_signal` switch is on). A paid family is on the
+   * track of the course it paid for while that course runs, whatever the
+   * campaign, the chat exits or the `course_followups` switch say: nothing
+   * chases it, and the brain is told it already paid.
+   */
+  paid?: readonly CoursePaidMarker[];
 }): CourseTrack | null {
+  const courses = input.courses ?? shippedCourses();
+  for (const m of input.paid ?? []) {
+    const c = courses.find((x) => x.key === m.courseKey);
+    if (c && courseLive(c, input.now)) {
+      return { course: c, ageMonths: courseChildAgeMonths(input.contact, input.recent), paid: m };
+    }
+  }
   if (input.enabled === false) return null;
-  const course = activeCourseFor(input.campaignName, input.now, input.courses ?? shippedCourses());
+  const course = activeCourseFor(input.campaignName, input.now, courses);
   if (!course) return null;
   if (courseExit(input.contact, input.recent, course)) return null;
   return { course, ageMonths: courseChildAgeMonths(input.contact, input.recent) };
@@ -445,8 +462,11 @@ export function courseFollowupPlan(input: {
   sent: readonly string[];
   /** The lead's phone (the per-phone offset of the dated rows). */
   phone?: string;
+  /** The family already paid (CourseTrack.paid): nothing is armed. */
+  paid?: boolean;
 }): CourseRow[] {
   const { course, now } = input;
+  if (input.paid) return [];
   const end = endOfCdmxDay(course.endsOn);
   const has = (k: CourseKind) => input.sent.includes(k);
   const rows: CourseRow[] = [];
@@ -476,7 +496,9 @@ export type CourseStopReason =
   | "already_said"
   | "link_sent"
   | "started"
-  | "no_copy";
+  | "no_copy"
+  /** The site said this family paid (labelled `course_paid` in cron/followup-gate.ts). */
+  | "paid";
 
 export type CourseSendVerdict =
   | { act: "send"; text: string }
@@ -508,6 +530,7 @@ export function courseSendDecision(input: {
 }): CourseSendVerdict {
   const { track, now } = input;
   if (!track) return { act: "stop", reason: "off_track" };
+  if (track.paid) return { act: "stop", reason: "paid" };
   const tooSoon = input.lastCourseSendTs !== null && now - input.lastCourseSendTs < COURSE_MIN_GAP_SECONDS;
   const liveChat = input.lastInbound !== null && now - input.lastInbound < COURSE_LIVE_CHAT_SECONDS;
   if (input.kind === "course_same_day") {
@@ -699,6 +722,7 @@ export function cdmxIsoEpoch(iso: string | null | undefined): number | null {
  * months and how a sign-up closes (a person, or the page when it can charge).
  */
 export function courseContextLines(track: CourseTrack): string[] {
+  if (track.paid) return coursePaidContextLines(track.course, track.paid);
   const c = track.course;
   const years = Math.round(c.minAgeMonths / 12);
   const lines = [
@@ -732,4 +756,211 @@ export function courseContextLines(track: CourseTrack): string[] {
   );
   lines.push("</curso>");
   return lines;
+}
+
+// ---- the site's paid signal (2026-12-08) --------------------------------------------
+//
+// The course page charges online (Mercado Pago). Before this, the bot never
+// learnt a family had paid, so a parent who paid could still get «¿Te aparto
+// su lugar?». The site now calls POST /api/course/paid (routes/course-paid.ts)
+// once the payment is approved; the bot stores a per-phone marker and from then
+// on: no course follow-up is armed or sent (stop `course_paid`), no free-trial
+// drip either, and the brain's <curso> block says the family already paid.
+// kv switch `course_paid_signal` (missing = on, "0" = off: markers are still
+// stored, but nothing reads them and nothing is cancelled).
+
+/** kv kill switch of the paid signal. */
+export const COURSE_PAID_SIGNAL_KEY = "course_paid_signal";
+
+/** The durable "this phone paid course <key>" marker (kv JSON). */
+export interface CoursePaidMarker {
+  courseKey: string;
+  /** Latest payment id the site sent. */
+  paymentId: string;
+  /** First paid signal (epoch s). */
+  paidAt: number;
+  /** Payments received for this course and phone (a second child paid apart ⇒ 2). */
+  payments: number;
+  amount?: number;
+  option?: string;
+  children?: number;
+}
+
+/** kv key of the marker (phone = contacts.phone shape). */
+export function coursePaidKvKey(courseKey: string, phone: string): string {
+  return `course_paid:${courseKey}:${phone}`;
+}
+
+/** kv key of the idempotency claim: one per payment id, whatever the phone. */
+export function coursePaymentKvKey(paymentId: string): string {
+  return `course_payment:${paymentId}`;
+}
+
+/** Pure. The marker kv keys to read for a phone: one per course still running. */
+export function coursePaidKeysFor(
+  phone: string,
+  now: number,
+  courses: readonly CourseConfig[] = shippedCourses(),
+): string[] {
+  return courses.filter((c) => courseLive(c, now)).map((c) => coursePaidKvKey(c.key, phone));
+}
+
+/** Pure. kv JSON → marker (garbage ⇒ null). */
+export function parseCoursePaidMarker(raw: string | null | undefined): CoursePaidMarker | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Partial<CoursePaidMarker>;
+    if (!v || typeof v.courseKey !== "string" || typeof v.paymentId !== "string" || typeof v.paidAt !== "number") return null;
+    const out: CoursePaidMarker = {
+      courseKey: v.courseKey,
+      paymentId: v.paymentId,
+      paidAt: v.paidAt,
+      payments: typeof v.payments === "number" && v.payments > 0 ? v.payments : 1,
+    };
+    if (typeof v.amount === "number") out.amount = v.amount;
+    if (typeof v.option === "string") out.option = v.option;
+    if (typeof v.children === "number") out.children = v.children;
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** A validated body of POST /api/course/paid. */
+export interface CoursePaidInput {
+  /** As the site sent it, digits only. */
+  phoneDigits: string;
+  courseKey: string;
+  paymentId: string;
+  amount?: number;
+  option?: string;
+  children?: number;
+  payerName?: string;
+}
+
+export type CoursePaidParse = { ok: true; value: CoursePaidInput } | { ok: false; error: string };
+
+/** Free text from the site: control chars out, spaces folded, only safe characters, capped. */
+export function cleanSiteLabel(v: unknown, max: number): string {
+  if (typeof v !== "string") return "";
+  return v
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/[^\p{L}\p{N} .,:;()+\-–—/·#%$]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+}
+
+/**
+ * Pure. Strict validation of the site's JSON body. Required: phone (10–15
+ * digits after stripping +, spaces, dashes), courseKey (a configured course),
+ * paymentId (1–64 of [A-Za-z0-9_-], a number is accepted). Optional, rejected
+ * when present with the wrong type: amount (number > 0, ≤ 1,000,000), option
+ * (string ≤ 120), children (integer 1–20, or an array whose length is taken),
+ * payerName (string ≤ 80). Unknown fields are ignored.
+ */
+export function parseCoursePaidBody(
+  body: unknown,
+  courses: readonly CourseConfig[] = shippedCourses(),
+): CoursePaidParse {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "bad_body" };
+  const b = body as Record<string, unknown>;
+  const rawPhone = typeof b.phone === "string" ? b.phone : typeof b.phone === "number" ? String(b.phone) : "";
+  if (!/^[+\d\s().-]{10,24}$/.test(rawPhone.trim())) return { ok: false, error: "phone" };
+  const phoneDigits = rawPhone.replace(/\D/g, "");
+  if (phoneDigits.length < 10 || phoneDigits.length > 15) return { ok: false, error: "phone" };
+  const courseKey = typeof b.courseKey === "string" ? b.courseKey.trim() : "";
+  if (!courseKey || !courses.some((c) => c.key === courseKey)) return { ok: false, error: "courseKey" };
+  const pid =
+    typeof b.paymentId === "string" ? b.paymentId.trim() : typeof b.paymentId === "number" && Number.isInteger(b.paymentId) ? String(b.paymentId) : "";
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(pid)) return { ok: false, error: "paymentId" };
+  const out: CoursePaidInput = { phoneDigits, courseKey, paymentId: pid };
+  if (b.amount !== undefined && b.amount !== null) {
+    if (typeof b.amount !== "number" || !Number.isFinite(b.amount) || b.amount <= 0 || b.amount > 1_000_000) {
+      return { ok: false, error: "amount" };
+    }
+    out.amount = Math.round(b.amount * 100) / 100;
+  }
+  if (b.option !== undefined && b.option !== null) {
+    if (typeof b.option !== "string" || b.option.length > 120) return { ok: false, error: "option" };
+    const o = cleanSiteLabel(b.option, 120);
+    if (o) out.option = o;
+  }
+  if (b.children !== undefined && b.children !== null) {
+    const n = Array.isArray(b.children) ? b.children.length : b.children;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > 20) return { ok: false, error: "children" };
+    out.children = n;
+  }
+  if (b.payerName !== undefined && b.payerName !== null) {
+    if (typeof b.payerName !== "string" || b.payerName.length > 80) return { ok: false, error: "payerName" };
+    const p = cleanSiteLabel(b.payerName, 80);
+    if (p) out.payerName = p;
+  }
+  return { ok: true, value: out };
+}
+
+/** Pure. The marker after this payment (a repeat id is filtered out earlier by the claim). */
+export function mergeCoursePaidMarker(prev: CoursePaidMarker | null, input: CoursePaidInput, now: number): CoursePaidMarker {
+  const m: CoursePaidMarker = {
+    courseKey: input.courseKey,
+    paymentId: input.paymentId,
+    paidAt: prev?.paidAt ?? now,
+    payments: (prev?.payments ?? 0) + 1,
+  };
+  const amount = input.amount ?? prev?.amount;
+  const option = input.option ?? prev?.option;
+  const children = input.children ?? prev?.children;
+  if (amount !== undefined) m.amount = amount;
+  if (option !== undefined) m.option = option;
+  if (children !== undefined) m.children = children;
+  return m;
+}
+
+function money(n: number): string {
+  return `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+}
+
+/**
+ * Pure. The one #wa-leads line for a paid signal: last 4 digits only (no
+ * name), option and amount when the site sent them, whether the bot knows the
+ * chat, and how many follow-ups were stopped.
+ */
+export function coursePaidNote(input: {
+  course: CourseConfig;
+  phone: string;
+  option?: string;
+  amount?: number;
+  children?: number;
+  contactFound: boolean;
+  cancelled: number;
+}): string {
+  const tail = input.phone.replace(/\D/g, "").slice(-4);
+  const parts = [input.option, input.children ? `${input.children} ${input.children === 1 ? "niño" : "niños"}` : "", input.amount !== undefined ? money(input.amount) : ""].filter(Boolean);
+  const detail = parts.length ? ` — ${parts.join(" · ")}` : "";
+  const chat = input.contactFound
+    ? input.cancelled > 0
+      ? ` Se detuvieron ${input.cancelled} seguimiento(s) automático(s); el bot ya no le vende el curso.`
+      : " El bot ya no le manda seguimientos ni le vende el curso."
+    : " Ese número no tiene chat con el bot (pagó desde la página).";
+  return `💳 Una familia pagó el ${input.course.name} en la página (WhatsApp …${tail})${detail}.${chat}`;
+}
+
+/**
+ * Pure. The <curso> block for a family that already paid: answer logistics
+ * from the course info, never sell, never ask for a payment again; anything
+ * about money or changes goes to a person.
+ */
+export function coursePaidContextLines(c: CourseConfig, m: CoursePaidMarker): string[] {
+  const what = [m.option ? `opción: ${cleanSiteLabel(m.option, 120)}` : "", m.children ? `${m.children} ${m.children === 1 ? "niño" : "niños"}` : ""]
+    .filter(Boolean)
+    .join("; ");
+  return [
+    "<curso>",
+    `Esta familia YA PAGÓ el ${c.name} en la página${what ? ` (${what})` : ""}. Ya está inscrita: no es un lead por vender.`,
+    "- No le vendas el curso: no le mandes precios, la página para apartar ni links de pago, no le preguntes si quiere apartar y nunca le pidas que pague otra vez.",
+    "- Contesta lo práctico (fechas, horario, qué traer, dónde es, cómo llegar) solo con datos de <campaign_info> o de tu información. Si no lo tienes, dile que alguien del equipo le confirma; no lo inventes.",
+    `- Si pregunta por su pago, factura, un cambio de fechas u horario, inscribir a otro hijo, o un reembolso: dile que alguien del equipo le escribe y pon escalation_reason "curso pagado: <tema>".`,
+    "- No ofrezcas clase de prueba, día gratis ni clases de adultos, salvo que lo pida.",
+    "</curso>",
+  ];
 }

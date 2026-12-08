@@ -96,6 +96,7 @@ const TABLE: { reason: string; i: Partial<FollowupGateInput> }[] = [
   { reason: "opted_out", i: { contact: contact({ status: "opted_out" }) } },
   { reason: "not_lead", i: { contact: contact({ status: "student" }) } },
   { reason: "human_override", i: { contact: contact({ human_override_until: at(20) }) } },
+  { reason: "course_paid", i: { coursePaid: true } },
   { reason: "declined", i: { declined: true } },
   { reason: "visitor", i: { contact: contact({ qualification: JSON.stringify({ residency: "visitor" }) }) } },
   { reason: "booking_live", i: { bookingLive: true } },

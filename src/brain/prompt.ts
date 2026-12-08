@@ -846,16 +846,21 @@ export function scheduleImageLines(
  * adult and free-trial classes. [] when the switch is off or off the track.
  */
 export function courseLines(
-  ctx: Pick<ConvoContext, "contact" | "campaign" | "history" | "nowCdmx" | "courseGate">,
+  ctx: Pick<ConvoContext, "contact" | "campaign" | "history" | "nowCdmx" | "courseGate" | "coursePaid">,
 ): string[] {
-  if (ctx.courseGate === false || !ctx.campaign) return [];
+  // A family that paid on the course page (the site's paid signal) gets the
+  // paid block whatever the campaign or the course_followups switch say.
+  const paid = ctx.coursePaid ?? [];
+  if ((ctx.courseGate === false || !ctx.campaign) && !paid.length) return [];
   const now = cdmxIsoToEpoch(ctx.nowCdmx);
   if (now === null) return [];
   const track = courseTrack({
     contact: ctx.contact,
-    campaignName: ctx.campaign.name,
+    campaignName: ctx.campaign?.name ?? null,
     recent: ctx.history,
     now,
+    paid,
+    ...(ctx.courseGate === false ? { enabled: false } : {}),
   });
   return track ? courseContextLines(track) : [];
 }

@@ -62,6 +62,8 @@ export const FOLLOWUP_STOP_REASONS = [
   "opted_out",
   "not_lead",
   "human_override",
+  // the site said this family paid the course (services/course.ts paid signal)
+  "course_paid",
   "declined",
   "visitor",
   // booking history
@@ -96,6 +98,7 @@ export const STOP_LABEL: Readonly<Record<FollowupStopReason, string>> = {
   opted_out: "baja",
   not_lead: "ya no es lead",
   human_override: "control humano",
+  course_paid: "curso: la familia ya pagó en la página",
   declined: "dijo que no",
   visitor: "visitante (sin día gratis)",
   booking_live: "clase agendada",
@@ -171,6 +174,8 @@ export interface FollowupState {
   attended: boolean;
   /** Booking marker or booking-kind row in the last 60 days (nudges.hasBookingHistory). */
   bookedBefore: boolean;
+  /** The site's paid signal for a running course (kv `course_paid:<key>:<phone>`, switch on). */
+  coursePaid?: boolean;
 }
 
 export interface FollowupGateInput extends FollowupState {
@@ -218,6 +223,8 @@ export function gateState(s: FollowupState): FollowupStop | null {
   if (c.status === "opted_out") return stop("opted_out");
   if (c.status !== "lead") return stop("not_lead");
   if (c.human_override_until && c.human_override_until > s.now) return stop("human_override");
+  // Paid the course on the site: nothing chases this family (no course step, no drip).
+  if (s.coursePaid) return stop("course_paid");
   if (s.declined) return stop("declined");
   // The drip invites to a FREE trial; a visitor has none (services/residency.ts).
   if (parseQualification(c).residency === "visitor") return stop("visitor");

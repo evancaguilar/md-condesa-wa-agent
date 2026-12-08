@@ -117,6 +117,11 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     off: "Los seguimientos del curso vuelven a ser solo texto libre: si la ventana de 24 h está cerrada, el seguimiento se cancela en lugar de mandar la plantilla aprobada.",
   },
   {
+    key: "course_paid_signal",
+    label: "Curso de Invierno: aviso de pago de la página",
+    off: "El bot guarda el aviso de pago de la página pero no lo usa: puede seguir mandando seguimientos del curso a familias que ya pagaron, no le avisa al equipo y no sabe en el chat que ya pagaron.",
+  },
+  {
     key: "schedule_image_enabled",
     label: "Imagen del horario",
     off: "El bot deja de mandar la imagen del horario aunque el lead la pida; solo sale el texto.",

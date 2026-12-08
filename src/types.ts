@@ -1,6 +1,8 @@
 // Shared contract for all workstreams (A–E). B/C/D implement against the
 // port interfaces at the bottom; do not add runtime logic here.
 
+import type { CoursePaidMarker } from "./services/course.js";
+
 /**
  * Minimal Workers AI binding surface. The pinned @cloudflare/workers-types does
  * not ship an `Ai` type, so we declare just the `run` method the media/whisper
@@ -89,6 +91,10 @@ export interface Env {
   RETO_LOGIN_URL?: string;
   /** Secret shared with md-condesa-site (Pages secret of the same name). */
   RETO_BOT_SECRET?: string;
+  /** Bearer secret of POST /api/course/paid (the course page's paid signal,
+   *  routes/course-paid.ts; same-name Pages secret on md-condesa-site). Unset ⇒
+   *  that route answers 503 to every call. */
+  COURSE_PAID_SECRET?: string;
   /** Pre-trial questionnaire (docs/cuestionario.md). HMAC key for the
    *  `?t=` tokens in mdcondesa.com/cuestionario/ links. Secret. Unset ⇒ the
    *  /api/cuestionario routes answer 503 and nothing is ever sent. */
@@ -498,6 +504,11 @@ export interface ConvoContext {
    *  a parent from a course campaign is told to sell the course, never a free
    *  trial or adult class unless they ask. false ⇒ no block. */
   courseGate?: boolean;
+  /** The site's paid signal for this phone (services/course.ts, kv
+   *  `course_paid:<key>:<phone>`; [] / absent when the `course_paid_signal`
+   *  switch is off). Non-empty ⇒ the <curso> block says the family already
+   *  paid: logistics only, never sell or ask for a payment again. */
+  coursePaid?: readonly CoursePaidMarker[];
 }
 
 /** See ConvoContext.replySwitches. */

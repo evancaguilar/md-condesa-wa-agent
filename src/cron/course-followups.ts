@@ -17,25 +17,33 @@
 //   kv switch `course_templates` (missing = on, "0" = off).
 // Quiet hours, the open-question / staff-reply guards and the per-lead send
 // ceiling are applied by cron/followups.ts processOne, as for every chasing kind.
+// recordCoursePaid (2026-12-08): the course page's paid signal (POST
+//   /api/course/paid, routes/course-paid.ts) — kv marker per phone, the
+//   phone's course steps + drip nudges cancelled, one #wa-leads line; the
+//   marker then stops every chaser (stop `course_paid`) and changes <curso>.
 
 import type { Contact, Env } from "../types.js";
 import {
   cancelFollowupsByKinds,
   getCampaign,
+  resolveContactPhone,
   sentFollowupKinds,
 } from "../db/queries-admin.js";
 import {
   getContact,
   kvDecrement,
+  kvDelete,
   kvGet,
   kvIncrementIfBelow,
   kvSet,
+  kvSetIfAbsent,
   recentMessages,
   scheduleOrReviveFollowup,
 } from "../db/queries.js";
 import {
   COURSE_FOLLOWUPS_KEY,
   COURSE_KINDS,
+  COURSE_PAID_SIGNAL_KEY,
   COURSE_TEMPLATES_KEY,
   COURSE_TEMPLATES_PER_DAY,
   courseClosedWindowVerdict,
@@ -48,9 +56,20 @@ import {
   courseTrack,
   nextCdmx9am,
   parseSentTemplates,
+  coursePaidKeysFor,
+  coursePaidKvKey,
+  coursePaidNote,
+  coursePaymentKvKey,
+  mergeCoursePaidMarker,
+  parseCoursePaidMarker,
   type CourseKind,
+  type CoursePaidInput,
+  type CoursePaidMarker,
   type CourseTrack,
 } from "../services/course.js";
+import type { CourseConfig } from "../client-config.js";
+import { CLIENT } from "../client.gen.js";
+import { normalizeMxPhone } from "../services/airtable.js";
 import { fetchTemplateCatalog, findTemplate, type TemplateCatalog } from "../services/blast-templates.js";
 import { isTemplateMissingError } from "../services/template-params.js";
 import { chatStop } from "../pipeline/handoff.js";
@@ -67,7 +86,7 @@ import {
 } from "./followup-gate.js";
 import { hasBuyIntent } from "./nudge-signals.js";
 import { greetingName } from "./display-name.js";
-import { parseQualification } from "./nudge-copy.js";
+import { ALL_NUDGE_KINDS, parseQualification } from "./nudge-copy.js";
 import { shiftOutOfQuiet } from "./quiet.js";
 import { DAY } from "./time.js";
 
@@ -104,17 +123,54 @@ export async function courseTemplatesOn(env: Env): Promise<boolean> {
   }
 }
 
-/** The lead's course track (kv switch + campaign name + the chat), or null. */
+/**
+ * The paid-signal markers of a phone for the courses still running ([] when
+ * the `course_paid_signal` switch is "0" or there is none). ONE primary-key IN
+ * read (the switch row + one marker per live course). A failed read is [] —
+ * logged; the caller then behaves as before the paid signal existed.
+ */
+export async function loadCoursePaid(env: Env, phone: string, now: number): Promise<CoursePaidMarker[]> {
+  const keys = coursePaidKeysFor(phone, now);
+  if (!keys.length) return [];
+  try {
+    const all = [COURSE_PAID_SIGNAL_KEY, ...keys];
+    const marks = all.map((_, i) => `?${i + 1}`).join(",");
+    const { results } = await env.DB.prepare(`SELECT key, value FROM kv WHERE key IN (${marks})`)
+      .bind(...all)
+      .all<{ key: string; value: string | null }>();
+    const rows = results ?? [];
+    if (rows.some((r) => r.key === COURSE_PAID_SIGNAL_KEY && (r.value ?? "").trim() === "0")) return [];
+    return rows
+      .filter((r) => r.key !== COURSE_PAID_SIGNAL_KEY)
+      .map((r) => parseCoursePaidMarker(r.value))
+      .filter((m): m is CoursePaidMarker => m !== null);
+  } catch (err) {
+    console.warn(`[course] paid-marker read failed for ${phone}: ${String(err)}`);
+    return [];
+  }
+}
+
+/** kv `course_paid_signal` (missing = on, "0" = off). A failed read counts as on. */
+export async function coursePaidSignalOn(env: Env): Promise<boolean> {
+  try {
+    return ((await kvGet(env.DB, COURSE_PAID_SIGNAL_KEY)) ?? "").trim() !== "0";
+  } catch {
+    return true;
+  }
+}
+
+/** The lead's course track (kv switches + paid markers + campaign name + the chat), or null. */
 export async function courseTrackFor(
   env: Env,
   contact: Contact,
   convo: readonly ConvoMessage[],
   now: number,
 ): Promise<CourseTrack | null> {
+  const paid = await loadCoursePaid(env, contact.phone, now);
   const enabled = await courseFollowupsOn(env);
-  if (!enabled) return null;
+  if (!enabled && !paid.length) return null;
   const campaignName = await campaignNameOf(env, contact);
-  return courseTrack({ contact, campaignName, recent: convo, now, enabled });
+  return courseTrack({ contact, campaignName, recent: convo, now, enabled, paid });
 }
 
 /** Stable per-course token: UNIQUE(phone, kind, token) makes each step at-most-once per course. */
@@ -152,6 +208,7 @@ export async function armCourseFollowups(
     deferred,
     sent,
     phone,
+    paid: !!track.paid,
   });
   for (const r of rows) {
     await scheduleOrReviveFollowup(env.DB, {
@@ -379,4 +436,113 @@ async function courseTemplateFallback(
     console.warn(`[course] template history write failed for ${phone}: ${String(err)}`);
   }
   return "sent";
+}
+
+// ---- the site's paid signal (POST /api/course/paid, routes/course-paid.ts) -----------
+
+export interface CoursePaidDeps {
+  /** #wa-leads (Slack task channel), silent. */
+  postTaskNote(text: string): Promise<void>;
+  /** ops_log record (never throws). */
+  postNote(text: string, opts?: { kind?: string; level?: "info" | "warn"; meta?: Record<string, unknown> }): Promise<void>;
+}
+
+export type CoursePaidResult =
+  | { duplicate: true }
+  | {
+      duplicate: false;
+      /** false = switch `course_paid_signal` off: marker stored, nothing cancelled, no note. */
+      applied: boolean;
+      /** A contacts row exists for the phone. */
+      contact: boolean;
+      /** Scheduled follow-up rows cancelled (course + free-trial drip). */
+      cancelled: number;
+    };
+
+function courseByKey(key: string): CourseConfig | null {
+  return (CLIENT.courses ?? []).find((c) => c.key === key) ?? null;
+}
+
+/** The scheduled chasers a paid family must never get: every course step and every drip nudge. */
+export const COURSE_PAID_CANCEL_KINDS: readonly string[] = [...COURSE_KINDS, ...ALL_NUDGE_KINDS];
+
+/**
+ * A validated paid signal. Idempotent on the payment id (atomic kv claim
+ * `course_payment:<id>`; a repeat answers duplicate and does nothing). Then:
+ * the durable marker (kv `course_paid:<key>:<phone>`), the scheduled course
+ * steps and drip nudges of the phone cancelled, ONE #wa-leads note. The phone
+ * is matched to an existing chat (exact shapes, then last 10 digits); an
+ * unknown phone still gets the marker (under its normalized 521 shape) and the
+ * note; no contact or conversation is created and nothing is sent to the
+ * parent. contacts.status is NOT changed (the course lives in its own Airtable
+ * table; "student" would start the regular-student flows).
+ * Throws only when the marker could not be stored — the claim is released
+ * first, so the site's retry runs the whole thing again.
+ */
+export async function recordCoursePaid(
+  env: Env,
+  input: CoursePaidInput,
+  deps: CoursePaidDeps,
+  now: number,
+): Promise<CoursePaidResult> {
+  const course = courseByKey(input.courseKey);
+  if (!course) throw new Error(`unknown course ${input.courseKey}`);
+  const normalized = normalizeMxPhone(input.phoneDigits);
+  const found = await resolveContactPhone(env.DB, normalized).catch(() => null);
+  const contact = !!found && found.ok;
+  const phone = found && found.ok ? found.phone : normalized;
+
+  const claimKey = coursePaymentKvKey(input.paymentId);
+  if (!(await kvSetIfAbsent(env.DB, claimKey, JSON.stringify({ phone, courseKey: input.courseKey, at: now })))) {
+    return { duplicate: true };
+  }
+  const markerKey = coursePaidKvKey(input.courseKey, phone);
+  try {
+    const prev = parseCoursePaidMarker(await kvGet(env.DB, markerKey));
+    await kvSet(env.DB, markerKey, JSON.stringify(mergeCoursePaidMarker(prev, input, now)));
+  } catch (err) {
+    await kvDelete(env.DB, claimKey).catch(() => undefined);
+    throw err;
+  }
+
+  if (!(await coursePaidSignalOn(env))) {
+    return { duplicate: false, applied: false, contact, cancelled: 0 };
+  }
+
+  let cancelled = 0;
+  if (contact) {
+    try {
+      const marks = COURSE_PAID_CANCEL_KINDS.map((_, i) => `?${i + 2}`).join(", ");
+      const r = await env.DB.prepare(
+        `UPDATE followups SET status = 'cancelled' WHERE phone = ?1 AND status = 'scheduled' AND kind IN (${marks})`,
+      )
+        .bind(phone, ...COURSE_PAID_CANCEL_KINDS)
+        .run();
+      cancelled = Number(r.meta?.changes ?? 0);
+    } catch (err) {
+      // The marker is stored: the send-time gate (stop `course_paid`) still stops every row.
+      console.warn(`[course] paid: cancel failed for …${phone.slice(-4)}: ${String(err)}`);
+    }
+  }
+
+  const text = coursePaidNote({
+    course,
+    phone,
+    ...(input.option !== undefined ? { option: input.option } : {}),
+    ...(input.amount !== undefined ? { amount: input.amount } : {}),
+    ...(input.children !== undefined ? { children: input.children } : {}),
+    contactFound: contact,
+    cancelled,
+  });
+  await deps.postNote(text, {
+    kind: "course_paid",
+    level: "info",
+    meta: { course: course.key, phoneTail: phone.slice(-4), contact, cancelled },
+  });
+  try {
+    await deps.postTaskNote(text);
+  } catch (err) {
+    console.warn(`[course] paid: Slack note failed: ${String(err)}`);
+  }
+  return { duplicate: false, applied: true, contact, cancelled };
 }

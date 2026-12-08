@@ -2,6 +2,19 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-08** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
+### 2026-12-08: Curso de Invierno paid signal from the site — branch `feat/course-paid-webhook` (on top of `feat/curso-invierno-ventas`; NOT merged, NOT deployed; the site side is not built)
+
+Why: the course page charges online (Mercado Pago) but the bot never learnt who paid, so a parent who paid could still get «¿Te aparto su lugar?».
+
+- **Route** `POST /api/course/paid` (`src/routes/course-paid.ts`, wired in `src/index.ts`): `Authorization: Bearer <COURSE_PAID_SECRET>` (NEW secret, constant-time compare; unset ⇒ 503, fail closed). Body `{phone, courseKey, paymentId, amount?, option?, children?, payerName?}`, validated strictly (`parseCoursePaidBody`, services/course.ts). Exact contract for the site: docs/curso-invierno-2026.md §5.
+- **Work** (`recordCoursePaid`, cron/course-followups.ts): idempotent on `paymentId` (atomic kv claim `course_payment:<id>`, released if the marker write fails so a retry redoes it); phone normalized (`normalizeMxPhone`) and matched to an existing chat (`resolveContactPhone`); durable marker kv `course_paid:<courseKey>:<phone>` (no schema change); cancels the phone's scheduled course steps + drip nudges; ONE #wa-leads line via `postTaskNote` (last 4 digits, option, amount; plus an ops_log record) — `postNote` alone only writes ops_log since 2026-10-22. Unknown phone: marker + note, no contact, nothing sent. `contacts.status` NOT changed (course families live in the site's «Curso Invierno» table; `student` would start the regular-student flows).
+- **Never chased again**: `courseTrack` returns a paid track for the paid course while it runs (whatever campaign / chat exits / `course_followups` say) → `courseFollowupPlan` arms nothing, `courseSendDecision` stops `paid`; `loadFollowupState` reads the marker → `gateState` stop **`course_paid`** for every course step and drip nudge (label in `STOP_LABEL`). After a bot reply `armNudges` arms neither the course steps nor the drip.
+- **Brain**: `<curso>` paid block (`coursePaidContextLines`) — already paid, logistics only from `<campaign_info>`, never prices / page / payment again; payment, invoice, changes, another child → a person (`escalation_reason "curso pagado: …"`). Also without a course campaign or with `course_followups` off.
+- **Switch** `course_paid_signal` (kv, missing = ON, "0" = off; in `/admin/api/switches`): off ⇒ markers still stored, but nothing reads them, nothing is cancelled, no note.
+- Tests: 2475 → 2485 (`test/course-paid-2026-12-08.test.ts`; `followup-gate.test.ts` table row for `course_paid`).
+
+**Not verified:** `npm run evals` (not run; the `<curso>` paid block is new), live D1, real traffic, the site side (nothing calls the route yet). **Evan:** set `COURSE_PAID_SECRET` on the Worker and the same value as a Pages secret on md-condesa-site; then the site change (call from `/api/invierno/pagar` and `/api/invierno/webhook`, docs/curso-invierno-2026.md §5).
+
 ### 2026-12-08: Curso de Invierno sales follow-ups — page link, closed-window templates, no grid check on course hours — branch `feat/curso-invierno-ventas` (NOT merged, NOT pushed; waiting on Evan)
 
 Why (live data Dec 5–8, 122 course leads, 0 sign-ups): (1) the class-grid claims check judged the course's "9 am a 2 pm" against the kids grid: 106 events, 39 replies parked for a person, 63 rewritten by the retry, and staff got a second pre-send warning on Aprobar 43 times; (2) no course follow-up reached a parent once the 24 h window closed, and nothing ever sent the landing page (0 links in 860 messages); (3) the Dec 14 reminder was due for every lead in the same minute (this number was flagged for spam in November).

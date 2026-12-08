@@ -177,6 +177,7 @@ import {
   type FinalizeBookingInput,
 } from "../services/booking-core.js";
 import { armNudges, BOOKING_KINDS, cancelNudges } from "../cron/nudges.js";
+import { loadCoursePaid } from "../cron/course-followups.js";
 import { asksPrivateClass, promiseOwnerAlertText, promiseTaskText, routeHandoffSource } from "./handoff.js";
 import { applyHandoff } from "../services/handoff-hold.js";
 import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
@@ -1110,6 +1111,8 @@ export async function buildBrainContext(
   const residencyGate = ((await kvGet(env.DB, RESIDENCY_GATE_KEY).catch(() => null)) ?? "").trim() !== "0";
   // Paid-course block kill switch (services/course.ts): missing / unreadable = ON.
   const courseGate = ((await kvGet(env.DB, COURSE_FOLLOWUPS_KEY).catch(() => null)) ?? "").trim() !== "0";
+  // The course page's paid signal (cron/course-followups.ts): [] when off / none / unreadable.
+  const coursePaid = await loadCoursePaid(env, phone, nowSec);
   const windowOpen =
     (fresh.last_inbound_at ?? 0) > nowSec - WINDOW_SECONDS;
   const trainingWheels = await getTrainingWheels(env);
@@ -1198,6 +1201,7 @@ export async function buildBrainContext(
     replySwitches,
     residencyGate,
     courseGate,
+    ...(coursePaid.length ? { coursePaid } : {}),
   };
 
   return { ctx: brainCtx, history };
