@@ -275,7 +275,7 @@ export const CLIENT: ClientConfig = {
       "landingUrl": "https://mdcondesa.com/curso-de-invierno/",
       "siblingPct": 10,
       "msiMonths": 3,
-      "payOnline": false,
+      "payOnline": true,
       "minAgeMonths": 36,
       "groups": [
         {

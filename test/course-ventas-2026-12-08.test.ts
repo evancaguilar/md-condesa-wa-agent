@@ -538,7 +538,8 @@ test("schedule image off and no trial-first enrol block for a course lead; the <
   assert.match(lines, /× 90 \/ 100/);
   assert.match(lines, /3 meses sin intereses/);
   assert.match(lines, /Nunca digas cuántos quedan/);
-  assert.match(lines, /una persona del equipo le escribe en unos minutos con el link de pago/);
+  const person = courseContextLines({ course: { ...COURSE, payOnline: false } as CourseConfig, ageMonths: 108 }).join("\n");
+  assert.match(person, /una persona del equipo le escribe en unos minutos con el link de pago/);
   const online = courseContextLines({ course: { ...COURSE, payOnline: true } as CourseConfig, ageMonths: 108 }).join("\n");
   assert.match(online, /apartar y pagar en línea/);
   assert.doesNotMatch(online, /link de pago/);

@@ -105,9 +105,9 @@ export default {
       landingUrl: "https://mdcondesa.com/curso-de-invierno/",
       siblingPct: 10,
       msiMonths: 3,
-      // The landing page cannot charge yet: a person sends the payment link.
-      // Evan flips this once the page takes payments.
-      payOnline: false,
+      // The landing page charges online since 2026-12-08 (Evan): the close is
+      // "aparta y paga en la página"; a person helps on request.
+      payOnline: true,
       minAgeMonths: 36,
       groups: [
         { label: "3 a 5 años", minMonths: 36, maxMonths: 72 },
