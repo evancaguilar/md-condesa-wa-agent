@@ -1777,6 +1777,14 @@ export function guardUnverifiedSlotClaim(
 ): BrainResult {
   if (res.action !== "send" && res.action !== "draft") return res;
 
+  // A paid-course lead (services/course.ts): "lunes a miércoles de 9 am a 2 pm"
+  // is the course's own timetable, not a class on the grid. Same rule as the
+  // claims check (2026-12-08: this guard still held 6 course price replies for
+  // 9–17 min each after the claims check learned to skip them). A reply that
+  // talks about a trial class is still judged.
+  const courseNow = cdmxIsoEpoch(ctx.nowCdmx);
+  if (courseNow !== null && skipClaimsForCourse(ctx.campaign?.name, res.message, courseNow)) return res;
+
   const todayYmd = ctx.nowCdmx.slice(0, 10);
   const weekdayIdx = weekdayIndex(todayYmd);
   if (weekdayIdx === null) return res;

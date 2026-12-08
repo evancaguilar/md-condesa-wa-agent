@@ -57,3 +57,24 @@ test("schedule image: off for a course lead (the image is the regular class grid
   assert.match(course[0]!, /DESACTIVADA/);
   assert.deepEqual(scheduleImageLines({ ...base, campaign: { name: "Kids", info: "" } }), []);
 });
+
+// 2026-12-08: the claims check skipped course replies, but the older slot guard
+// (brain/claude.ts) still read "lunes a miércoles de 9 am a 2 pm" as a class on
+// the grid and held six price replies for 9–17 minutes each.
+import { guardUnverifiedSlotClaim } from "../src/brain/claude.js";
+import type { BrainResult } from "../src/types.js";
+
+test("slot guard: a course lead's course hours go out; other leads and trial talk are still judged", () => {
+  const TUE = { nowCdmx: "2026-12-08T10:00" };
+  const kid = { qualification: JSON.stringify({ child_age_months: 8 * 12 }) } as Contact;
+  const send = (message: string): BrainResult => ({ action: "send", message, language: "es", confidence: "high", awaitingReply: true }) as BrainResult;
+  const price =
+    "El curso completo es de lunes a miércoles de 9 am a 2 pm y cuesta $7,970, o $4,970 antes del 15 de diciembre. Incluye un mes de clases gratis para tu peque.";
+  const course = { name: "Curso de Invierno 2026" } as never;
+  assert.equal(guardUnverifiedSlotClaim(send(price), { ...TUE, contact: kid, campaign: course }).action, "send");
+  // The same sentence to a lead of another campaign is still a grid claim.
+  assert.equal(guardUnverifiedSlotClaim(send(price), { ...TUE, contact: kid, campaign: { name: "Kids" } as never }).action, "draft");
+  // A course lead offered a trial class at an hour that does not exist is still held.
+  const trial = "¿Les late venir el lunes a las 9 am a su clase de prueba gratis de Muay Thai Kids?";
+  assert.equal(guardUnverifiedSlotClaim(send(trial), { ...TUE, contact: kid, campaign: course }).action, "draft");
+});
