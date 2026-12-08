@@ -40,6 +40,9 @@ test("skipClaimsForCourse: course dates and hours skip the grid; trial-class tal
   assert.equal(skipClaimsForCourse(C, "La semana del 21 al 23 de diciembre de 9 am a 12 pm cuesta $1,550.", NOW), true);
   // The chat moved on to the regular classes: the grid is the truth again.
   assert.equal(skipClaimsForCourse(C, "Claro, su clase de prueba de Kids puede ser el lunes a las 4 pm.", NOW), false);
+  // The bonus month is the course's own offer, not trial talk.
+  assert.equal(skipClaimsForCourse(C, "El curso completo de 9 am a 2 pm queda en $4,970. Incluye la playera, un certificado y un mes de clases gratis para él y otro para ti.", NOW), true);
+  assert.equal(skipClaimsForCourse(C, "Incluye un mes de clases gratis. Y si quieren, su clase de prueba gratis es hoy a las 4 pm.", NOW), false);
   assert.equal(skipClaimsForCourse(C, "Tu día gratis puede ser mañana a las 5 pm.", NOW), false);
   // Any other campaign is always checked.
   assert.equal(skipClaimsForCourse("Kids", "Lunes a miércoles de 9 am a 2 pm.", NOW), false);
