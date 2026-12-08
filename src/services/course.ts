@@ -654,6 +654,8 @@ export function parseSentTemplates(raw: string | null | undefined): string[] {
 // ---- the claims check ------------------------------------------------------------
 
 /** A reply that is about the regular free trial, not the course. */
+/** The full-course bonus: a free month of regular classes. */
+const BONUS_MONTH_RE = /\bmes(?:es)?\s+(?:gratis\s+)?de\s+clases(?:\s+(?:gratis|gratuitas?))?\b/gi;
 const TRIAL_TALK_RE = /\bclases?\s+(?:de\s+)?(?:prueba|muestra|gratis|gratuitas?)\b|\bd[ií]a\s+(?:gratis|gratuito)\b/i;
 
 /**
@@ -669,7 +671,10 @@ export function skipClaimsForCourse(
   now: number,
   courses: readonly CourseConfig[] = shippedCourses(),
 ): boolean {
-  return activeCourseFor(campaignName, now, courses) !== null && !TRIAL_TALK_RE.test(text ?? "");
+  // The course's own bonus ("un mes de clases gratis") is not trial talk
+  // (2026-12-08: it kept the standard price reply under the grid check).
+  const body = (text ?? "").replace(BONUS_MONTH_RE, " ");
+  return activeCourseFor(campaignName, now, courses) !== null && !TRIAL_TALK_RE.test(body);
 }
 
 /** Pure. A lead of a live course campaign (no schedule image, no trial-first enrol block). */
