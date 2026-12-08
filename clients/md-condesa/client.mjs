@@ -393,6 +393,9 @@ export default {
       typeIncome: "Ingreso",
       conceptSurplus: "Sobrante",
       studentLink: "Alumnos",
+      // The site logs seminar and Curso de Invierno payments automatically;
+      // buyers are often outsiders or parents, so no Alumno link is expected.
+      conceptsWithoutStudent: ["Seminario/Master class", "Curso"],
     },
     periods: {
       dayKey: "Día",

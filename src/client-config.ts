@@ -395,6 +395,9 @@ export interface AirtableMetricsMap {
     typeIncome: string;
     conceptSurplus: string;
     studentLink: string;
+    /** Income concepts that are not expected to link a student (seminar
+     *  and course buyers are often outsiders or parents). Optional. */
+    conceptsWithoutStudent?: string[];
   };
   /** Rollup/formula names shared by Días and Meses (read for the brief). */
   periods: {
