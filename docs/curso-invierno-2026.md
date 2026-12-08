@@ -46,7 +46,7 @@ Footer on all three: `Toca «No recibir mensajes» para darte de baja.`
 Buttons on all three: quick reply `Quiero apartar lugar` · quick reply `No recibir mensajes` (one-tap baja) · URL `Ver el curso` → the landing page with `utm_medium=template`.
 
 `curso_invierno_info_es`
-> Hola, te escribimos de MD Condesa porque nos pediste información del Curso de Invierno para niños y adolescentes. Son 9 días de lunes a miércoles: 21 al 23 y 28 al 30 de diciembre, y 4 al 6 de enero, de 9 am a 2 pm o de 9 am a 12 pm. Puedes inscribir el curso completo, una semana o un solo día. El curso completo queda desde $3,470 con pronto pago hasta el 15 de diciembre, y si inscribes hermanos cada uno tiene 10% de descuento. En la página están las fotos, lo que incluye y todos los precios. Si quieres apartar lugar o tienes dudas, contéstanos por aquí.
+> Hola, te escribimos de MD Condesa porque nos pediste información del Curso de Invierno para niños y adolescentes. Son 9 días de lunes a miércoles: 21 al 23 y 28 al 30 de diciembre, y 4 al 6 de enero, de 9 am a 2 pm o de 9 am a 12 pm. Puedes inscribir el curso completo, una semana o un solo día. Con pronto pago hasta el 15 de diciembre, el curso completo queda en $4,970 de 9 am a 2 pm o en $3,470 de 9 am a 12 pm, y si inscribes hermanos cada uno tiene 10% de descuento. En la página están las fotos, lo que incluye y todos los precios. Si quieres apartar lugar o tienes dudas, contéstanos por aquí.
 
 `curso_invierno_pronto_pago_es`
 > Hola, te escribimos de MD Condesa. El precio de pronto pago del Curso de Invierno termina el martes 15 de diciembre: el curso completo queda en $4,970 de 9 am a 2 pm o en $3,470 de 9 am a 12 pm, y después regresa a $7,970 y $5,470. Si inscribes hermanos, cada uno tiene 10% de descuento adicional. Si quieres apartar el lugar de tu hijo o hija, contéstanos por aquí.
@@ -92,10 +92,8 @@ And replace the example «Quiere inscribirse»:
 
 When the page charges online (`mpPublicKey` set in the site's `config.js` and `payOnline: true` in `client.mjs`), the close becomes "puedes apartar y pagar aquí" and the person only helps on request.
 
-## 4. Open facts parents asked for (not in config.js or the campaign text)
+## 4. Facts from Evan (2026-12-08), to add to the campaign text
 
-The bot dodged these because it has no answer. Evan to supply; until then they stay out of every copy.
-
-- Do parents stay during the day, or drop off and pick up?
-- Breaks and food in the 5-hour day (what a day looks like; `sampleDay` is empty in `config.js`).
-- Teens group: `config.js` says 13 a 17 años, the campaign text says "13 años en adelante".
+- Parents can stay or drop off and pick up, either is fine.
+- The day has one 30-minute food break and a second, shorter free-time break.
+- Teens: 13 años en adelante. They train with the adults; a 13 or 14 year old who prefers the kids group can join it.

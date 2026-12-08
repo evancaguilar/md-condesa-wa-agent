@@ -142,7 +142,7 @@ export default {
       templates: {
         info: {
           name: "curso_invierno_info_es",
-          body: "Hola, te escribimos de MD Condesa porque nos pediste información del Curso de Invierno para niños y adolescentes. Son 9 días de lunes a miércoles: 21 al 23 y 28 al 30 de diciembre, y 4 al 6 de enero, de 9 am a 2 pm o de 9 am a 12 pm. Puedes inscribir el curso completo, una semana o un solo día. El curso completo queda desde $3,470 con pronto pago hasta el 15 de diciembre, y si inscribes hermanos cada uno tiene 10% de descuento. En la página están las fotos, lo que incluye y todos los precios. Si quieres apartar lugar o tienes dudas, contéstanos por aquí.",
+          body: "Hola, te escribimos de MD Condesa porque nos pediste información del Curso de Invierno para niños y adolescentes. Son 9 días de lunes a miércoles: 21 al 23 y 28 al 30 de diciembre, y 4 al 6 de enero, de 9 am a 2 pm o de 9 am a 12 pm. Puedes inscribir el curso completo, una semana o un solo día. Con pronto pago hasta el 15 de diciembre, el curso completo queda en $4,970 de 9 am a 2 pm o en $3,470 de 9 am a 12 pm, y si inscribes hermanos cada uno tiene 10% de descuento. En la página están las fotos, lo que incluye y todos los precios. Si quieres apartar lugar o tienes dudas, contéstanos por aquí.",
         },
         earlyPrice: {
           name: "curso_invierno_pronto_pago_es",
