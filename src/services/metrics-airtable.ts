@@ -88,6 +88,7 @@ export const DEFAULT_METRICS_MAP: AirtableMetricsMap = {
     typeIncome: "Ingreso",
     conceptSurplus: "Sobrante",
     studentLink: "Alumnos",
+    conceptsWithoutStudent: ["Seminario/Master class", "Curso"],
   },
   periods: {
     dayKey: "Día",
@@ -966,7 +967,7 @@ export async function exceptionCounts(
   const incomeWithoutStudent = await countRecords(
     env,
     m.tables.movements,
-    `AND(${incomeBase}, {${mv.concept}} != '${fq(mv.conceptSurplus)}', {${mv.studentLink}} = '')`,
+    `AND(${incomeBase}, ${[mv.conceptSurplus, ...(mv.conceptsWithoutStudent ?? [])].map((c) => `{${mv.concept}} != '${fq(c)}'`).join(", ")}, {${mv.studentLink}} = '')`,
     mv.date,
     EXCEPTION_CAP,
   );

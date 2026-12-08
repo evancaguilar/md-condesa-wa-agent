@@ -222,7 +222,11 @@ export const CLIENT: ClientConfig = {
       "type": "Ingreso/Egreso",
       "typeIncome": "Ingreso",
       "conceptSurplus": "Sobrante",
-      "studentLink": "Alumnos"
+      "studentLink": "Alumnos",
+      "conceptsWithoutStudent": [
+        "Seminario/Master class",
+        "Curso"
+      ]
     },
     "periods": {
       "dayKey": "Día",
