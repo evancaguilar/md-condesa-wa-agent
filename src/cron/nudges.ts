@@ -88,7 +88,14 @@ import { isDeclined } from "../services/decline-stop.js";
 import { chatStop, type ChatStop } from "../pipeline/handoff.js";
 import { getHandoffMarker } from "../services/handoff-hold.js";
 import { COURSE_KINDS } from "../services/course.js";
-import { armCourseFollowups, courseFollowupsOn, courseTrackFor, loadCoursePaid } from "./course-followups.js";
+import {
+  armCourseFollowups,
+  courseFollowupsOn,
+  courseFreeDayOn,
+  courseTrackFor,
+  freeDayKeepsCourseSteps,
+  loadCoursePaid,
+} from "./course-followups.js";
 import type { FollowupWrite } from "../types.js";
 import { cdmxHintContext } from "./time.js";
 import {
@@ -932,6 +939,35 @@ async function canArm(env: Env, contact: Contact): Promise<boolean> {
 }
 
 /**
+ * The drip may not arm because the lead has a trial booked (or had one). For a
+ * course-campaign lead with the free day live (config + kv `course_free_day`)
+ * the course's DATED steps (early price, last call) are armed anyway; the
+ * chat-timed ones are not (courseFollowupPlan `booked`). Same contact-state
+ * rules as canArm otherwise. Any failure arms nothing (logged).
+ */
+async function armCourseForBookedLead(env: Env, phone: string, contact: Contact): Promise<void> {
+  try {
+    if (!CLIENT.features.nudges || contact.status !== "lead") return;
+    const now = nowSec();
+    if (contact.human_override_until && contact.human_override_until > now) return;
+    const booked =
+      (await hasScheduledFollowupOfKind(env.DB, contact.phone, BOOKING_KINDS)) || (await bookedBefore(env, contact.phone));
+    if (!booked || (await isDeclined(env.DB, contact.phone))) return;
+    if (!(await freeDayKeepsCourseSteps(env, contact, now))) return;
+    const recent = await recentMessages(env.DB, phone, 30, now - 7 * DAY);
+    const convo: ConvoMessage[] = recent.map((m) => ({ direction: m.direction, body: m.body, ts: m.ts }));
+    const stop = chatStop({ marker: await getHandoffMarker(env.DB, phone), recent: convo, now });
+    if (stop?.level === "hard") return;
+    const track = await courseTrackFor(env, contact, convo, now, { freeDayUsed: true });
+    if (!track?.freeDayOn) return;
+    const facts = withLeadDeferral(withChatStop(conversationFacts(convo, now), stop), convo);
+    await armCourseFollowups(env, phone, contact, track, facts, now, { booked: true });
+  } catch (err) {
+    console.warn(`[nudges] course arm for a booked lead failed for ${phone}: ${String(err)}`);
+  }
+}
+
+/**
  * Arm (or re-arm) the lead-nudge drip after a bot reply was SENT to a lead.
  * Clears every pending nudge row (day-1 + extended), then inserts the
  * quiet-aware day-1 schedule (computeDayOnePlan, under the rolling cap) AND the
@@ -948,7 +984,12 @@ export async function armNudges(env: Env, phone: string): Promise<void> {
   // follow-ups too: the lead may have left (or joined) the course track.
   await cancelFollowupsByKinds(env.DB, phone, [...ALL_NUDGE_KINDS, ...COURSE_KINDS]);
 
-  if (!(await canArm(env, contact))) return;
+  if (!(await canArm(env, contact))) {
+    // A course lead whose free day is booked (or taken): the drip stays off,
+    // but the course's dated steps keep going (services/course.ts).
+    await armCourseForBookedLead(env, phone, contact);
+    return;
+  }
 
   const now = nowSec();
   const base = contact.last_inbound_at ?? now;
@@ -1211,6 +1252,7 @@ export async function draftDayOne(
     recent,
     handoffMarker,
     courseFollowups: await courseFollowupsOn(env),
+    courseFreeDay: await courseFreeDayOn(env),
   });
   // Copy by the band the gate settled (what the lead SAID beats the stored
   // qualification and the campaign), with the conversation's discipline, days,
@@ -1519,6 +1561,7 @@ export async function processExtendedNudge(
     recent: convo,
     handoffMarker: await getHandoffMarker(env.DB, phone),
     courseFollowups: await courseFollowupsOn(env),
+    courseFreeDay: await courseFreeDayOn(env),
   });
   if (verdict.verdict === "wait") return { outcome: "deferred", retryAt: verdict.retryAt };
   if (verdict.verdict === "stop") {

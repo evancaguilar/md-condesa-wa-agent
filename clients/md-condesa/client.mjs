@@ -133,6 +133,32 @@ export default {
           "Hola{nombre}, te escribo porque {cuando} es el último día del precio de pronto pago del Curso de Invierno. El curso completo queda en $4,970 de 9 am a 2 pm o en $3,470 de 9 am a 12 pm hasta el 15 de diciembre, y después regresa a $7,970 y $5,470. Aquí puedes ver todo: {link} Te aparto el lugar de tu peque?",
         lastCall:
           "Hola{nombre}, el Curso de Invierno empieza este lunes 21 de diciembre. Tu peque puede venir al curso completo, una semana o un solo día, de 9 am a 2 pm o de 9 am a 12 pm. Fechas y precios: {link} Te aparto su lugar?",
+        // Free day (2026-12-08, Evan): drafts pending his wording review
+        // (docs/curso-invierno-2026.md §6). The date must match freeDay.lastDay
+        // (unit test).
+        nextDayFreeDay:
+          "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Si antes de decidir quieren conocer la academia, tu peque puede venir un día gratis a una de nuestras clases regulares para su edad, hasta el sábado 19 de diciembre. Si le gusta, ese mismo día pueden apartar su lugar en el curso. Qué día les queda mejor? Aquí está todo del curso: {link}",
+        afterFreeDay:
+          "Hola{nombre}, qué gusto que vinieron a conocer la academia. Si a tu peque le gustó, puedes apartar su lugar en el Curso de Invierno en recepción o aquí: {link} Te ayudo con algo?",
+        afterFreeDayFollowup:
+          "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Ya que conocieron la academia, te aparto el lugar de tu peque? Fechas, opciones y precios: {link}",
+      },
+      // Free day in REGULAR classes for a hesitant course lead (Evan,
+      // 2026-12-08): last day Saturday Dec 19; from Dec 20 until the course
+      // starts, the first hour of Monday Dec 21 (9:00–10:00) is free instead.
+      // kv switch `course_free_day` (missing = on, "0" = off).
+      freeDay: {
+        lastDay: "2026-12-19",
+        firstHourFree: { date: "2026-12-21", from: "09:00", until: "10:00" },
+      },
+      // The course's own sessions (same facts as the copy above): 3 weeks
+      // Mon–Wed, 9:00–14:00 or 9:00–12:00. The class-grid checks skip them.
+      sessions: {
+        dates: ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-28", "2026-12-29", "2026-12-30", "2027-01-04", "2027-01-05", "2027-01-06"],
+        times: [
+          { from: "09:00", until: "14:00" },
+          { from: "09:00", until: "12:00" },
+        ],
       },
       // Closed-window twins (Meta MARKETING templates, Spanish, no variables),
       // submitted by src/cron/template-seed-course.ts. Buttons on every one:

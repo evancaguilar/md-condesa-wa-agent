@@ -509,6 +509,10 @@ export interface ConvoContext {
    *  switch is off). Non-empty ⇒ the <curso> block says the family already
    *  paid: logistics only, never sell or ask for a payment again. */
   coursePaid?: readonly CoursePaidMarker[];
+  /** Free day for course leads (services/course.ts, kv `course_free_day`;
+   *  missing kv = ON, set by inbound.ts buildBrainContext). ABSENT here = OFF:
+   *  a context built elsewhere keeps the pre-free-day behavior. */
+  courseFreeDay?: boolean;
 }
 
 /** See ConvoContext.replySwitches. */
@@ -557,6 +561,9 @@ export interface BookTrialInput {
   visitor?: boolean;
   /** The lead confirmed they live in Mexico City (persisted into qualification). */
   resident?: boolean;
+  /** A course-track lead's free day (services/course.ts): the course's name.
+   *  The Slack FYI tells the front desk to offer the course after class. */
+  course?: string;
 }
 
 /**

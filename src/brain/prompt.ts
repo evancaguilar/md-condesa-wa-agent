@@ -17,7 +17,7 @@ import type { ConvoContext, Qualification, StoredMessage } from "../types.js";
 import { CLIENT } from "../client.gen.js";
 import type { ClosedDate, PriceExperimentConfig } from "../client-config.js";
 import { residencyContextLine, residencyOf, residencySignals } from "../services/residency.js";
-import { courseContextLines, courseTrack, isCourseLead } from "../services/course.js";
+import { courseContextLines, courseTrackOfTurn, isCourseLead } from "../services/course.js";
 import { eventContextLines, eventFor, isEventLead } from "../services/event.js";
 import { PRICE_VARIANT_B_LINES, priceVariantForTurn } from "../services/price-experiment.js";
 import { classifyProgram, leadDiscipline, weekdaySet } from "../cron/nudge-copy.js";
@@ -847,29 +847,22 @@ export function scheduleImageLines(
  * adult and free-trial classes. [] when the switch is off or off the track.
  */
 export function courseLines(
-  ctx: Pick<ConvoContext, "contact" | "campaign" | "history" | "nowCdmx" | "courseGate" | "coursePaid">,
+  ctx: Pick<ConvoContext, "contact" | "campaign" | "history" | "nowCdmx" | "courseGate" | "coursePaid"> &
+    Partial<Pick<ConvoContext, "courseFreeDay" | "recordedBooking" | "offer">>,
 ): string[] {
   // A family that paid on the course page (the site's paid signal) gets the
   // paid block whatever the campaign or the course_followups switch say.
-  const paid = ctx.coursePaid ?? [];
-  if ((ctx.courseGate === false || !ctx.campaign) && !paid.length) return [];
-  const now = cdmxIsoToEpoch(ctx.nowCdmx);
-  if (now === null) return [];
-  const track = courseTrack({
-    contact: ctx.contact,
-    campaignName: ctx.campaign?.name ?? null,
-    recent: ctx.history,
-    now,
-    paid,
-    ...(ctx.courseGate === false ? { enabled: false } : {}),
-  });
+  // The free day (kv `course_free_day`) changes the block's trial line.
+  const track = courseTrackOfTurn(ctx);
   return track ? courseContextLines(track) : [];
 }
 
 /** The residency line (services/residency.ts): [] when the gate is off or
- *  there is neither a signal nor an answer on file. */
+ *  there is neither a signal nor an answer on file. A course lead's free day
+ *  is open to everyone (services/course.ts): no residency line then. */
 function residencyLines(ctx: ConvoContext, q: Qualification): string[] {
   if (ctx.residencyGate === false) return [];
+  if (courseTrackOfTurn(ctx)?.freeDay === "free_day") return [];
   const line = residencyContextLine(
     residencyOf(q),
     residencySignals({

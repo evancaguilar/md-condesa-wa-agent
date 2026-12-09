@@ -67,6 +67,8 @@ import { slotPhrase, type NextSlot } from "./next-slot.js";
 import { bookingRecordedKey } from "../services/booking-core.js";
 import { isCancelledTrial, trialCancelledKey } from "../pipeline/lead-cancel.js";
 import type { BookingRecord } from "../services/airtable.js";
+import { activeCourseFor, coursePostClassText } from "../services/course.js";
+import { courseTrackFor } from "./course-followups.js";
 
 const HOUR = 3600;
 
@@ -773,6 +775,35 @@ async function holdNoShow(
     : { outcome: "cancelled", stopChain: true, note, noteMeta };
 }
 
+/**
+ * The course text for an attended touch of a course-track lead whose free
+ * day is live (services/course.ts coursePostClassText), or null = the regular
+ * copy. Reads (chat, kv) only for a contact of a live course campaign with a
+ * free day; any failure is null.
+ */
+async function coursePostClassBody(
+  env: Env,
+  contact: Contact,
+  kind: FollowUpKindHere,
+  campaign: string | null,
+  nowEpoch: number,
+): Promise<string | null> {
+  if (kind !== "post_trial_d0" && kind !== "post_trial_d3") return null;
+  if (!activeCourseFor(campaign, nowEpoch)?.freeDay) return null;
+  try {
+    const convo = (await recentMessages(env.DB, contact.phone, 30, nowEpoch - 7 * DAY)).map((m) => ({
+      direction: m.direction,
+      body: m.body,
+      ts: m.ts,
+    }));
+    const track = await courseTrackFor(env, contact, convo, nowEpoch, { freeDayUsed: true });
+    return coursePostClassText(track, kind, postTrialName(contact));
+  } catch (err) {
+    console.warn(`[post-trial] course text lookup failed for ${contact.phone}: ${String(err)}`);
+    return null;
+  }
+}
+
 /** Strip the "|attempts:N" retry suffix so a note can be copied to new rows. */
 function bareNote(note: string | null | undefined): string | null {
   const s = (note ?? "").replace(/\s*\|?attempts:\d+$/, "");
@@ -930,19 +961,31 @@ export async function processPostTrial(
       : row.kind === "no_show_d7"
         ? "d7"
         : "d2";
-  const body = step
-    ? noShowTouchCopy(contact, step, chain.trial, nowEpoch, campaign, band)
-    : postTrialCopy(contact, row.kind as PostTrialKind, campaign, isAyerNote(row.note), {
-        band,
-        trialEpoch: chain.trial,
-        now: nowEpoch,
-      });
+  // A Curso de Invierno lead who came to the free day (services/course.ts):
+  // the attended touches point to the course, not the membership. Every gate
+  // above already ran; only the text changes (free-form only).
+  const courseBody = !step ? await coursePostClassBody(env, contact, row.kind, campaign, nowEpoch) : null;
+  const body =
+    courseBody ??
+    (step
+      ? noShowTouchCopy(contact, step, chain.trial, nowEpoch, campaign, band)
+      : postTrialCopy(contact, row.kind as PostTrialKind, campaign, isAyerNote(row.note), {
+          band,
+          trialEpoch: chain.trial,
+          now: nowEpoch,
+        }));
 
   try {
     await deps.sendText(env, row.phone, body);
     return await finish(true);
   } catch (err) {
     if (!deps.isWindowClosed(err)) throw err;
+  }
+  // The +3 d template asks to enrol in the academy: never to a course lead.
+  // (The same-evening template only asks how it went: it still goes.)
+  if (courseBody && row.kind === "post_trial_d3") {
+    console.log(`[post-trial] ${row.kind} ${row.phone}: course lead, window closed — skipped (no course template for this step)`);
+    return finish(false);
   }
 
   // ---- window closed: template fallback ----

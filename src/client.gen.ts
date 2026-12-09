@@ -318,7 +318,41 @@ export const CLIENT: ClientConfig = {
         "nextDayWithGroup": "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Tu peque entraría al grupo de {grupo}. El curso completo queda en $4,970 de 9 am a 2 pm o en $3,470 de 9 am a 12 pm con pronto pago hasta el 15 de diciembre. Si prefieres empezar con menos, una semana queda desde $1,550 y un día desde $650. Aquí está todo: {link} Te aparto su lugar?",
         "nextDayWithGroupRegular": "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Tu peque entraría al grupo de {grupo}. El curso completo cuesta $7,970 de 9 am a 2 pm o $5,470 de 9 am a 12 pm, y también puede venir una semana desde $1,970 o un día desde $800. Aquí está todo: {link} Te aparto su lugar?",
         "earlyPriceReminder": "Hola{nombre}, te escribo porque {cuando} es el último día del precio de pronto pago del Curso de Invierno. El curso completo queda en $4,970 de 9 am a 2 pm o en $3,470 de 9 am a 12 pm hasta el 15 de diciembre, y después regresa a $7,970 y $5,470. Aquí puedes ver todo: {link} Te aparto el lugar de tu peque?",
-        "lastCall": "Hola{nombre}, el Curso de Invierno empieza este lunes 21 de diciembre. Tu peque puede venir al curso completo, una semana o un solo día, de 9 am a 2 pm o de 9 am a 12 pm. Fechas y precios: {link} Te aparto su lugar?"
+        "lastCall": "Hola{nombre}, el Curso de Invierno empieza este lunes 21 de diciembre. Tu peque puede venir al curso completo, una semana o un solo día, de 9 am a 2 pm o de 9 am a 12 pm. Fechas y precios: {link} Te aparto su lugar?",
+        "nextDayFreeDay": "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Si antes de decidir quieren conocer la academia, tu peque puede venir un día gratis a una de nuestras clases regulares para su edad, hasta el sábado 19 de diciembre. Si le gusta, ese mismo día pueden apartar su lugar en el curso. Qué día les queda mejor? Aquí está todo del curso: {link}",
+        "afterFreeDay": "Hola{nombre}, qué gusto que vinieron a conocer la academia. Si a tu peque le gustó, puedes apartar su lugar en el Curso de Invierno en recepción o aquí: {link} Te ayudo con algo?",
+        "afterFreeDayFollowup": "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Ya que conocieron la academia, te aparto el lugar de tu peque? Fechas, opciones y precios: {link}"
+      },
+      "freeDay": {
+        "lastDay": "2026-12-19",
+        "firstHourFree": {
+          "date": "2026-12-21",
+          "from": "09:00",
+          "until": "10:00"
+        }
+      },
+      "sessions": {
+        "dates": [
+          "2026-12-21",
+          "2026-12-22",
+          "2026-12-23",
+          "2026-12-28",
+          "2026-12-29",
+          "2026-12-30",
+          "2027-01-04",
+          "2027-01-05",
+          "2027-01-06"
+        ],
+        "times": [
+          {
+            "from": "09:00",
+            "until": "14:00"
+          },
+          {
+            "from": "09:00",
+            "until": "12:00"
+          }
+        ]
       },
       "templateButtons": {
         "reserve": "Quiero apartar lugar",

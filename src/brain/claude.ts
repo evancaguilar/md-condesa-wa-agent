@@ -53,7 +53,7 @@ import {
 } from "../services/age-band.js";
 import { SLOTS } from "./slots.gen.js";
 import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
-import { cdmxIsoEpoch, skipClaimsForCourse } from "../services/course.js";
+import { activeCourseFor, cdmxIsoEpoch, courseNeutralText, courseTrackOfTurn, freeDayBookingError, skipClaimsForCourse } from "../services/course.js";
 import { skipClaimsForEvent } from "../services/event.js";
 import { findSlotClaimIssues, scheduleForCopy, withoutBoundaryClocks } from "./slot-claims.js";
 import { capacityClaim, comboClaimIssues } from "./fact-guards.js";
@@ -1436,6 +1436,20 @@ export async function handleBookTrial(
     };
   }
 
+  // A course-track lead's free day (services/course.ts, kv `course_free_day`):
+  // only through the configured last day; after it, nothing is booked (the
+  // course's first hour is the offer and a person confirms it). Refused, not
+  // booked, like the date checks above.
+  const courseTrackNow = courseTrackOfTurn(ctx);
+  const freeDayError = freeDayBookingError(courseTrackNow, trialDate);
+  if (freeDayError) {
+    return {
+      result: { type: "tool_result", tool_use_id: tu.id, content: `error: ${freeDayError}`, is_error: true },
+    };
+  }
+  const courseFreeDay = courseTrackNow?.freeDay === "free_day";
+  if (courseFreeDay) bookInput.course = courseTrackNow!.course.name;
+
   const check = band
     ? mergeChecks(
         validateSlot(trialDate, trialTime, slotAudience, discipline),
@@ -1487,8 +1501,9 @@ export async function handleBookTrial(
   // Free trial = Mexico City residents (services/residency.ts). Last check, so
   // a slot that doesn't exist is reported first. Refused, not booked: the model
   // asks where they live (signal + no answer) or rewrites a visitor's
-  // confirmation so it carries the drop-in price.
-  if (ctx.residencyGate !== false) {
+  // confirmation so it carries the drop-in price. A course lead's free day is
+  // open to everyone (services/course.ts): no residency check for it.
+  if (ctx.residencyGate !== false && !courseFreeDay) {
     const residency = residencyOf(parseQualification(ctx.contact), input.lives_in_cdmx);
     const residencyError = residencyBookingError({
       residency,
@@ -1788,12 +1803,17 @@ export function guardUnverifiedSlotClaim(
   const courseNow = cdmxIsoEpoch(ctx.nowCdmx);
   if (courseNow !== null && skipClaimsForCourse(ctx.campaign?.name, res.message, courseNow)) return res;
   if (courseNow !== null && skipClaimsForEvent(ctx.history, res.message, courseNow)) return res;
+  // A course lead's reply that is still judged (it talks about the free day in
+  // the regular classes) may ALSO name the course's own sessions ("lunes 21 a
+  // las 9", "9 am a 2 pm"): those are blanked out, the regular class is judged.
+  const liveCourse = courseNow !== null ? activeCourseFor(ctx.campaign?.name, courseNow) : null;
+  const message = liveCourse ? courseNeutralText(res.message, liveCourse) : res.message;
 
   const todayYmd = ctx.nowCdmx.slice(0, 10);
   const weekdayIdx = weekdayIndex(todayYmd);
   if (weekdayIdx === null) return res;
 
-  const hints = parseBookingHints(res.message, ctx.nowCdmx, weekdayIdx);
+  const hints = parseBookingHints(message, ctx.nowCdmx, weekdayIdx);
 
   // 1. Impossible HOUR for the named discipline — day-independent, so it works
   //    on multi-offer copy the pairing check below can't read.
@@ -1808,8 +1828,8 @@ export function guardUnverifiedSlotClaim(
   //
   //    Only for copy naming exactly ONE discipline: "Box 9 pm o Muay Thai 7 am"
   //    is two offers, and 7 am is perfectly real for Muay Thai.
-  const named = parseAllDisciplines(res.message);
-  const times = parseAllTimes(withoutBoundaryClocks(res.message));
+  const named = parseAllDisciplines(message);
+  const times = parseAllTimes(withoutBoundaryClocks(message));
   if (named.length === 1) {
     const disc = named[0]!;
     const impossible = times.filter((t) => disciplineNeverRunsAt(disc, t));
@@ -1837,9 +1857,9 @@ export function guardUnverifiedSlotClaim(
     const leadDisc = ctx.contact ? normalizeDiscipline(parseQualification(ctx.contact).discipline ?? "") : "";
     const ageMonths =
       booked?.ageMonths ?? (ctx.contact ? (parseQualification(ctx.contact).child_age_months ?? null) : null);
-    const issues = findSlotClaimIssues(res.message, weekdayIdx, {
+    const issues = findSlotClaimIssues(message, weekdayIdx, {
       // A day the copy pins to a special holiday schedule is judged on its slots.
-      schedule: scheduleForCopy(res.message, ctx.nowCdmx.slice(0, 10)),
+      schedule: scheduleForCopy(message, ctx.nowCdmx.slice(0, 10)),
       band: evidence,
       discipline: isKnownDiscipline(leadDisc) ? leadDisc : null,
       ageMonths,
@@ -1861,7 +1881,7 @@ export function guardUnverifiedSlotClaim(
   //    So this tier only runs on copy that names ONE hour and at most one day.
   //    Multi-offer messages — now the norm, since the persona allows up to
   //    three slots — are covered by tier 1 instead, which needs no pairing.
-  if (times.length > 1 || countDayTokens(res.message) > 1) return bandCheck();
+  if (times.length > 1 || countDayTokens(message) > 1) return bandCheck();
   if (hints.confidence !== "full") return bandCheck();
   const trialDate = hints.trialDate!;
   const trialTime = hints.trialTime!;

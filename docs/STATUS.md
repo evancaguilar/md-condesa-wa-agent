@@ -2,6 +2,17 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-08** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
+### 2026-12-08: Curso de Invierno free day in regular classes — branch `feat/course-free-day` (NOT merged, NOT deployed; waiting on Evan)
+
+Why: Evan's call — a hesitant course parent can bring the child one free day to the regular class for their age (until Sat Dec 19); from Dec 20 the first hour of the course (Mon Dec 21, 9–10 am) is free instead. Course and price always come first.
+
+- Config `courses[0].freeDay` / `sessions` / 3 new copy keys; `<curso>` block per phase; `book_trial` refuses dates after the cutoff; residents rule skipped for the course free day; a trial ask keeps the course track (no free-trial drip); booked free day stops the chat-timed course steps (`course_free_day_booked`), dated ones still send; post-trial d0/d3 send course copy; Slack FYI tagged; claims check and slot guard skip the course's own session hours in mixed replies.
+- **Switch** `course_free_day` (kv, missing = ON, "0" = off ⇒ today's behavior); in `/admin/api/switches`.
+- Campaign #17 text sentence to replace + staff rule + copy: docs/curso-invierno-2026.md §6.
+- Tests: `test/course-free-day.test.ts`; `test/course-invierno-2026-12-07.test.ts` trial-ask e2e now runs with the switch off. New eval cases `course-free-day-not-before-prices`, `course-free-day-offered-on-hesitation` (not run).
+
+**Not verified:** `npm run evals` (not run), live model, real traffic.
+
 ### 2026-12-08: Outage alarm no longer blames Meta for an unlabeled 52x — pushed to main 2026-12-08
 
 Why: at 15:17 one outbound call after a reply had gone out returned Cloudflare's "error code: 522"; the alarm announced «La API de WhatsApp (Meta) está fallando — el bot NO está procesando mensajes». The bot was healthy.

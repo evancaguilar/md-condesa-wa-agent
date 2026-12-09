@@ -136,6 +136,7 @@ export const COURSE_STOP_LABEL: Readonly<Record<string, string>> = {
   course_template_cap: "curso: ventana cerrada y ya recibió sus plantillas (máx. 2, sin repetir)",
   course_template_pending: "curso: ventana cerrada y la plantilla aún no está aprobada en Meta",
   course_template_unavailable: "curso: ventana cerrada y no se pudo leer el catálogo de plantillas",
+  course_free_day_booked: "curso: tiene su día gratis agendado (hablan los recordatorios de la clase)",
 };
 
 // ---- verdict ------------------------------------------------------------------
@@ -196,6 +197,8 @@ export interface FollowupGateInput extends FollowupState {
   schedule?: readonly Slot[];
   /** kv `course_followups` (missing = on): a paid-course lead stops the free-trial drip. */
   courseFollowups?: boolean;
+  /** kv `course_free_day` (missing kv = on; absent here = off): a course lead who asks for a trial stays on the course track. */
+  courseFreeDay?: boolean;
 }
 
 /** Every probe clear: the no-send preview and arm-time callers. */
@@ -265,6 +268,7 @@ export function followupGate(input: FollowupGateInput): FollowupVerdict {
     now,
     ...(input.schedule ? { schedule: input.schedule } : {}),
     ...(input.courseFollowups !== undefined ? { courseFollowups: input.courseFollowups } : {}),
+    ...(input.courseFreeDay !== undefined ? { courseFreeDay: input.courseFreeDay } : {}),
   });
 }
 
@@ -278,6 +282,7 @@ export function conversationGate(input: {
   now: number;
   schedule?: readonly Slot[];
   courseFollowups?: boolean;
+  courseFreeDay?: boolean;
 }): FollowupVerdict {
   const { recent, now } = input;
   const stop = (reason: FollowupStopReason): FollowupStop => ({ verdict: "stop", reason });
@@ -300,6 +305,8 @@ export function conversationGate(input: {
       recent,
       now,
       ...(input.courseFollowups !== undefined ? { enabled: input.courseFollowups } : {}),
+      // With the free day live a trial ask keeps the lead on the course track.
+      ...(input.courseFreeDay !== undefined ? { freeDayOn: input.courseFreeDay } : {}),
     })
   ) {
     return stop("course_lead");

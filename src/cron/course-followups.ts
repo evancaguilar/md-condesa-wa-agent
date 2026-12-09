@@ -42,7 +42,9 @@ import {
 } from "../db/queries.js";
 import {
   COURSE_FOLLOWUPS_KEY,
+  COURSE_FREE_DAY_KEY,
   COURSE_KINDS,
+  activeCourseFor,
   COURSE_PAID_SIGNAL_KEY,
   COURSE_TEMPLATES_KEY,
   COURSE_TEMPLATES_PER_DAY,
@@ -92,6 +94,9 @@ import { DAY } from "./time.js";
 
 const HOUR = 3600;
 
+/** gateState stops that mean "a trial is booked / was taken". */
+const BOOKING_STOP_REASONS: ReadonlySet<string> = new Set(["booking_live", "attended_trial", "booked_before"]);
+
 function nowSec(): number {
   return Math.floor(Date.now() / 1000);
 }
@@ -111,6 +116,15 @@ async function campaignNameOf(env: Env, contact: Contact): Promise<string | null
     return (await getCampaign(env.DB, contact.campaign_id))?.name ?? null;
   } catch {
     return null;
+  }
+}
+
+/** kv `course_free_day` (missing = on, "0" = off). A failed read counts as on. */
+export async function courseFreeDayOn(env: Env): Promise<boolean> {
+  try {
+    return ((await kvGet(env.DB, COURSE_FREE_DAY_KEY)) ?? "").trim() !== "0";
+  } catch {
+    return true;
   }
 }
 
@@ -165,12 +179,31 @@ export async function courseTrackFor(
   contact: Contact,
   convo: readonly ConvoMessage[],
   now: number,
+  /** A free day is already booked / taken (FollowupState probes). */
+  opts: { freeDayUsed?: boolean } = {},
 ): Promise<CourseTrack | null> {
   const paid = await loadCoursePaid(env, contact.phone, now);
   const enabled = await courseFollowupsOn(env);
   if (!enabled && !paid.length) return null;
   const campaignName = await campaignNameOf(env, contact);
-  return courseTrack({ contact, campaignName, recent: convo, now, enabled, paid });
+  // The free-day switch is read only for a campaign whose course has a free day.
+  const freeDayOn = !!activeCourseFor(campaignName, now)?.freeDay && (await courseFreeDayOn(env));
+  return courseTrack({ contact, campaignName, recent: convo, now, enabled, paid, freeDayOn, ...(opts.freeDayUsed ? { freeDayUsed: true } : {}) });
+}
+
+/**
+ * A booked / attended lead of a course campaign whose free day is live
+ * (config + switch): the course's dated steps keep going for them. One
+ * campaign read + one kv read; false on any failure (the old stop stands).
+ */
+export async function freeDayKeepsCourseSteps(env: Env, contact: Contact, now: number): Promise<boolean> {
+  try {
+    if (!(await courseFollowupsOn(env))) return false;
+    const course = activeCourseFor(await campaignNameOf(env, contact), now);
+    return !!course?.freeDay && (await courseFreeDayOn(env));
+  } catch {
+    return false;
+  }
 }
 
 /** Stable per-course token: UNIQUE(phone, kind, token) makes each step at-most-once per course. */
@@ -191,6 +224,8 @@ export async function armCourseFollowups(
   track: CourseTrack,
   facts: ConvoFacts,
   now: number,
+  /** A free day is booked: only the dated steps are armed (courseFollowupPlan `booked`). */
+  opts: { booked?: boolean } = {},
 ): Promise<void> {
   await cancelFollowupsByKinds(env.DB, phone, COURSE_KINDS);
   let sent: string[];
@@ -209,6 +244,7 @@ export async function armCourseFollowups(
     sent,
     phone,
     paid: !!track.paid,
+    ...(opts.booked ? { booked: true } : {}),
   });
   for (const r of rows) {
     await scheduleOrReviveFollowup(env.DB, {
@@ -300,9 +336,14 @@ export async function processCourseFollowup(
   const contact = await getContact(env.DB, phone);
   const now = nowSec();
   // Contact state: opted out, not a lead, human override, declined, visitor,
-  // a booking live / attended / booked before.
-  const early = gateState(await deps.loadState(env, contact, now));
-  if (early) {
+  // a booking live / attended / booked before. With the course's free day live
+  // (config + switch `course_free_day`) a booking does not stop the course:
+  // the dated steps still go; the chat-timed ones stop while the class is
+  // ahead (courseSendDecision `free_day_booked`).
+  const state = await deps.loadState(env, contact, now);
+  const early = gateState(state);
+  const bookingStop = early !== null && BOOKING_STOP_REASONS.has(early.reason);
+  if (early && !(bookingStop && contact && (await freeDayKeepsCourseSteps(env, contact, now)))) {
     deps.onStop?.(early.reason);
     return early.reason === "opted_out" ? "skipped_optout" : "cancelled";
   }
@@ -328,7 +369,8 @@ export async function processCourseFollowup(
   }
   const facts = withLeadDeferral(withChatStop(conversationFacts(convo, now), chat), convo);
   const deferred = !!facts.softDeferral || (facts.deferUntil !== null && facts.deferUntil > now);
-  const track = contact ? await courseTrackFor(env, contact, convo, now) : null;
+  const freeDayUsed = state.bookingLive || state.attended || state.bookedBefore;
+  const track = contact ? await courseTrackFor(env, contact, convo, now, { freeDayUsed }) : null;
   const q = parseQualification(contact);
   const name = greetingName(q.name) || greetingName(contact?.name);
   const v = courseSendDecision({
@@ -340,6 +382,7 @@ export async function processCourseFollowup(
     deferred,
     lastCourseSendTs: await lastCourseSendTs(env, phone),
     lastInbound: contact?.last_inbound_at ?? null,
+    bookingLive: state.bookingLive,
   });
   if (v.act === "wait") return { outcome: "deferred", retryAt: shiftOutOfQuiet(v.retryAt) };
   if (v.act === "stop") {

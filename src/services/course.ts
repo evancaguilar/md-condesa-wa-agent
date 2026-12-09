@@ -25,9 +25,21 @@
 // The free-trial drip stops on the course track (cron/followup-gate.ts stop
 // `course_lead`); the I/O lives in cron/course-followups.ts.
 // kv kill switches `course_followups` and `course_templates` (missing = on, "0" = off).
+//
+// Free day (2026-12-08, Evan; config `freeDay`, kv switch `course_free_day`):
+// a hesitant course lead may come one free day to the REGULAR classes for the
+// child's age, through `freeDay.lastDay`; after that, until the course starts,
+// the first hour of the first day is free (a person confirms, no booking). With
+// a free day live, a trial ask keeps the lead ON the course track; book_trial
+// after the cutoff is refused (freeDayBookingError); the residents-only rule
+// does not apply to that free day; the day-after follow-up carries the offer
+// once prices were given; chat-timed course steps stop while a free day is
+// booked (stop `free_day_booked`); the post-class touch points to the course
+// (coursePostClassText). Switch off or no `freeDay` ⇒ exactly the old behavior.
 
 import type { CourseConfig, CourseGroup, CourseTemplateKey } from "../client-config.js";
 import { CLIENT } from "../client.gen.js";
+import type { ClassClaim } from "../brain/schedule-claims.js";
 import type { Contact } from "../types.js";
 import { cdmxDateStr, cdmxParts, cdmxToEpoch, DAY } from "../cron/time.js";
 import { childAgeMonthsFromText } from "./age-band.js";
@@ -39,6 +51,8 @@ const HOUR = 3600;
 export const COURSE_FOLLOWUPS_KEY = "course_followups";
 /** kv kill switch for the closed-window template fallback (missing = on, "0" = off). */
 export const COURSE_TEMPLATES_KEY = "course_templates";
+/** kv kill switch of the free day for course leads (missing = on, "0" = off). */
+export const COURSE_FREE_DAY_KEY = "course_free_day";
 
 /** The course follow-up kinds, in send order. */
 export const COURSE_KINDS = ["course_same_day", "course_next_day", "course_early_price", "course_last_call"] as const;
@@ -131,6 +145,81 @@ export function activeCourseFor(
 
 // ---- who is on the course track --------------------------------------------------
 
+// ---- the free day (2026-12-08) -----------------------------------------------------
+
+/**
+ * Which free-day offer applies now: `free_day` (one free day in the regular
+ * classes, through `freeDay.lastDay`), `first_hour` (after that, until the
+ * first-hour window ends: the course's first hour is free), or null (no
+ * `freeDay` in config, or past both).
+ */
+export type CourseFreeDayPhase = "free_day" | "first_hour";
+
+/** "HH:mm" → minutes. */
+function hhmmMinutes(t: string): number {
+  const [h, m] = t.split(":").map(Number) as [number, number];
+  return h * 60 + (m || 0);
+}
+
+/** "YYYY-MM-DD" + "HH:mm" (CDMX wall clock) → epoch seconds. */
+function cdmxAt(date: string, time: string): number {
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  const [hh, mm] = time.split(":").map(Number) as [number, number];
+  return cdmxToEpoch(y, m, d, hh, mm || 0, 0);
+}
+
+/** Pure. The free-day phase of a course at `now` (see CourseFreeDayPhase). */
+export function courseFreeDayPhase(course: CourseConfig, now: number): CourseFreeDayPhase | null {
+  const f = course.freeDay;
+  if (!f) return null;
+  if (now <= endOfCdmxDay(f.lastDay)) return "free_day";
+  if (f.firstHourFree && now < cdmxAt(f.firstHourFree.date, f.firstHourFree.until)) return "first_hour";
+  return null;
+}
+
+const WEEKDAYS_ES = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+const MONTHS_ES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+/** Pure. "2026-12-19" → "sábado 19 de diciembre". */
+export function spanishDateLabel(date: string): string {
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  const wd = new Date(Date.UTC(y, m - 1, d, 12)).getUTCDay();
+  return `${WEEKDAYS_ES[wd]} ${d} de ${MONTHS_ES[m - 1]}`;
+}
+
+/** Pure. "09:00" → "9:00 am", "14:00" → "2:00 pm". */
+export function spanishClock(t: string): string {
+  const min = hhmmMinutes(t);
+  const h = Math.floor(min / 60);
+  const mm = String(min % 60).padStart(2, "0");
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${mm} ${h < 12 ? "am" : "pm"}`;
+}
+
+/**
+ * Pure. A book_trial for a course-track lead that the free-day rules refuse,
+ * as the tool-result reason for the model; null = allowed (or no free day on
+ * this track). `free_day`: the class date must be on or before the last free
+ * day. `first_hour`: nothing is booked — the first hour of the course is the
+ * offer and a person confirms it.
+ */
+export function freeDayBookingError(track: CourseTrack | null, trialDate: string): string | null {
+  if (!track?.freeDay) return null;
+  const c = track.course;
+  const f = c.freeDay!;
+  const last = spanishDateLabel(f.lastDay);
+  const firstHour = f.firstHourFree
+    ? ` Offer instead the free first hour of the course: ${spanishDateLabel(f.firstHourFree.date)} from ${spanishClock(f.firstHourFree.from)} to ${spanishClock(f.firstHourFree.until)} — tell them to come that day at ${spanishClock(f.firstHourFree.from)}, say a person from the team writes to them to confirm («una persona del equipo te escribe para confirmar» — that phrase hands the chat to the team), and set escalation_reason "primera hora gratis ${c.name}".`
+    : "";
+  if (track.freeDay === "first_hour") {
+    return `the free day in regular classes for ${c.name} leads ended on ${last} (${f.lastDay}). Do not book any class and do not call book_trial again for this lead.${firstHour} End with send_reply.`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trialDate) && trialDate > f.lastDay) {
+    return `the free day in regular classes for ${c.name} leads is only until ${last} (${f.lastDay}); trial_date ${trialDate} is after that. Do not book it: offer a day of the child's regular class on or before ${last}, or invite them to reserve the course place on the course page. End with send_reply.`;
+  }
+  return null;
+}
+
 /** Why a course lead left the course track. */
 export type CourseExit = "asked_trial" | "asked_adult" | "under_age";
 
@@ -145,7 +234,9 @@ function norm(s: string): string {
 }
 
 /** The parent asks for the free trial (normalized text). "Probar primero" is not
- *  it: the guide answers that with a paid single day. */
+ *  it: without a free day the guide answers that with a paid single day; with
+ *  the free day live (courseFreeDayPhase) it is answered with the free day, and
+ *  no trial ask takes the lead off the course track. */
 const TRIAL_ASK_RE =
   /\b(?:clases?|dias?) (?:de )?(?:prueba|muestra|gratis|gratuit[oa]s?)\b|\bprueba gratis\b|\bfree (?:trial|class)\b|\btrial class\b/;
 /** Adult classes come up in the parent's own words (normalized text). */
@@ -191,12 +282,14 @@ export function courseChildAgeMonths(
  * Pure. Why this course lead is no longer on the course track, or null. The
  * parent asking for a trial or an adult class (any message in the window), or
  * a child under the course's minimum age. Order: age first (a 2-year-old is a
- * Baby Fight Club lead whatever else was said).
+ * Baby Fight Club lead whatever else was said). `keepOnTrialAsk` (a free day
+ * is live): a trial ask is answered inside the course track, not an exit.
  */
 export function courseExit(
   contact: Pick<Contact, "qualification"> | null,
   recent: readonly CourseMessage[],
   course: CourseConfig,
+  opts: { keepOnTrialAsk?: boolean } = {},
 ): CourseExit | null {
   const age = courseChildAgeMonths(contact, recent);
   if (age !== null && age < course.minAgeMonths) return "under_age";
@@ -205,7 +298,7 @@ export function courseExit(
     const raw = m.body ?? "";
     const n = norm(raw);
     if (!n) continue;
-    if (TRIAL_ASK_RE.test(n)) return "asked_trial";
+    if (!opts.keepOnTrialAsk && TRIAL_ASK_RE.test(n)) return "asked_trial";
     if (ADULT_ASK_RE.test(n) || adultSelfSignal(raw)) return "asked_adult";
   }
   return null;
@@ -216,6 +309,12 @@ export interface CourseTrack {
   ageMonths: number | null;
   /** The family already paid this course (the site's paid signal, kv `course_paid:<key>:<phone>`). */
   paid?: CoursePaidMarker | null;
+  /** Config `freeDay` present and switch `course_free_day` on (a trial ask keeps the track). */
+  freeDayOn?: boolean;
+  /** The free-day offer live now (courseFreeDayPhase); absent = none at this moment. */
+  freeDay?: CourseFreeDayPhase;
+  /** This lead already has a free day booked or taken (do not offer another). */
+  freeDayUsed?: boolean;
 }
 
 /**
@@ -238,6 +337,13 @@ export function courseTrack(input: {
    * chases it, and the brain is told it already paid.
    */
   paid?: readonly CoursePaidMarker[];
+  /**
+   * kv `course_free_day` as read by the caller (missing kv = on). Absent here
+   * = OFF: a pure caller that does not pass it gets the pre-free-day behavior.
+   */
+  freeDayOn?: boolean;
+  /** A free day is already booked / taken (copied onto the track). */
+  freeDayUsed?: boolean;
 }): CourseTrack | null {
   const courses = input.courses ?? shippedCourses();
   for (const m of input.paid ?? []) {
@@ -249,8 +355,58 @@ export function courseTrack(input: {
   if (input.enabled === false) return null;
   const course = activeCourseFor(input.campaignName, input.now, courses);
   if (!course) return null;
-  if (courseExit(input.contact, input.recent, course)) return null;
-  return { course, ageMonths: courseChildAgeMonths(input.contact, input.recent) };
+  // A free day configured and switched on: a trial ask is answered inside the
+  // course track (whatever the phase), so the free-trial drip never takes over.
+  const freeDayOn = input.freeDayOn === true && !!course.freeDay;
+  if (courseExit(input.contact, input.recent, course, { keepOnTrialAsk: freeDayOn })) return null;
+  const track: CourseTrack = { course, ageMonths: courseChildAgeMonths(input.contact, input.recent) };
+  if (freeDayOn) {
+    track.freeDayOn = true;
+    const phase = courseFreeDayPhase(course, input.now);
+    if (phase) track.freeDay = phase;
+    if (input.freeDayUsed) track.freeDayUsed = true;
+  }
+  return track;
+}
+
+/** Pure. One of our messages already gave this lead the course's prices or its page. */
+export function coursePricesGiven(course: CourseConfig, recent: readonly CourseMessage[]): boolean {
+  if (courseLinkSent(course, recent)) return true;
+  return recent.some((m) => m.direction !== "in" && pricesInText(m.body ?? "").some((p) => course.prices.includes(p)));
+}
+
+/** The brain turn's view of the course track (prompt.ts courseLines, claude.ts book_trial). */
+export interface CourseTurnInput {
+  contact: Pick<Contact, "qualification">;
+  campaign?: { name: string } | null;
+  history?: readonly CourseMessage[];
+  nowCdmx: string;
+  courseGate?: boolean;
+  coursePaid?: readonly CoursePaidMarker[];
+  /** kv `course_free_day` (ConvoContext.courseFreeDay): absent = off. */
+  courseFreeDay?: boolean;
+  /** kv booking_recorded (ConvoContext.recordedBooking): a booking on file. */
+  recordedBooking?: unknown;
+  /** ConvoContext.offer: stage "attended" = already came to a trial. */
+  offer?: { stage?: { stage?: string } };
+}
+
+/** Pure. The course track of a brain turn, or null. Same rules as courseTrack. */
+export function courseTrackOfTurn(ctx: CourseTurnInput): CourseTrack | null {
+  const paid = ctx.coursePaid ?? [];
+  if ((ctx.courseGate === false || !ctx.campaign) && !paid.length) return null;
+  const now = cdmxIsoEpoch(ctx.nowCdmx);
+  if (now === null) return null;
+  return courseTrack({
+    contact: ctx.contact,
+    campaignName: ctx.campaign?.name ?? null,
+    recent: ctx.history ?? [],
+    now,
+    paid,
+    ...(ctx.courseGate === false ? { enabled: false } : {}),
+    freeDayOn: ctx.courseFreeDay === true,
+    freeDayUsed: !!ctx.recordedBooking || ctx.offer?.stage?.stage === "attended",
+  });
 }
 
 // ---- copy -----------------------------------------------------------------------
@@ -298,9 +454,17 @@ export function courseSameDayText(course: CourseConfig, name: string, ageMonths:
  * (early prices while they apply, then the regular-price copy), else the age
  * question.
  */
-export function courseNextDayText(course: CourseConfig, name: string, ageMonths: number | null, now = 0): string {
+export function courseNextDayText(
+  course: CourseConfig,
+  name: string,
+  ageMonths: number | null,
+  now = 0,
+  /** The free-day variant (courseNextDayFreeDay decided it may go). */
+  freeDay = false,
+): string {
   const group = courseGroupFor(course, ageMonths);
   const link = courseLink(course);
+  if (freeDay && course.copy.nextDayFreeDay) return fillCourseCopy(course.copy.nextDayFreeDay, { name, link });
   if (!group) return fillCourseCopy(course.copy.nextDayNoAge, { name, link });
   const regular = course.earlyPriceUntil !== undefined && !earlyPriceValid(course, now);
   const tpl = regular && course.copy.nextDayWithGroupRegular ? course.copy.nextDayWithGroupRegular : course.copy.nextDayWithGroup;
@@ -464,6 +628,8 @@ export function courseFollowupPlan(input: {
   phone?: string;
   /** The family already paid (CourseTrack.paid): nothing is armed. */
   paid?: boolean;
+  /** A free day is booked (upcoming class): only the dated rows are armed. */
+  booked?: boolean;
 }): CourseRow[] {
   const { course, now } = input;
   if (input.paid) return [];
@@ -472,11 +638,12 @@ export function courseFollowupPlan(input: {
   const rows: CourseRow[] = [];
   const early = has("course_early_price") ? null : courseEarlyReminderDue(course, now, input.phone);
   const last = has("course_last_call") ? null : courseLastCallDue(course, now, input.phone);
-  if (!input.deferred && !has("course_same_day")) {
+  const chatTimed = !input.deferred && !input.booked;
+  if (chatTimed && !has("course_same_day")) {
     const due = courseSameDayDue(input.lastInbound, now);
     if (due !== null && due <= end) rows.push({ kind: "course_same_day", dueAt: due });
   }
-  if (!input.deferred && !has("course_next_day")) {
+  if (chatTimed && !has("course_next_day")) {
     const due = courseNextDayDue(input.lastInbound, now);
     const clash = [early, last].some((d) => d !== null && Math.abs(d - due) < COURSE_MIN_GAP_SECONDS);
     if (due <= end && !clash) rows.push({ kind: "course_next_day", dueAt: due });
@@ -498,7 +665,9 @@ export type CourseStopReason =
   | "started"
   | "no_copy"
   /** The site said this family paid (labelled `course_paid` in cron/followup-gate.ts). */
-  | "paid";
+  | "paid"
+  /** A free day is booked and still ahead: the chat-timed steps wait it out (the booking reminders speak). */
+  | "free_day_booked";
 
 export type CourseSendVerdict =
   | { act: "send"; text: string }
@@ -510,6 +679,31 @@ export function courseLinkSent(course: CourseConfig, recent: readonly CourseMess
   const page = (course.landingUrl ?? "").replace(/^https?:\/\//, "").replace(/\/+$/, "");
   if (!page) return false;
   return recent.some((m) => m.direction !== "in" && (m.body ?? "").includes(page));
+}
+
+/**
+ * Pure. Does the day-after follow-up carry the free-day offer? Only in the
+ * `free_day` phase (through the last free day), to a lead who already got the
+ * course's prices or page from us, has no free day booked / taken, and when the
+ * config has the copy. Otherwise the regular next-day copy goes unchanged.
+ */
+export function courseNextDayFreeDay(track: CourseTrack, recent: readonly CourseMessage[]): boolean {
+  if (track.freeDay !== "free_day" || track.freeDayUsed || !track.course.copy.nextDayFreeDay) return false;
+  return coursePricesGiven(track.course, recent);
+}
+
+/**
+ * Pure. The post-class message of a course-track lead who came to the free
+ * day (cron/post-trial.ts: post_trial_d0 → `afterFreeDay`, post_trial_d3 →
+ * `afterFreeDayFollowup`), or null = the regular copy. Only while the free day
+ * is configured and switched on for this track and before the course ends.
+ */
+export function coursePostClassText(track: CourseTrack | null, kind: string, name: string): string | null {
+  if (!track || track.paid || !track.freeDayOn) return null;
+  const c = track.course;
+  const tpl = kind === "post_trial_d0" ? c.copy.afterFreeDay : kind === "post_trial_d3" ? c.copy.afterFreeDayFollowup : undefined;
+  if (!tpl || !c.landingUrl) return null;
+  return fillCourseCopy(tpl, { name, link: courseLink(c) });
 }
 
 /**
@@ -527,12 +721,19 @@ export function courseSendDecision(input: {
   /** When the last other course follow-up was sent, if one was. */
   lastCourseSendTs: number | null;
   lastInbound: number | null;
+  /** A trial booking is still ahead (FollowupState.bookingLive). */
+  bookingLive?: boolean;
 }): CourseSendVerdict {
   const { track, now } = input;
   if (!track) return { act: "stop", reason: "off_track" };
   if (track.paid) return { act: "stop", reason: "paid" };
   const tooSoon = input.lastCourseSendTs !== null && now - input.lastCourseSendTs < COURSE_MIN_GAP_SECONDS;
   const liveChat = input.lastInbound !== null && now - input.lastInbound < COURSE_LIVE_CHAT_SECONDS;
+  // A free day on the calendar: the booking reminders / anti-no-show sequence
+  // speak; the chat-timed course steps stop (the dated ones still go).
+  if (input.bookingLive && (input.kind === "course_same_day" || input.kind === "course_next_day")) {
+    return { act: "stop", reason: "free_day_booked" };
+  }
   if (input.kind === "course_same_day") {
     if (tooSoon) return { act: "stop", reason: "too_soon" };
     if (input.deferred) return { act: "stop", reason: "deferred" };
@@ -544,7 +745,8 @@ export function courseSendDecision(input: {
   if (input.kind === "course_next_day") {
     if (tooSoon) return { act: "stop", reason: "too_soon" };
     if (input.deferred) return { act: "stop", reason: "deferred" };
-    return { act: "send", text: courseNextDayText(track.course, input.name, track.ageMonths, now) };
+    const freeDay = courseNextDayFreeDay(track, input.recent);
+    return { act: "send", text: courseNextDayText(track.course, input.name, track.ageMonths, now, freeDay) };
   }
   if (input.kind === "course_last_call") {
     const text = courseLastCallText(track.course, input.name, now);
@@ -700,6 +902,161 @@ export function skipClaimsForCourse(
   return activeCourseFor(campaignName, now, courses) !== null && !TRIAL_TALK_RE.test(body);
 }
 
+// ---- mixed replies: regular class + the course's own sessions (2026-12-08) -------------
+//
+// With the free day, one reply can offer a regular class (judged against the
+// grid) AND name the course's sessions ("9 am a 2 pm", "lunes 21 a las 9").
+// Those course parts are taken out before the grid judges the rest: the claims
+// check drops claims that are course sessions (dropCourseSessionClaims, in
+// brain/claims-check.ts judgeClaims) and the regex slot guard reads the reply
+// without them (courseNeutralText, in brain/claude.ts guardUnverifiedSlotClaim).
+
+function courseSessionSets(course: CourseConfig): {
+  dates: Set<string>;
+  weekdays: Set<number>;
+  starts: Set<string>;
+  ends: Set<string>;
+  windows: { from: number; until: number }[];
+} | null {
+  const s = course.sessions;
+  if (!s || !s.dates.length || !s.times.length) return null;
+  const dates = new Set(s.dates);
+  // ClaimDay weekday: 0 = Monday.
+  const weekdays = new Set(
+    s.dates.map((d) => {
+      const [y, m, dd] = d.split("-").map(Number) as [number, number, number];
+      return (new Date(Date.UTC(y, m - 1, dd, 12)).getUTCDay() + 6) % 7;
+    }),
+  );
+  const times = [...s.times, ...(course.freeDay?.firstHourFree ? [course.freeDay.firstHourFree] : [])];
+  return {
+    dates,
+    weekdays,
+    starts: new Set(times.map((t) => t.from)),
+    ends: new Set(times.map((t) => t.until)),
+    windows: times.map((t) => ({ from: hhmmMinutes(t.from), until: hhmmMinutes(t.until) })),
+  };
+}
+
+/**
+ * Pure. Is this extracted claim about the course's own sessions (not a class
+ * on the grid)? A claim on course dates only, at no time or inside a session;
+ * a claim on the course's weekdays at a session's start; a claim with no day at
+ * a session's start / end; or a claim whose own words name the course.
+ */
+export function isCourseSessionClaim(claim: ClassClaim, course: CourseConfig): boolean {
+  const s = courseSessionSets(course);
+  if (!s) return false;
+  if (/\bcurso\b|campamento/i.test(claim.quote) && claim.disciplines.length === 0) return true;
+  if (claim.days.length === 0) {
+    return claim.time !== null && claim.disciplines.length === 0 && (s.starts.has(claim.time) || s.ends.has(claim.time));
+  }
+  const onCourseDays = claim.days.every((d) => (d.kind === "date" ? s.dates.has(d.ymd) : s.weekdays.has(d.weekday)));
+  if (!onCourseDays) return false;
+  if (claim.days.some((d) => d.kind === "weekday")) {
+    return claim.time === null ? claim.partOfDay === null || claim.partOfDay === "morning" : s.starts.has(claim.time);
+  }
+  if (claim.time === null) return true;
+  const t = hhmmMinutes(claim.time);
+  return s.windows.some((w) => t >= w.from && t < w.until) || s.ends.has(claim.time);
+}
+
+/**
+ * Pure. The claims the grid should judge: for a lead of a live course
+ * campaign, without the course's own sessions; anyone else, unchanged.
+ */
+export function dropCourseSessionClaims<T extends ClassClaim>(
+  claims: readonly T[],
+  campaignName: string | null | undefined,
+  now: number,
+  courses: readonly CourseConfig[] = shippedCourses(),
+): T[] {
+  const course = activeCourseFor(campaignName, now, courses);
+  if (!course) return [...claims];
+  return claims.filter((c) => !isCourseSessionClaim(c, course));
+}
+
+const TIME_TOKEN = String.raw`(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?\s?m\.?|p\.?\s?m\.?|hrs?\.?|h\b)?`;
+const SPAN_RE = new RegExp(String.raw`(?:\bde\s+(?:las\s+)?)?\b${TIME_TOKEN}\s*(?:a|-|–|al|hasta)\s+(?:las\s+)?${TIME_TOKEN}`, "gi");
+const WEEKDAY_WORD = String.raw`(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)`;
+const MONTH_WORD = String.raw`(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)`;
+const TRAIL_TIME = String.raw`(?:\s*,?\s*(?:desde\s+|a\s+partir\s+de\s+)?(?:a\s+|de\s+)?las\s+${TIME_TOKEN})?`;
+// Date ranges say "al" ("21 al 23", "4 al 6 de enero"); "a" / "y" are left alone ("a las 4 y 5 pm").
+const RANGE_RE = new RegExp(String.raw`\b(\d{1,2})\s+al\s+(?:el\s+)?(\d{1,2})\b(?:\s+de\s+${MONTH_WORD})?`, "gi");
+const DAY_MONTH_RE = new RegExp(String.raw`(?:\b${WEEKDAY_WORD}\s+)?\b(\d{1,2})\s+de\s+${MONTH_WORD}${TRAIL_TIME}`, "gi");
+const WEEKDAY_DAY_RE = new RegExp(String.raw`\b${WEEKDAY_WORD}\s+(\d{1,2})\b${TRAIL_TIME}`, "gi");
+
+function fold(s: string): string {
+  return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+/** A parsed clock token → minutes (am/pm from the suffix; `pmIfBefore` for a bare end hour). */
+function tokenMinutes(h: string, m: string | undefined, suf: string | undefined, pmIfBefore?: number): number {
+  let hour = Number(h);
+  const sfx = (suf ?? "").replace(/[\s.]/g, "").toLowerCase();
+  if (sfx === "pm" && hour < 12) hour += 12;
+  if (sfx === "am" && hour === 12) hour = 0;
+  let min = hour * 60 + (m ? Number(m) : 0);
+  if (!sfx && pmIfBefore !== undefined && min <= pmIfBefore && hour < 12) min += 12 * 60;
+  return min;
+}
+
+/**
+ * Pure. The reply as the regex slot guard should read it for a course lead:
+ * the course's session spans ("9 am a 2 pm", "de 9 a 12"), its date mentions
+ * ("21 al 23 de diciembre", "lunes 21 a las 9", "4 de enero") and its weekday
+ * range ("de lunes a miércoles") blanked out. Everything else is untouched, so
+ * a regular class in the same reply is still judged.
+ */
+export function courseNeutralText(text: string, course: CourseConfig): string {
+  const s = courseSessionSets(course);
+  if (!s) return text;
+  const sessionDays = new Map<string, Set<number>>(); // "21" → weekdays (0 = Sunday) it falls on
+  const dayMonth = new Set<string>(); // "21 diciembre"
+  for (const d of s.dates) {
+    const [y, m, dd] = d.split("-").map(Number) as [number, number, number];
+    const wd = new Date(Date.UTC(y, m - 1, dd, 12)).getUTCDay();
+    const k = String(dd);
+    if (!sessionDays.has(k)) sessionDays.set(k, new Set());
+    sessionDays.get(k)!.add(wd);
+    dayMonth.add(`${dd} ${MONTHS_ES[m - 1]}`);
+  }
+  const startMin = new Set([...s.starts].map(hhmmMinutes));
+  const trailOk = (h?: string, m?: string, suf?: string) => h === undefined || startMin.has(tokenMinutes(h, m, suf));
+  const wdIndex = (w: string) => WEEKDAYS_ES.map(fold).indexOf(fold(w));
+  let out = text.replace(SPAN_RE, (all, h1, m1, s1, h2, m2, s2) => {
+    const from = tokenMinutes(h1, m1, s1);
+    const until = tokenMinutes(h2, m2, s2, from);
+    return s.windows.some((w) => w.from === from && w.until === until) ? " " : all;
+  });
+  out = out.replace(RANGE_RE, (all, a, b, month) => {
+    const ok = sessionDays.has(String(Number(a))) && sessionDays.has(String(Number(b)));
+    const monthOk = !month || [...dayMonth].some((x) => x.endsWith(fold(month)));
+    return ok && monthOk ? " " : all;
+  });
+  out = out.replace(DAY_MONTH_RE, (all, wd, d, month, h, m, suf) => {
+    if (!dayMonth.has(`${Number(d)} ${fold(month)}`)) return all;
+    if (wd && !sessionDays.get(String(Number(d)))?.has(wdIndex(wd))) return all;
+    return trailOk(h, m, suf) ? " " : all;
+  });
+  out = out.replace(WEEKDAY_DAY_RE, (all, wd, d, h, m, suf) => {
+    if (!sessionDays.get(String(Number(d)))?.has(wdIndex(wd))) return all;
+    return trailOk(h, m, suf) ? " " : all;
+  });
+  // The course's weekday range ("de lunes a miércoles").
+  const wds = [...new Set([...s.dates].map((d) => {
+    const [y, m, dd] = d.split("-").map(Number) as [number, number, number];
+    return new Date(Date.UTC(y, m - 1, dd, 12)).getUTCDay();
+  }))].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+  if (wds.length >= 2) {
+    const first = WEEKDAYS_ES[wds[0]!]!;
+    const last = WEEKDAYS_ES[wds[wds.length - 1]!]!;
+    const accent = (w: string) => w.replace(/[áéíóú]/g, (ch) => `[${ch}${fold(ch)}]`);
+    out = out.replace(new RegExp(String.raw`(?:\bde\s+)?\b${accent(first)}\s+a\s+${accent(last)}\b`, "gi"), " ");
+  }
+  return out.replace(/[ \t]{2,}/g, " ");
+}
+
 /** Pure. A lead of a live course campaign (no schedule image, no trial-first enrol block). */
 export function isCourseLead(
   campaignName: string | null | undefined,
@@ -733,7 +1090,7 @@ export function courseContextLines(track: CourseTrack): string[] {
   const lines = [
     "<curso>",
     `Este lead llegó por la campaña del ${c.name}, un curso PAGADO para niños desde ${years} años (los datos están en <campaign_info>). Tu meta es inscribir al niño en el curso.`,
-    "- NO ofrezcas clase de prueba, día gratis ni clases de adultos. Solo si el papá o la mamá lo pide, contéstale sobre eso.",
+    ...(track.freeDay ? courseFreeDayLines(track) : ["- NO ofrezcas clase de prueba, día gratis ni clases de adultos. Solo si el papá o la mamá lo pide, contéstale sobre eso."]),
     `- Menores de ${years} años no entran al curso: ofrece Baby Fight Club.`,
   ];
   const link = courseLink(c);
@@ -760,6 +1117,39 @@ export function courseContextLines(track: CourseTrack): string[] {
       : `- Cierre: cuando quiera inscribirse, apartar o pagar, ${page} y dile que una persona del equipo le escribe en unos minutos con el link de pago (esa frase le pasa el chat al equipo; pon escalation_reason "inscripción ${c.name}"). No pidas datos de pago ni prometas un precio distinto al de <campaign_info>.`,
   );
   lines.push("</curso>");
+  return lines;
+}
+
+/**
+ * Pure. The free-day rules of the <curso> block (replace the "NO ofrezcas
+ * clase de prueba…" line while a free-day phase is live). Dates from config.
+ */
+export function courseFreeDayLines(track: CourseTrack): string[] {
+  const c = track.course;
+  const f = c.freeDay;
+  if (!f || !track.freeDay) return [];
+  const last = spanishDateLabel(f.lastDay);
+  const lines = [
+    "- Primero el curso, siempre: en tu primera respuesta y cuando des precios habla solo del curso, sus precios y su página. Nunca menciones un día gratis ni una clase de prueba en el primer mensaje ni antes de haberle dado los precios.",
+  ];
+  if (track.freeDayUsed) {
+    lines.push(
+      "- Este lead ya tiene agendado (o ya tomó) su día gratis: no le ofrezcas otro. Invítalo a apartar su lugar del curso en recepción o en la página.",
+    );
+  } else if (track.freeDay === "free_day") {
+    lines.push(
+      `- Día gratis, solo si duda o lo pide: si después de darle precios el papá o la mamá duda ("lo voy a pensar", "está caro", "no conozco la academia", "¿puede probar primero?") o pide una clase de prueba o gratis, ofrécele que su hijo o hija venga UN día gratis a nuestras clases regulares, a la clase de su edad del horario regular, para que conozcan la academia. Es hasta el ${last}. Agéndalo con book_trial (la clase regular de niños de su edad). Dile que si le gusta, ese mismo día puede apartar su lugar del curso en recepción o en la página.`,
+    );
+  } else if (f.firstHourFree) {
+    const fh = f.firstHourFree;
+    lines.push(
+      `- El día gratis en clases regulares terminó el ${last}. Ahora, solo si después de darle precios duda o pide una clase de prueba o gratis: la primera hora del curso es gratis, el ${spanishDateLabel(fh.date)} de ${spanishClock(fh.from)} a ${spanishClock(fh.until)}. Dile que su hijo o hija venga ese día a las ${spanishClock(fh.from)} a conocer y que si le gusta puede quedarse e inscribirse ahí mismo. No llames book_trial. Dile que una persona del equipo le escribe para confirmar (esa frase le pasa el chat al equipo; pon escalation_reason "primera hora gratis ${c.name}").`,
+    );
+  }
+  lines.push(
+    "- Es para cualquier familia, viva o no en la Ciudad de México: no preguntes dónde vive.",
+    "- No ofrezcas clases de adultos. Solo si el papá o la mamá lo pide, contéstale sobre eso.",
+  );
   return lines;
 }
 

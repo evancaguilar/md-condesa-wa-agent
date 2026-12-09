@@ -142,3 +142,47 @@ Unknown fields are ignored; a known field with the wrong type is a 400. Body ≤
 **What the bot does.** Matches the phone to an existing chat (exact 521 / 52 shapes, then last 10 digits); stores kv `course_paid:<courseKey>:<phone>`; cancels the phone's scheduled course steps and free-trial drip nudges; posts ONE line to #wa-leads (last 4 digits, option, amount; never the name). From then on, while the course runs: no course step or drip nudge is armed or sent (stop `course_paid`), and the brain's `<curso>` block says the family already paid (logistics only; payment, invoices, changes, another child → a person). An unknown phone still gets the marker and the note; no contact is created and nothing is sent to the parent. `contacts.status` is not changed.
 
 **Today (site `origin/main`)** nothing calls the bot: `functions/api/invierno/pagar.js` `onRequestPost` charges (`createPayment`), saves the Airtable rows (`saveSignup`) and posts to `INVIERNO_SLACK_WEBHOOK` (`notifySlack`); `functions/api/invierno/webhook.js` re-reads the payment and re-saves on a missed write. Both have the parent's phone at that point (`order.parent.phone`, from the form, normalized by `normPhone` in `functions/_lib/agendar.js` to 10 digits or `+<digits>`; the webhook unpacks it from the payment's `metadata.invierno`). The site change is one helper, called in both places with `{ phone: order.parent.phone, courseKey: "invierno-2026", paymentId: String(p.id), amount: p.transaction_amount, option: describe(order), children: order.kids.length }`.
+
+## 6. Free day in regular classes (Evan, 2026-12-08) — NOT live
+
+Branch `feat/course-free-day`. Kill switch kv `course_free_day` (missing = ON, "0" = off: today's behavior, a trial ask leaves the course track). Dates live in `client.mjs → courses[0].freeDay` (`lastDay` 2026-12-19; `firstHourFree` 2026-12-21 09:00–10:00) and `sessions` (course days and hours, used only so the class-grid checks skip the course's own hours).
+
+### Campaign #17 text — replace this sentence (edit at the same time as the merge)
+
+Old:
+
+```
+- Este lead pregunta por el curso de invierno. No le ofrezcas clase de prueba gratis ni horarios de clases regulares y no llames book_trial, salvo que la persona misma pregunte por las clases regulares de la academia (entonces responde con la base de conocimiento, como siempre).
+```
+
+New:
+
+```
+- Este lead pregunta por el curso de invierno. Primero el curso: en tu primera respuesta y cuando des precios habla solo del curso, sus precios y su página; no menciones clase de prueba ni día gratis antes de haberle dado los precios. Si después de los precios la persona duda o pide probar, sigue las reglas del bloque <curso> sobre el día gratis en clases regulares. Si la persona pregunta por las clases regulares de la academia, responde con la base de conocimiento, como siempre.
+```
+
+If the switch is turned off, put the old sentence back.
+
+### Staff rule (front desk, WhatsApp)
+
+```
+1. Primero el curso y su precio, siempre, con la página.
+2. El día gratis en clases regulares (la clase de su edad) solo si la familia duda o pide probar.
+3. Último día gratis: sábado 19 de diciembre.
+4. Desde el 20 de diciembre: la primera hora del lunes 21 (9 a 10 am) es gratis, sin agendar.
+5. Después de su clase, ofrece inscribirse al curso ahí mismo.
+```
+
+### What the bot does
+
+- `<curso>` block (services/course.ts `courseFreeDayLines`): course and prices first; the free day only on hesitation after prices, booked with `book_trial` in the child's regular class; until Dec 19. From Dec 20 to Mon Dec 21 10:00: the first hour of the course instead, no booking, «una persona del equipo te escribe para confirmar» + `escalation_reason "primera hora gratis Curso de Invierno"` (a #wa-leads task). Open to every family (no residents question). No adult classes unless the parent asks.
+- `book_trial` refuses a course lead's date after Dec 19 (and every booking from Dec 20) with a tool error that tells the model what to offer instead.
+- Follow-ups: a trial ask no longer drops the lead into the free-trial drip. `course_next_day` carries the free-day line only if prices or the page were already given and before Dec 19. With a free day booked, the chat-timed steps (`course_same_day`, `course_next_day`) stop (`course_free_day_booked`); the dated ones (Dec 14 price, Dec 18 last call) still go.
+- After the class: post-trial d0 and d3 send the course texts below instead of the membership pitch (d6 and the no-show messages are unchanged).
+- Slack booking FYI: «📅 Clase de prueba agendada — Curso de Invierno» + «🎒 Lead del Curso de Invierno (día gratis): después de la clase, recepción le ofrece inscribirse al curso.»
+
+### Copy (client.mjs → courses[0].copy)
+
+- `nextDayFreeDay`: «Hola{nombre}, te escribo para seguir con el Curso de Invierno. Si antes de decidir quieren conocer la academia, tu peque puede venir un día gratis a una de nuestras clases regulares para su edad, hasta el sábado 19 de diciembre. Si le gusta, ese mismo día pueden apartar su lugar en el curso. Qué día les queda mejor? Aquí está todo del curso: {link}»
+- `afterFreeDay` (post-trial d0): «Hola{nombre}, qué gusto que vinieron a conocer la academia. Si a tu peque le gustó, puedes apartar su lugar en el Curso de Invierno en recepción o aquí: {link} Te ayudo con algo?»
+- `afterFreeDayFollowup` (post-trial d3, free-form only; skipped when the window is closed): «Hola{nombre}, te escribo para seguir con el Curso de Invierno. Ya que conocieron la academia, te aparto el lugar de tu peque? Fechas, opciones y precios: {link}»

@@ -454,8 +454,12 @@ test("end to end — rows already queued in the generic sequence are stopped at 
   assert.ok(kinds.includes("course_next_day") && kinds.includes("course_early_price"), kinds.join());
 });
 
-test("end to end — the parent asks for a trial: the ordinary drip resumes, for a CHILD (never adult copy)", async () => {
+// 2026-12-08: with the free day live (kv `course_free_day`, missing = on) a
+// trial ask keeps the lead on the course track (test/course-free-day.test.ts).
+// This is the switch-off case: the behavior before the free day.
+test("end to end — free day switched off: the parent asks for a trial, the ordinary drip resumes, for a CHILD (never adult copy)", async () => {
   const s = setup();
+  s.raw.prepare(`INSERT INTO kv(key, value) VALUES('course_free_day', '0')`).run();
   s.say(lead(PREFILL, at(7, 10)));
   s.say(bot(FIRST_CONTACT, at(7, 10, 1)));
   s.say(lead("Tiene 8 años, ¿tienen clase de prueba?", at(7, 10, 5)));

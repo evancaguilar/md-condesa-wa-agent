@@ -183,6 +183,8 @@ export function buildContext(c: EvalCase, nowSec: number): BuiltCase {
       promoLines: true,
       stageLine: true,
     },
+    // As in production: kv `course_free_day` missing = on (inbound.ts).
+    courseFreeDay: true,
   };
   return {
     ctx,

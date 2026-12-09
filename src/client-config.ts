@@ -726,6 +726,36 @@ export interface CourseConfig {
     earlyPriceReminder?: string;
     /** 3 days before `startsOn`. */
     lastCall?: string;
+    /** Day after the lead's last message, free-day variant (services/course.ts
+     *  courseNextDayText): only to a lead who already got prices / the page,
+     *  only through `freeDay.lastDay`, only with the `course_free_day` switch on. */
+    nextDayFreeDay?: string;
+    /** Post-class message after the free day (cron/post-trial.ts post_trial_d0,
+     *  free-form only): point to the course instead of the membership pitch. */
+    afterFreeDay?: string;
+    /** Same, +3 days (post_trial_d3, free-form only). */
+    afterFreeDayFollowup?: string;
+  };
+  /**
+   * The free day in REGULAR classes offered to a hesitant course lead
+   * (services/course.ts courseFreeDayPhase; kv switch `course_free_day`).
+   * Absent ⇒ no free day: a trial ask takes the lead off the course track.
+   */
+  freeDay?: {
+    /** Last CDMX day ("YYYY-MM-DD") a course lead may take the free class. */
+    lastDay: string;
+    /** After `lastDay` until this window ends: the first hour of the course is
+     *  free (no booking tool; a person confirms). CDMX date + "HH:mm" 24 h. */
+    firstHourFree?: { date: string; from: string; until: string };
+  };
+  /**
+   * The course's own sessions (CDMX): every date it runs and its time options.
+   * Pure code recognises them in a reply so the class-grid checks never judge
+   * them (services/course.ts dropCourseSessionClaims / courseNeutralText).
+   */
+  sessions?: {
+    dates: string[];
+    times: { from: string; until: string }[];
   };
   /** Meta templates for a closed 24 h window (src/cron/template-seed-course.ts submits them). */
   templates?: Partial<Record<CourseTemplateKey, CourseTemplate>>;

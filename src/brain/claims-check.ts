@@ -13,6 +13,7 @@ import type { Contact, ConvoContext, StoredMessage } from "../types.js";
 import { bandFromQualification, type ProgramBand } from "../services/age-band.js";
 import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
 import { conversationFacts, daysInText, timeRangesInText } from "../cron/nudge-context.js";
+import { cdmxIsoEpoch, dropCourseSessionClaims } from "../services/course.js";
 import {
   EXTRACT_SCHEMA,
   EXTRACT_SYSTEM,
@@ -239,9 +240,13 @@ export function judgeClaims(
   input: LeadInput & { text: string; history?: readonly StoredMessage[]; checkConstraints?: boolean },
 ): ClaimIssue[] {
   const lead = claimLeadContext(input, input.text);
-  const issues = validateClaims(claims, lead);
+  // A course lead's reply may name the course's own sessions next to a regular
+  // class (the free day, services/course.ts): only the regular part is judged.
+  const now = cdmxIsoEpoch(input.nowCdmx);
+  const judged = now === null ? claims : dropCourseSessionClaims(claims, input.campaign?.name, now);
+  const issues = validateClaims(judged, lead);
   if (input.checkConstraints && input.history?.length) {
-    issues.push(...constraintIssues(claims, leadConstraintsFromHistory(input.history, input.nowCdmx), lead));
+    issues.push(...constraintIssues(judged, leadConstraintsFromHistory(input.history, input.nowCdmx), lead));
   }
   return issues;
 }

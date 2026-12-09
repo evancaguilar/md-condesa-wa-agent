@@ -511,11 +511,16 @@ async function escalationSlaStep(env: Env, a: PendingApproval, now: number): Pro
 export async function postBookingFyi(env: Env, booking: BookTrialInput): Promise<void> {
   const when = `${booking.trialDate} ${booking.trialTime}`;
   const chatUrl = dashboardChatUrl(env, booking.phone);
+  // A Curso de Invierno lead's free day (services/course.ts): the front desk
+  // offers the course after the class.
+  const courseLine = booking.course
+    ? `\n🎒 Lead del ${booking.course} (día gratis): después de la clase, recepción le ofrece inscribirse al curso.`
+    : "";
   const blocks = [
     section(
       booking.visitor
         ? `📅 *Drop-in agendado (visitante)*\n*${booking.name}* · ${booking.phone}\n${visitorChargeLine()}`
-        : `📅 *Clase de prueba agendada*\n*${booking.name}* · ${booking.phone}`,
+        : `📅 *Clase de prueba agendada${booking.course ? ` — ${booking.course}` : ""}*\n*${booking.name}* · ${booking.phone}${courseLine}`,
     ),
     context(
       `${booking.discipline} · ${booking.audience === "kid" ? "niños" : "adultos"} · ${when}` +
@@ -526,7 +531,7 @@ export async function postBookingFyi(env: Env, booking: BookTrialInput): Promise
   await postMessage(
     env,
     blocks,
-    `${booking.visitor ? "Drop-in agendado (visitante)" : "Clase de prueba agendada"} — ${booking.name}`,
+    `${booking.visitor ? "Drop-in agendado (visitante)" : booking.course ? `Clase de prueba agendada (${booking.course})` : "Clase de prueba agendada"} — ${booking.name}`,
     undefined,
     "task",
   );

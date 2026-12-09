@@ -122,6 +122,11 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     off: "El bot guarda el aviso de pago de la página pero no lo usa: puede seguir mandando seguimientos del curso a familias que ya pagaron, no le avisa al equipo y no sabe en el chat que ya pagaron.",
   },
   {
+    key: "course_free_day",
+    label: "Curso de Invierno: día gratis en clases regulares",
+    off: "El bot vuelve a no ofrecer día gratis a los papás del curso: si piden clase de prueba salen del seguimiento del curso y entran a los recordatorios de clase de prueba, como antes (y aplica otra vez la regla de residentes de CDMX).",
+  },
+  {
     key: "schedule_image_enabled",
     label: "Imagen del horario",
     off: "El bot deja de mandar la imagen del horario aunque el lead la pida; solo sale el texto.",
