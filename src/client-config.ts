@@ -557,6 +557,10 @@ export interface ClientConfig {
    *  Invierno…). A lead from such a campaign gets the course's own follow-ups
    *  instead of the free-trial drip (src/services/course.ts). Absent ⇒ none. */
   courses?: CourseConfig[];
+  /** One-off ticketed events (seminars) sold on their own page. A person who
+   *  names a live event gets the <evento> block instead of the free-trial
+   *  flow (src/services/event.ts). Absent ⇒ none. */
+  events?: EventConfig[];
   /** Names of the customer-list audiences the daily sync maintains
    *  (docs/meta-audiences.md). Required when features.metaAudiences. */
   metaAudiences?: MetaAudiencesConfig;
@@ -727,6 +731,34 @@ export interface CourseConfig {
   templates?: Partial<Record<CourseTemplateKey, CourseTemplate>>;
   /** Button labels every course template carries (plus the opt-out quick reply). */
   templateButtons?: { reserve: string; page: string };
+}
+
+/**
+ * A one-off ticketed event (services/event.ts). Every fact the bot may say
+ * comes from here; `facts` may only quote the amounts in `prices` and the
+ * stages' prices (checked by a unit test).
+ */
+export interface EventConfig {
+  /** Stable key (utm tag / logs). */
+  key: string;
+  /** How the bot names it ("seminario con Yazmin Jauregui"). */
+  name: string;
+  /** Regex source, matched against the person's own messages, lowercased and
+   *  with accents stripped. */
+  match: string;
+  /** Day of the event (CDMX, "YYYY-MM-DD"): after it the block is gone. */
+  endsOn: string;
+  /** The event page (no query string); the brain adds utm tags. */
+  landingUrl: string;
+  /** What the full ticket / the half ticket are called in the price line. */
+  fullLabel: string;
+  halfLabel: string;
+  /** Price stages in date order; `until` = last CDMX day the stage applies. */
+  stages: { label: string; dates: string; until: string; full: number; half: number }[];
+  /** Every other amount (MXN) `facts` may quote. */
+  prices: number[];
+  /** The owner's facts, one per line, in the bot's language. */
+  facts: string[];
 }
 
 /** Which course template (services/course.ts courseTemplateChoice). */

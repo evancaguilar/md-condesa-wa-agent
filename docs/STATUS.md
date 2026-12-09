@@ -2,6 +2,16 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-08** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
+### 2026-12-08: seminar chats (Yazmin Jauregui, Jan 7) — branch `claude/seminario-jauregui` (NOT merged, NOT deployed; waiting on Evan)
+
+The seminar page (mdcondesa.com/jauregui/) prefills «Hola, quiero mi lugar para el seminario con Yazmin Jáuregui (JAUREGUI)». Those chats have no campaign, so the brain knew nothing about the seminar and handled the person as a free-trial lead.
+
+- `clients/md-condesa/client.mjs` `events`: the seminar's facts (date, hours, half sessions, price stages, members' discount, dinner, gift/transfer), copied from the site's `data/seminario-jauregui.json`. Change both together. The members' code is not in the config on purpose.
+- `src/services/event.ts`: a chat is an event chat when the PERSON names the event (`match`), until `endsOn`. The brain gets an `<evento>` block with today's price stage and the page link; the close is "pay on the page". Unknowns, waitlist, refunds and "I paid and something failed" go to the team.
+- Event chats get no trial-first blocks, no class-grid image, no class-grid claims check on the seminar's hours, and no free-trial drip (follow-up gate stop `event_lead`).
+- No follow-ups or templates of its own: the bot only answers. Rollback: remove the entry from `events`.
+- Not tested against the live model (no API key on this machine); unit tests + the rendered context block only.
+
 ### 2026-12-08: Curso de Invierno paid signal from the site — branch `feat/course-paid-webhook` (on top of `feat/curso-invierno-ventas`; NOT merged, NOT deployed; the site side is not built)
 
 Why: the course page charges online (Mercado Pago) but the bot never learnt who paid, so a parent who paid could still get «¿Te aparto su lugar?».

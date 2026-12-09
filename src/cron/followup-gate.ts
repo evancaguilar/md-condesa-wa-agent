@@ -48,6 +48,7 @@ import {
 } from "./nudge-context.js";
 import { classifyProgram, parseQualification } from "./nudge-copy.js";
 import { courseTrack } from "../services/course.js";
+import { isEventLead } from "../services/event.js";
 import { hasBuyIntent, isDuplicateSend } from "./nudge-signals.js";
 import { shiftOutOfQuiet } from "./quiet.js";
 import { DAY } from "./time.js";
@@ -84,6 +85,8 @@ export const FOLLOWUP_STOP_REASONS = [
   "schedule_declined",
   // a paid-course lead gets the course's own follow-ups (services/course.ts)
   "course_lead",
+  // a chat about a ticketed event (seminar) is not a free-trial lead (services/event.ts)
+  "event_lead",
   // the copy itself (checked after it is written)
   "duplicate",
 ] as const;
@@ -115,6 +118,7 @@ export const STOP_LABEL: Readonly<Record<FollowupStopReason, string>> = {
   lead_deferred: "dijo que él confirma / después",
   schedule_declined: "los horarios no le quedan",
   course_lead: "lead del curso (lleva sus propios seguimientos)",
+  event_lead: "escribió por un evento con boleto (seminario)",
   duplicate: "texto repetido",
 };
 
@@ -300,6 +304,8 @@ export function conversationGate(input: {
   ) {
     return stop("course_lead");
   }
+  // Someone who wrote to buy a seminar ticket never asked for a trial class.
+  if (isEventLead(recent, now)) return stop("event_lead");
   const facts = withLeadDeferral(withChatStop(conversationFacts(recent, now), chat), recent);
   // Who the follow-up is for.
   const who = resolveAudience(input.contact, input.campaignName, recent, facts, input.schedule ?? SLOTS);

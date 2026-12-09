@@ -54,6 +54,7 @@ import {
 import { SLOTS } from "./slots.gen.js";
 import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
 import { cdmxIsoEpoch, skipClaimsForCourse } from "../services/course.js";
+import { skipClaimsForEvent } from "../services/event.js";
 import { findSlotClaimIssues, scheduleForCopy, withoutBoundaryClocks } from "./slot-claims.js";
 import { capacityClaim, comboClaimIssues } from "./fact-guards.js";
 import { INTERNAL_NOTE_ERROR, looksInternalNote } from "./followup-note.js";
@@ -635,6 +636,8 @@ export function createBrain(deps: BrainDeps): BrainPort {
     // is a reply that talks about a trial class.
     const nowEpoch = cdmxIsoEpoch(ctx.nowCdmx);
     if (result.action !== "book" && nowEpoch !== null && skipClaimsForCourse(ctx.campaign?.name, text, nowEpoch)) return result;
+    // Same for a ticketed event (services/event.ts): the seminar's hours are not on the grid.
+    if (result.action !== "book" && nowEpoch !== null && skipClaimsForEvent(ctx.history, text, nowEpoch)) return result;
 
     const extractCap = deps.claimsExtractCapMs ?? EXTRACT_TIMEOUT_MS;
     const left = () => BOOKING_RETRY_TURN_BUDGET_MS - (Date.now() - startedAt);
@@ -1770,7 +1773,7 @@ const WEEKDAY_ES = [
  */
 export function guardUnverifiedSlotClaim(
   res: BrainResult,
-  ctx: Pick<ConvoContext, "nowCdmx"> & Partial<Pick<ConvoContext, "contact" | "campaign">>,
+  ctx: Pick<ConvoContext, "nowCdmx"> & Partial<Pick<ConvoContext, "contact" | "campaign" | "history">>,
   /** The booking's own band/age (bookResult): this turn's book_trial already
    *  validated them, and the stored qualification may not carry them yet. */
   booked?: { band?: ProgramBand | null; ageMonths?: number | null },
@@ -1784,6 +1787,7 @@ export function guardUnverifiedSlotClaim(
   // talks about a trial class is still judged.
   const courseNow = cdmxIsoEpoch(ctx.nowCdmx);
   if (courseNow !== null && skipClaimsForCourse(ctx.campaign?.name, res.message, courseNow)) return res;
+  if (courseNow !== null && skipClaimsForEvent(ctx.history, res.message, courseNow)) return res;
 
   const todayYmd = ctx.nowCdmx.slice(0, 10);
   const weekdayIdx = weekdayIndex(todayYmd);
@@ -1885,7 +1889,7 @@ export function guardUnverifiedSlotClaim(
  */
 export function factGuardIssues(
   message: string,
-  ctx: Pick<ConvoContext, "nowCdmx"> & Partial<Pick<ConvoContext, "contact" | "campaign">>,
+  ctx: Pick<ConvoContext, "nowCdmx"> & Partial<Pick<ConvoContext, "contact" | "campaign" | "history">>,
 ): string[] {
   const out: string[] = [];
   const cap = capacityClaim(message);
@@ -1909,7 +1913,7 @@ export function factGuardIssues(
 /** Send/draft guard over factGuardIssues. */
 export function guardFactClaims(
   res: BrainResult,
-  ctx: Pick<ConvoContext, "nowCdmx"> & Partial<Pick<ConvoContext, "contact" | "campaign">>,
+  ctx: Pick<ConvoContext, "nowCdmx"> & Partial<Pick<ConvoContext, "contact" | "campaign" | "history">>,
 ): BrainResult {
   if (res.action !== "send" && res.action !== "draft") return res;
   if (isNoReplySentinel(res.message)) return res;

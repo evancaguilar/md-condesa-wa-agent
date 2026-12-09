@@ -33,6 +33,7 @@ import { writeOpsLog } from "./ops-log.js";
 import { checkScheduleText } from "../brain/claims-check.js";
 import { needsClaimsCheck } from "../brain/schedule-claims.js";
 import { skipClaimsForCourse } from "./course.js";
+import { skipClaimsForEvent } from "./event.js";
 import { cdmxHintContext } from "../cron/time.js";
 import { KB_META_KEY, parseMetaMap } from "./kb-meta-core.js";
 // lead-stage.ts is loaded lazily inside the real checker: a static import
@@ -256,6 +257,8 @@ export function realPresendChecker(deps: RealCheckerDeps = {}): PresendChecker {
         // (staff got this warning 43 times on approve, Dec 5–8).
         if (skipClaimsForCourse(campaign?.name, text, nowSec)) return [];
         const history: StoredMessage[] = await recentMessages(env.DB, phone, HISTORY_LIMIT).catch(() => []);
+        // Same for a ticketed event (services/event.ts).
+        if (skipClaimsForEvent(history, text, nowSec)) return [];
         const res = await checkScheduleText({
           apiKey: env.ANTHROPIC_API_KEY,
           text,

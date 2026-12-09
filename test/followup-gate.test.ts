@@ -136,6 +136,11 @@ const TABLE: { reason: string; i: Partial<FollowupGateInput> }[] = [
     i: { campaignName: "Guerreros de Invierno", recent: [lead("Hola, quiero info del curso de invierno", at(11))] },
   },
   {
+    // Wrote to buy a seminar ticket (services/event.ts): never a free-trial lead.
+    reason: "event_lead",
+    i: { recent: [lead("Hola, quiero mi lugar para el seminario con Yazmin Jáuregui (JAUREGUI)", at(11))] },
+  },
+  {
     reason: "deferral",
     i: { step: { day1: false, isFinal: true }, recent: [lead("Luego te aviso", at(11))] },
   },
