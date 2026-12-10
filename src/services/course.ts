@@ -519,7 +519,7 @@ export function courseCopyProblems(course: CourseConfig): string[] {
 
 /** Our own course follow-up (so the drip's chat readers never take it for a bot offer). */
 export function isCourseCopy(body: string | null | undefined): boolean {
-  return /te escribo para seguir con el Curso de|el último día del precio de pronto pago del Curso de|te dejo la página del Curso de|el Curso de \p{L}+ empieza este (?:lunes|martes|miércoles|jueves|viernes|sábado|domingo)/u.test(
+  return /te escribo para seguir con el Curso de|el último día del precio de pronto pago del Curso de|te dejo la página del Curso de|antes de inscribirse al Curso de|el Curso de \p{L}+ empieza este (?:lunes|martes|miércoles|jueves|viernes|sábado|domingo)/u.test(
     body ?? "",
   );
 }

@@ -297,9 +297,10 @@ test("book_trial: the residents rule does not apply to a course lead's free day;
 test("copy: the free-day texts pass the price/placeholder checks, name the configured last day, read as our own copy", () => {
   assert.deepEqual(courseCopyProblems(COURSE), []);
   const t = courseNextDayText(COURSE, "Ana", 96, at(10, 10), true);
-  assert.match(t, /^Hola Ana, te escribo para seguir con el Curso de Invierno\./);
+  assert.match(t, /^Hola Ana, por si les ayuda a decidir: antes de inscribirse al Curso de Invierno,/);
   assert.ok(t.includes(`hasta el ${spanishDateLabel(COURSE.freeDay!.lastDay)}`), t);
-  assert.match(t, /utm_medium=bot/);
+  // This text only goes to a lead who already has the course page: it carries no link.
+  assert.doesNotMatch(t, /https?:\/\//);
   assert.doesNotMatch(t, /\{|adult|¡|—/i);
   assert.equal(isCourseCopy(t), true);
   for (const k of ["afterFreeDay", "afterFreeDayFollowup"] as const) {

@@ -137,7 +137,7 @@ export default {
         // (docs/curso-invierno-2026.md §6). The date must match freeDay.lastDay
         // (unit test).
         nextDayFreeDay:
-          "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Si antes de decidir quieren conocer la academia, tu peque puede venir un día gratis a una de nuestras clases regulares para su edad, hasta el sábado 19 de diciembre. Si le gusta, ese mismo día pueden apartar su lugar en el curso. Qué día les queda mejor? Aquí está todo del curso: {link}",
+          "Hola{nombre}, por si les ayuda a decidir: antes de inscribirse al Curso de Invierno, tu peque puede venir un día gratis a una de nuestras clases regulares para conocer la academia, hasta el sábado 19 de diciembre. Si le gusta, ese mismo día pueden apartar su lugar. Te paso los horarios?",
         afterFreeDay:
           "Hola{nombre}, qué gusto que vinieron a conocer la academia. Si a tu peque le gustó, puedes apartar su lugar en el Curso de Invierno en recepción o aquí: {link} Te ayudo con algo?",
         afterFreeDayFollowup:
