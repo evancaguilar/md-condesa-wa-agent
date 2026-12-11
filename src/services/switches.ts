@@ -127,6 +127,11 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     off: "El bot vuelve a no ofrecer día gratis a los papás del curso: si piden clase de prueba salen del seguimiento del curso y entran a los recordatorios de clase de prueba, como antes (y aplica otra vez la regla de residentes de CDMX).",
   },
   {
+    key: "course_trial_first",
+    label: "Curso de Invierno: primero la clase gratis, precio solo si lo piden",
+    off: "Mientras el día gratis sigue abierto, el bot vuelve a dar el precio y la página del curso en cuanto sabe la edad y ofrece la clase gratis solo si la familia duda; los seguimientos vuelven a mandar la página y los precios.",
+  },
+  {
     key: "schedule_image_enabled",
     label: "Imagen del horario",
     off: "El bot deja de mandar la imagen del horario aunque el lead la pida; solo sale el texto.",

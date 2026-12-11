@@ -44,6 +44,7 @@ import {
   COURSE_FOLLOWUPS_KEY,
   COURSE_FREE_DAY_KEY,
   COURSE_KINDS,
+  COURSE_TRIAL_FIRST_KEY,
   activeCourseFor,
   COURSE_PAID_SIGNAL_KEY,
   COURSE_TEMPLATES_KEY,
@@ -56,6 +57,7 @@ import {
   courseTemplatesSentKey,
   courseTemplateTiming,
   courseTrack,
+  courseTrialFirstMode,
   nextCdmx9am,
   parseSentTemplates,
   coursePaidKeysFor,
@@ -128,6 +130,15 @@ export async function courseFreeDayOn(env: Env): Promise<boolean> {
   }
 }
 
+/** kv `course_trial_first` (missing = on, "0" = off). A failed read counts as on. */
+export async function courseTrialFirstOn(env: Env): Promise<boolean> {
+  try {
+    return ((await kvGet(env.DB, COURSE_TRIAL_FIRST_KEY)) ?? "").trim() !== "0";
+  } catch {
+    return true;
+  }
+}
+
 /** kv `course_templates` (missing = on, "0" = off). A failed read counts as on. */
 export async function courseTemplatesOn(env: Env): Promise<boolean> {
   try {
@@ -188,7 +199,19 @@ export async function courseTrackFor(
   const campaignName = await campaignNameOf(env, contact);
   // The free-day switch is read only for a campaign whose course has a free day.
   const freeDayOn = !!activeCourseFor(campaignName, now)?.freeDay && (await courseFreeDayOn(env));
-  return courseTrack({ contact, campaignName, recent: convo, now, enabled, paid, freeDayOn, ...(opts.freeDayUsed ? { freeDayUsed: true } : {}) });
+  // Trial first only has effect with the free day on: read only then.
+  const trialFirstOn = freeDayOn && (await courseTrialFirstOn(env));
+  return courseTrack({
+    contact,
+    campaignName,
+    recent: convo,
+    now,
+    enabled,
+    paid,
+    freeDayOn,
+    trialFirstOn,
+    ...(opts.freeDayUsed ? { freeDayUsed: true } : {}),
+  });
 }
 
 /**
@@ -437,7 +460,7 @@ async function courseTemplateFallback(
       return stop("template_unavailable");
     }
   }
-  const choice = courseTemplateChoice({ kind, course, now, sentTemplates });
+  const choice = courseTemplateChoice({ kind, course, now, sentTemplates, trialFirst: courseTrialFirstMode(track) });
   if (!templatesOn || "none" in choice) {
     const v = courseClosedWindowVerdict({ choice, templatesOn, status: null, catalogOk: false });
     return stop(v.act === "stop" ? v.reason : "window_closed");

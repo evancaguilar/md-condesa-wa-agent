@@ -371,6 +371,9 @@ const courseDeps = (sent: string[], stops: string[] = [], windowClosed = false) 
 
 test("end to end — sample winter-course lead: course follow-ups only, the right texts, at the right times", async () => {
   const s = setup();
+  // The pre-trial-first texts (2026-12-11: kv `course_trial_first` "0"; the
+  // trial-first path is test/course-trial-first.test.ts).
+  s.raw.prepare(`INSERT INTO kv(key, value) VALUES('course_trial_first', '0')`).run();
   s.say(lead(PREFILL, at(7, 10)));
   await s.botSays(FIRST_CONTACT, at(7, 10, 1));
   // No free-trial drip at all; the course follow-ups instead (dated ones at 11:00 + the phone's offset).

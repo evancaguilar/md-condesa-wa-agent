@@ -17,7 +17,7 @@ import type { ConvoContext, Qualification, StoredMessage } from "../types.js";
 import { CLIENT } from "../client.gen.js";
 import type { ClosedDate, PriceExperimentConfig } from "../client-config.js";
 import { residencyContextLine, residencyOf, residencySignals } from "../services/residency.js";
-import { courseContextLines, courseTrackOfTurn, isCourseLead } from "../services/course.js";
+import { cdmxIsoEpoch, courseContextLines, courseTrackOfTurn, isCourseLead } from "../services/course.js";
 import { eventContextLines, eventFor, isEventLead } from "../services/event.js";
 import { PRICE_VARIANT_B_LINES, priceVariantForTurn } from "../services/price-experiment.js";
 import { classifyProgram, leadDiscipline, weekdaySet } from "../cron/nudge-copy.js";
@@ -848,13 +848,14 @@ export function scheduleImageLines(
  */
 export function courseLines(
   ctx: Pick<ConvoContext, "contact" | "campaign" | "history" | "nowCdmx" | "courseGate" | "coursePaid"> &
-    Partial<Pick<ConvoContext, "courseFreeDay" | "recordedBooking" | "offer">>,
+    Partial<Pick<ConvoContext, "courseFreeDay" | "courseTrialFirst" | "recordedBooking" | "offer">>,
 ): string[] {
   // A family that paid on the course page (the site's paid signal) gets the
   // paid block whatever the campaign or the course_followups switch say.
-  // The free day (kv `course_free_day`) changes the block's trial line.
+  // The free day (kv `course_free_day`) changes the block's trial line; trial
+  // first (kv `course_trial_first`) the whole block while the free day is bookable.
   const track = courseTrackOfTurn(ctx);
-  return track ? courseContextLines(track) : [];
+  return track ? courseContextLines(track, cdmxIsoEpoch(ctx.nowCdmx) ?? undefined) : [];
 }
 
 /** The residency line (services/residency.ts): [] when the gate is off or

@@ -142,6 +142,15 @@ export default {
           "Hola{nombre}, qué gusto que vinieron a conocer la academia. Si a tu peque le gustó, puedes apartar su lugar en el Curso de Invierno en recepción o aquí: {link} Te ayudo con algo?",
         afterFreeDayFollowup:
           "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Ya que conocieron la academia, te aparto el lugar de tu peque? Fechas, opciones y precios: {link}",
+        // Trial first (Evan, 2026-12-11: "only include price if they explicitly
+        // ask. otherwise the goal is free trial class"; kv `course_trial_first`).
+        // No prices in these two. The date must match freeDay.lastDay (unit test).
+        // Same day: Evan's approved wording (the free-day text of 2026-12-10).
+        sameDayTrialFirst:
+          "Hola{nombre}, por si les ayuda a decidir: antes de inscribirse al Curso de Invierno, tu peque puede venir un día gratis a una de nuestras clases regulares para conocer la academia, hasta el sábado 19 de diciembre. Si le gusta, ese mismo día pueden apartar su lugar. Te paso los horarios?",
+        // Day after, page not sent yet: draft pending Evan's OK.
+        nextDayTrialFirst:
+          "Hola{nombre}, te dejo la página del Curso de Invierno con fotos, videos, fechas y todo lo que incluye: {link} Y si antes quieren conocer la academia, tu peque puede venir un día gratis a una de nuestras clases regulares hasta el sábado 19 de diciembre. Te paso los horarios?",
       },
       // Free day in REGULAR classes for a hesitant course lead (Evan,
       // 2026-12-08): last day Saturday Dec 19; from Dec 20 until the course

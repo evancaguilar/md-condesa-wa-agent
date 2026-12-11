@@ -143,7 +143,7 @@ Unknown fields are ignored; a known field with the wrong type is a 400. Body ≤
 
 **Today (site `origin/main`)** nothing calls the bot: `functions/api/invierno/pagar.js` `onRequestPost` charges (`createPayment`), saves the Airtable rows (`saveSignup`) and posts to `INVIERNO_SLACK_WEBHOOK` (`notifySlack`); `functions/api/invierno/webhook.js` re-reads the payment and re-saves on a missed write. Both have the parent's phone at that point (`order.parent.phone`, from the form, normalized by `normPhone` in `functions/_lib/agendar.js` to 10 digits or `+<digits>`; the webhook unpacks it from the payment's `metadata.invierno`). The site change is one helper, called in both places with `{ phone: order.parent.phone, courseKey: "invierno-2026", paymentId: String(p.id), amount: p.transaction_amount, option: describe(order), children: order.kids.length }`.
 
-## 6. Free day in regular classes (Evan, 2026-12-08) — NOT live
+## 6. Free day in regular classes (Evan, 2026-12-08; trial first 2026-12-11)
 
 Branch `feat/course-free-day`. Kill switch kv `course_free_day` (missing = ON, "0" = off: today's behavior, a trial ask leaves the course track). Dates live in `client.mjs → courses[0].freeDay` (`lastDay` 2026-12-19; `firstHourFree` 2026-12-21 09:00–10:00) and `sessions` (course days and hours, used only so the class-grid checks skip the course's own hours).
 
@@ -163,15 +163,17 @@ New:
 
 If the switch is turned off, put the old sentence back.
 
-### Staff rule (front desk, WhatsApp)
+### Staff rule (front desk, WhatsApp) — trial first, 2026-12-11
 
 ```
-1. Primero el curso y su precio, siempre, con la página.
-2. El día gratis en clases regulares (la clase de su edad) solo si la familia duda o pide probar.
+1. La meta es que el peque venga GRATIS a una clase regular de su edad: ofrécela con 2 o 3 horarios reales.
+2. El precio y la página del curso, solo si la familia los pide (o quiere inscribirse ya).
 3. Último día gratis: sábado 19 de diciembre.
 4. Desde el 20 de diciembre: la primera hora del lunes 21 (9 a 10 am) es gratis, sin agendar.
 5. Después de su clase, ofrece inscribirse al curso ahí mismo.
 ```
+
+(With the switch `course_trial_first` off, the 2026-12-08 rule applies again: course and price first, the free day only if the family hesitates.)
 
 ### What the bot does
 
@@ -186,3 +188,83 @@ If the switch is turned off, put the old sentence back.
 - `nextDayFreeDay`: «Hola{nombre}, te escribo para seguir con el Curso de Invierno. Si antes de decidir quieren conocer la academia, tu peque puede venir un día gratis a una de nuestras clases regulares para su edad, hasta el sábado 19 de diciembre. Si le gusta, ese mismo día pueden apartar su lugar en el curso. Qué día les queda mejor? Aquí está todo del curso: {link}»
 - `afterFreeDay` (post-trial d0): «Hola{nombre}, qué gusto que vinieron a conocer la academia. Si a tu peque le gustó, puedes apartar su lugar en el Curso de Invierno en recepción o aquí: {link} Te ayudo con algo?»
 - `afterFreeDayFollowup` (post-trial d3, free-form only; skipped when the window is closed): «Hola{nombre}, te escribo para seguir con el Curso de Invierno. Ya que conocieron la academia, te aparto el lugar de tu peque? Fechas, opciones y precios: {link}»
+
+### Trial first (Evan, 2026-12-11) — NOT live
+
+Evan: "only include price if they explicitly ask. otherwise the goal is free trial class". Branch `feat/course-trial-first`. Kill switch kv `course_trial_first` (missing = ON, "0" = off: the free-day behavior above). It only acts while the free day itself is on (`course_free_day`), in the `free_day` phase (through Sat Dec 19), for a lead with no free day booked or taken. Dec 20–21 (first hour), after that, and for booked leads nothing changes.
+
+What the bot does:
+
+- `<curso>` (services/course.ts `courseTrialFirstLines`): the goal is a FREE regular class for the child's age. Age unknown → ask it. Age known → one short line with the course group + 2–3 real class times for that age, soonest first, all on or before Sat Dec 19, "¿qué día les queda?", booked with `book_trial`. No prices and no course page in that reply. Prices only when the parent asks (precio, costo, cuánto, inversión, formas de pago): prices as `<campaign_info>` gives them + the page + still the free-class invitation; the early-price deadline is named only then. Wants to enrol / pay now → the page and the close, never a trial first. Page also for photos, videos, more info, something to share. Siblings and interest-free months only when prices are given. Open to every family; no adult classes unless asked; under 3 → Baby Fight Club.
+- Backstop (brain/claude.ts, after the copy-guard retry): if the reply carries a course price (`pricesInText` ∩ `prices`) and no lead message in the chat asked about price or to enrol / pay (`leadAskedCoursePrice`, `leadWantsToEnrol`), ONE rewrite with the `<revision_precio>` instruction. A clean rewrite goes out; one that still states a price (or would become a draft) is dropped and the ORIGINAL goes out as it is. ops_log `claims_check`, header «💲 Curso: precio sin que lo pidieran», endings `price_fixed` / `price_booked` / `price_kept`.
+- Follow-ups: `course_same_day` (2 h after the last message) = the free-class invitation below, whether or not prices / the page were sent; it stops with `course_free_day_offered` when one of our messages (bot or staff) already offered the free day / a free class. `course_next_day` = the page text below when the page is not in the chat yet; otherwise the free-class invitation if we have not offered it; otherwise stop `course_free_day_offered`. With the window closed the day-after step does NOT fall back to `curso_invierno_info_es` (it states prices); `course_early_price` and `course_last_call` are unchanged (the early-price reminder states prices on purpose: it is the deadline). Every existing stop still applies.
+
+Copy (client.mjs → courses[0].copy, no prices; the date must match `freeDay.lastDay`):
+
+- `sameDayTrialFirst` (Evan's approved wording): «Hola{nombre}, por si les ayuda a decidir: antes de inscribirse al Curso de Invierno, tu peque puede venir un día gratis a una de nuestras clases regulares para conocer la academia, hasta el sábado 19 de diciembre. Si le gusta, ese mismo día pueden apartar su lugar. Te paso los horarios?»
+- `nextDayTrialFirst` (draft, pending Evan's OK): «Hola{nombre}, te dejo la página del Curso de Invierno con fotos, videos, fechas y todo lo que incluye: {link} Y si antes quieren conocer la academia, tu peque puede venir un día gratis a una de nuestras clases regulares hasta el sábado 19 de diciembre. Te paso los horarios?»
+
+### Campaign #17 text — trial first (Evan applies AFTER the deploy)
+
+The live `info` still says "price first". Replace these parts with SQL `replace()` in the D1 console. The NEW texts defer to `<curso>` (which changes with the switch and the date), so they stay right with the switch off and after Dec 19. Check each OLD is found first (`instr` > 0; if it is 0, the live text has different quotes or spacing — copy it from the panel instead):
+
+```sql
+SELECT id, instr(info, '- Este lead pregunta por el curso de invierno. Primero el curso:') AS b1,
+       instr(info, '- En cuanto sepas la edad, da en la MISMA respuesta') AS r1,
+       instr(info, '- Empieza por el curso completo de 9 am a 2 pm') AS r2
+FROM campaigns WHERE id = 17;
+```
+
+1. CÓMO LLEVAR ESTE CHAT, first bullet.
+
+OLD:
+```
+- Este lead pregunta por el curso de invierno. Primero el curso: en tu primera respuesta y cuando des precios habla solo del curso, sus precios y su página; no menciones clase de prueba ni día gratis antes de haberle dado los precios. Si después de los precios la persona duda o pide probar, sigue las reglas del bloque <curso> sobre el día gratis en clases regulares. Si la persona pregunta por las clases regulares de la academia, responde con la base de conocimiento, como siempre.
+```
+NEW:
+```
+- Este lead pregunta por el curso de invierno. Cuándo invitar a la clase gratis en clases regulares y cuándo dar precios lo dice el bloque <curso>: síguelo. Si la persona pregunta por las clases regulares de la academia, responde con la base de conocimiento, como siempre.
+```
+
+2. REGLAS PARA DAR PRECIOS, first bullet.
+
+OLD:
+```
+- En cuanto sepas la edad, da en la MISMA respuesta el grupo, el horario y el precio. No preguntes "¿te paso los precios?".
+```
+NEW:
+```
+- Cuándo dar precios lo dice el bloque <curso>. Cuando los des, da en la MISMA respuesta el grupo, el horario y el precio; no preguntes "¿te paso los precios?".
+```
+
+3. REGLAS PARA DAR PRECIOS, second bullet.
+
+OLD:
+```
+- Empieza por el curso completo de 9 am a 2 pm con su precio normal y el de pronto pago. En esa misma respuesta agrega una línea con las opciones más económicas: de 9 am a 12 pm el curso completo queda en $3,470 con pronto pago, y también se puede por semana o por día.
+```
+NEW:
+```
+- Cuando des precios, empieza por el curso completo de 9 am a 2 pm con su precio normal y el de pronto pago. En esa misma respuesta agrega una línea con las opciones más económicas: de 9 am a 12 pm el curso completo queda en $3,470 con pronto pago, y también se puede por semana o por día.
+```
+
+4. REGLAS PARA DAR PRECIOS, third bullet «- La primera vez que des precios, manda la página del curso.» — stays as is: it only says what goes WITH prices, and `<curso>` decides when prices are given.
+
+5. PÁGINA DEL CURSO, second sentence «Mándala cuando des precios por primera vez, cuando pidan fotos, más información o algo para compartir en casa, y cuando quieran apartar, inscribirse o pagar.» — stays as is: it lists when to send the page and never asks for it in the free-class invitation; prices themselves are gated by `<curso>`.
+
+```sql
+UPDATE campaigns SET info = replace(info,
+  '- Este lead pregunta por el curso de invierno. Primero el curso: en tu primera respuesta y cuando des precios habla solo del curso, sus precios y su página; no menciones clase de prueba ni día gratis antes de haberle dado los precios. Si después de los precios la persona duda o pide probar, sigue las reglas del bloque <curso> sobre el día gratis en clases regulares. Si la persona pregunta por las clases regulares de la academia, responde con la base de conocimiento, como siempre.',
+  '- Este lead pregunta por el curso de invierno. Cuándo invitar a la clase gratis en clases regulares y cuándo dar precios lo dice el bloque <curso>: síguelo. Si la persona pregunta por las clases regulares de la academia, responde con la base de conocimiento, como siempre.')
+WHERE id = 17;
+UPDATE campaigns SET info = replace(info,
+  '- En cuanto sepas la edad, da en la MISMA respuesta el grupo, el horario y el precio. No preguntes "¿te paso los precios?".',
+  '- Cuándo dar precios lo dice el bloque <curso>. Cuando los des, da en la MISMA respuesta el grupo, el horario y el precio; no preguntes "¿te paso los precios?".')
+WHERE id = 17;
+UPDATE campaigns SET info = replace(info,
+  '- Empieza por el curso completo de 9 am a 2 pm con su precio normal y el de pronto pago.',
+  '- Cuando des precios, empieza por el curso completo de 9 am a 2 pm con su precio normal y el de pronto pago.')
+WHERE id = 17;
+```
+
+(The third UPDATE replaces only the unique opening of bullet 3 above; the rest of that bullet is unchanged.) The replay fixtures of the course cases carry the resulting text, reconstructed from this doc and the quoted live lines (not a D1 copy).

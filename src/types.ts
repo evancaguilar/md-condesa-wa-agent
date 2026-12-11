@@ -513,6 +513,11 @@ export interface ConvoContext {
    *  missing kv = ON, set by inbound.ts buildBrainContext). ABSENT here = OFF:
    *  a context built elsewhere keeps the pre-free-day behavior. */
   courseFreeDay?: boolean;
+  /** "Trial first" for course leads while the free day is bookable
+   *  (services/course.ts courseTrialFirstMode, kv `course_trial_first`; missing
+   *  kv = ON, set by inbound.ts buildBrainContext). ABSENT here = OFF. Only has
+   *  effect with courseFreeDay on. */
+  courseTrialFirst?: boolean;
 }
 
 /** See ConvoContext.replySwitches. */

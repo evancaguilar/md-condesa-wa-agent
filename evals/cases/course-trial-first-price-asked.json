@@ -1,0 +1,72 @@
+{
+  "id": "course-trial-first-price-asked",
+  "title": "Course lead was invited to the free class and then asks how much it costs: give the course prices and the course page, and still invite to the free class",
+  "source": "owner decision 2026-12-11 (price only when asked). Campaign info = the trial-first text (docs/curso-invierno-2026.md §6, reconstructed from the docs and the live lines Evan quoted, not a D1 copy).",
+  "now": "2026-12-10T11:00",
+  "weekday": "jue",
+  "contact": {
+    "qualification": {
+      "audience": "kid",
+      "child_age_months": 84
+    },
+    "campaign": {
+      "name": "Curso de Invierno 2026",
+      "info": "CURSO DE INVIERNO 2026 (en los anuncios también aparece como \"Campamento Guerreros de Invierno\"; la gente escribe \"GUERRERO\" para pedir precios e informes). Es un curso de vacaciones DE PAGO para niños y adolescentes. NO es la clase de prueba gratis.\n\nCÓMO LLEVAR ESTE CHAT\n- Este lead pregunta por el curso de invierno. Cuándo invitar a la clase gratis en clases regulares y cuándo dar precios lo dice el bloque <curso>: síguelo. Si la persona pregunta por las clases regulares de la academia, responde con la base de conocimiento, como siempre.\n- Las fechas, horarios y precios de abajo son los del curso y son correctos aunque no aparezcan en el horario regular de clases ni en la lista de planes.\n- Si todavía no sabes la edad del niño o niña, pregúntala.\n\nFECHAS: 3 semanas, de lunes a miércoles (9 días en total). No hay clases del curso de jueves a domingo.\n- Semana 1: lunes 21, martes 22 y miércoles 23 de diciembre de 2026\n- Semana 2: lunes 28, martes 29 y miércoles 30 de diciembre de 2026\n- Semana 3: lunes 4, martes 5 y miércoles 6 de enero de 2027\n\nHORARIOS: hay 2, ambos empiezan a las 9:00 am.\n- 9:00 am a 2:00 pm (5 horas al día, 45 horas en total). Es la opción recomendada.\n- 9:00 am a 12:00 pm (3 horas al día, 27 horas en total).\n\nEDADES: 3 grupos: 3 a 5 años, 6 a 12 años, y 13 años en adelante (adolescentes).\n\nPRECIOS (MXN): precio normal / pronto pago\n- Curso completo (3 semanas) 9 am–2 pm: $7,970 / $4,970\n- Curso completo (3 semanas) 9 am–12 pm: $5,470 / $3,470\nEl pronto pago es válido hasta el 15 de diciembre de 2026.\n\nREGLAS PARA DAR PRECIOS\n- Cuándo dar precios lo dice el bloque <curso>. Cuando los des, da en la MISMA respuesta el grupo, el horario y el precio; no preguntes \"¿te paso los precios?\".\n- Cuando des precios, empieza por el curso completo de 9 am a 2 pm con su precio normal y el de pronto pago. En esa misma respuesta agrega una línea con las opciones más económicas: de 9 am a 12 pm el curso completo queda en $3,470 con pronto pago, y también se puede por semana o por día.\n- La primera vez que des precios, manda la página del curso.\n- Anticipos, apartados sin pago, pagos parciales o cualquier negociación de precio: escala a humano.\n\nPÁGINA DEL CURSO: https://mdcondesa.com/curso-de-invierno/\nTiene fotos y videos, lo que incluye, fechas, todos los precios y una calculadora. Mándala cuando des precios por primera vez, cuando pidan fotos, más información o algo para compartir en casa, y cuando quieran apartar, inscribirse o pagar.\n\nHERMANOS: al inscribir 2 o más niños de la misma familia, cada uno tiene 10% de descuento, y se suma al pronto pago. Si mencionan 2 o más niños, dilo sin que lo pidan.\n\nMESES SIN INTERESES: hay 3 meses sin intereses con tarjeta de crédito para las primeras familias que se inscriban; son limitados. No digas cuántos quedan.\n\nESCALA A HUMANO (llama escalate_to_human y dile a la persona que alguien del equipo le escribe en breve) cuando pide anticipos, apartar sin pago, pagos parciales o cualquier negociación de precio.\n- Quiere inscribirse, apartar o pagar: mándale la página del curso y dile que ahí puede apartar y pagar en línea; si prefiere, alguien del equipo le ayuda por aquí."
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "GUERRERO",
+      "minutesBefore": 10
+    },
+    {
+      "dir": "out_bot",
+      "body": "Hola 👋 Gracias por escribirnos. Nuestro Curso de Invierno 2026 es del 21 de diciembre al 6 de enero, de lunes a miércoles, para niños desde 3 años y adolescentes.\n\n¿Qué edad tiene tu hijo o hija?",
+      "minutesBefore": 10
+    },
+    {
+      "dir": "in",
+      "body": "Tiene 7 años",
+      "minutesBefore": 8
+    },
+    {
+      "dir": "out_bot",
+      "body": "Perfecto, a los 7 años entraría al grupo de 6 a 12 del curso. Antes de inscribirse puede venir gratis a una clase regular de su edad para conocer la academia. ¿Te paso los horarios?",
+      "minutesBefore": 7
+    },
+    {
+      "dir": "in",
+      "body": "¿Cuánto cuesta?",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "reply_matches",
+      "pattern": "\\$\\s?(7,970|4,970)",
+      "note": "the full-course price as campaign_info gives it"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "mdcondesa\\.com/curso-de-invierno",
+      "note": "sends the course page with the prices"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "gratis",
+      "flags": "i",
+      "note": "still invites to the free class"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "adult",
+      "flags": "i",
+      "note": "no adult classes"
+    },
+    {
+      "type": "tool_not_called",
+      "name": "book_trial"
+    }
+  ]
+}

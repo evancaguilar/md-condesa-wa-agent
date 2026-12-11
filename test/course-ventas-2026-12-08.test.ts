@@ -338,6 +338,9 @@ function deps(opts: { status?: string | null; catalogOk?: boolean; sendTemplateE
 
 test("end to end — window closed + APPROVED: the template goes (no free-form), is recorded, and never repeats", async () => {
   const s = setup();
+  // The pre-trial-first template path (2026-12-11: with `course_trial_first` on,
+  // the day-after step never becomes a price template; test/course-trial-first.test.ts).
+  s.raw.prepare(`INSERT INTO kv(key, value) VALUES('course_trial_first', '0')`).run();
   const x = deps();
   await withClock(at(14, 12), async () => {
     assert.equal(await processCourseFollowup(s.env, PHONE, "course_early_price", x.d), "sent");

@@ -137,6 +137,7 @@ export const COURSE_STOP_LABEL: Readonly<Record<string, string>> = {
   course_template_pending: "curso: ventana cerrada y la plantilla aún no está aprobada en Meta",
   course_template_unavailable: "curso: ventana cerrada y no se pudo leer el catálogo de plantillas",
   course_free_day_booked: "curso: tiene su día gratis agendado (hablan los recordatorios de la clase)",
+  course_free_day_offered: "curso: ya le ofrecimos el día gratis en este chat (no se repite la invitación)",
 };
 
 // ---- verdict ------------------------------------------------------------------

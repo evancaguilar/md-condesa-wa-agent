@@ -82,7 +82,15 @@ function makePorts(env: Env): Ports {
     onClaimsCheck: (ev) =>
       postNote(env, claimsCheckNote(ev), {
         kind: "claims_check",
-        level: ev.ending === "fixed" || ev.ending === "booked" || ev.ending === "guard_fixed" || ev.ending === "guard_booked" ? "info" : "warn",
+        level:
+          ev.ending === "fixed" ||
+          ev.ending === "booked" ||
+          ev.ending === "guard_fixed" ||
+          ev.ending === "guard_booked" ||
+          ev.ending === "price_fixed" ||
+          ev.ending === "price_booked"
+            ? "info"
+            : "warn",
         meta: { phone: ev.phone, ending: ev.ending, ms: ev.ms },
       }),
     // Skip counter: one kv upsert per skipped check (timeout / API error / bad output).

@@ -36,6 +36,18 @@
 // once prices were given; chat-timed course steps stop while a free day is
 // booked (stop `free_day_booked`); the post-class touch points to the course
 // (coursePostClassText). Switch off or no `freeDay` ⇒ exactly the old behavior.
+//
+// Trial first (2026-12-11, Evan: "only include price if they explicitly ask.
+// otherwise the goal is free trial class"; kv switch `course_trial_first`,
+// missing = on, "0" = off; only with the free day on). While the free day is
+// bookable (`free_day` phase) and the lead has none booked / taken, the goal of
+// the chat is the free regular class: the <curso> block invites to it once the
+// age is known and gives prices (with the page) only when the parent asks
+// (courseTrialFirstLines); a course price in a reply nobody asked for gets ONE
+// rewrite (coursePriceBackstop, wired in brain/claude.ts); the same-day
+// follow-up is the free-class invitation and the next-day one the course page
+// (courseSendDecision; stop `free_day_offered` when we already offered it).
+// Every other phase, the switch off or no `freeDay` ⇒ the behavior above.
 
 import type { CourseConfig, CourseGroup, CourseTemplateKey } from "../client-config.js";
 import { CLIENT } from "../client.gen.js";
@@ -53,6 +65,8 @@ export const COURSE_FOLLOWUPS_KEY = "course_followups";
 export const COURSE_TEMPLATES_KEY = "course_templates";
 /** kv kill switch of the free day for course leads (missing = on, "0" = off). */
 export const COURSE_FREE_DAY_KEY = "course_free_day";
+/** kv kill switch of "trial first" for course leads (missing = on, "0" = off; needs the free day on). */
+export const COURSE_TRIAL_FIRST_KEY = "course_trial_first";
 
 /** The course follow-up kinds, in send order. */
 export const COURSE_KINDS = ["course_same_day", "course_next_day", "course_early_price", "course_last_call"] as const;
@@ -315,6 +329,16 @@ export interface CourseTrack {
   freeDay?: CourseFreeDayPhase;
   /** This lead already has a free day booked or taken (do not offer another). */
   freeDayUsed?: boolean;
+  /** Switch `course_trial_first` on (with the free day on). Mode: courseTrialFirstMode. */
+  trialFirst?: boolean;
+}
+
+/**
+ * Pure. "Trial first" applies to this track now: switch on, the free day
+ * bookable (`free_day` phase), no free day booked / taken, not paid.
+ */
+export function courseTrialFirstMode(track: CourseTrack | null | undefined): boolean {
+  return !!track && !!track.trialFirst && track.freeDay === "free_day" && !track.freeDayUsed && !track.paid;
 }
 
 /**
@@ -344,6 +368,8 @@ export function courseTrack(input: {
   freeDayOn?: boolean;
   /** A free day is already booked / taken (copied onto the track). */
   freeDayUsed?: boolean;
+  /** kv `course_trial_first` as read by the caller (missing kv = on). Absent here = OFF. Needs freeDayOn. */
+  trialFirstOn?: boolean;
 }): CourseTrack | null {
   const courses = input.courses ?? shippedCourses();
   for (const m of input.paid ?? []) {
@@ -365,6 +391,7 @@ export function courseTrack(input: {
     const phase = courseFreeDayPhase(course, input.now);
     if (phase) track.freeDay = phase;
     if (input.freeDayUsed) track.freeDayUsed = true;
+    if (input.trialFirstOn === true) track.trialFirst = true;
   }
   return track;
 }
@@ -385,6 +412,8 @@ export interface CourseTurnInput {
   coursePaid?: readonly CoursePaidMarker[];
   /** kv `course_free_day` (ConvoContext.courseFreeDay): absent = off. */
   courseFreeDay?: boolean;
+  /** kv `course_trial_first` (ConvoContext.courseTrialFirst): absent = off. */
+  courseTrialFirst?: boolean;
   /** kv booking_recorded (ConvoContext.recordedBooking): a booking on file. */
   recordedBooking?: unknown;
   /** ConvoContext.offer: stage "attended" = already came to a trial. */
@@ -406,7 +435,94 @@ export function courseTrackOfTurn(ctx: CourseTurnInput): CourseTrack | null {
     ...(ctx.courseGate === false ? { enabled: false } : {}),
     freeDayOn: ctx.courseFreeDay === true,
     freeDayUsed: !!ctx.recordedBooking || ctx.offer?.stage?.stage === "attended",
+    trialFirstOn: ctx.courseTrialFirst === true,
   });
+}
+
+// ---- trial first: prices only when asked (2026-12-11) ---------------------------------
+
+/**
+ * The parent asks about money (normalized text: lowercase, no accents, no
+ * punctuation). "Cuánto" alone counts unless it is about time / age / people
+ * ("cuánto dura"). A "$" amount in their own words counts too (checked raw).
+ */
+const PRICE_ASK_RE =
+  /\b(?:precios?|costos?|cuesta|cuestan|costaria|costarian|cobran?|inversion|mensualidad(?:es)?|tarifas?|pagos?|pagar|descuentos?|promocion|promo|meses sin intereses|msi|how much|prices?|pricing|costs?|fees?|payment)\b|\bcuanto\b(?!\s+(?:dura|duran|tiempo|tarda|tardan|anos|dias|horas|semanas|ninos|alumnos|personas|minutos|mide|pesa))/;
+/** The parent wants to enrol / reserve / pay now (normalized text): prices are part of the close then. */
+const ENROL_ASK_RE = /\b(?:inscrib\w*|inscripcion|apart(?:ar|arle|arlo|arla|o|a|e|en|amos)|reserv\w*|enroll?\w*|sign (?:him|her|them) up)\b/;
+
+/** Pure. One of the lead's own messages asks about price / cost / payment. */
+export function leadAskedCoursePrice(recent: readonly CourseMessage[]): boolean {
+  return recent.some((m) => {
+    if (m.direction !== "in") return false;
+    const raw = m.body ?? "";
+    return /\$\s?\d/.test(raw) || PRICE_ASK_RE.test(norm(raw));
+  });
+}
+
+/** Pure. One of the lead's own messages wants to enrol, reserve or pay. */
+export function leadWantsToEnrol(recent: readonly CourseMessage[]): boolean {
+  return recent.some((m) => m.direction === "in" && ENROL_ASK_RE.test(norm(m.body ?? "")));
+}
+
+/**
+ * Pure. The deterministic backstop of "price only when asked": the course
+ * prices a reply to a trial-first course lead states although no message of
+ * the lead asked about price (or wants to enrol / pay); [] = nothing to fix
+ * (not trial first, no course price in the text, or the parent asked).
+ */
+export function coursePriceBackstop(ctx: CourseTurnInput, text: string): number[] {
+  const track = courseTrackOfTurn(ctx);
+  if (!courseTrialFirstMode(track)) return [];
+  const prices = [...new Set(pricesInText(text ?? "").filter((p) => track!.course.prices.includes(p)))];
+  if (!prices.length) return [];
+  const recent = ctx.history ?? [];
+  if (leadAskedCoursePrice(recent) || leadWantsToEnrol(recent)) return [];
+  return prices;
+}
+
+/** Pure. The ops/internal note for a backstop catch (Spanish, for the log). */
+export function coursePriceNote(prices: readonly number[]): string {
+  return `Precio del curso sin que lo pidieran: ${prices.map((p) => `$${p.toLocaleString("en-US")}`).join(", ")}`;
+}
+
+/**
+ * Pure. The corrective block for the ONE rewrite of a reply that gave course
+ * prices nobody asked for (ConvoContext.claimsCheckInstruction slot, last in
+ * the per-turn <context>). Dates from config.
+ */
+export function coursePriceRetryInstruction(lang: "es" | "en" | string, reply: string, course: CourseConfig): string {
+  const q = (reply ?? "").replace(/\s+/g, " ").replace(/[<>«»]/g, "").trim().slice(0, 300);
+  const last = course.freeDay ? spanishDateLabel(course.freeDay.lastDay) : "";
+  if (lang === "en") {
+    return [
+      "<revision_precio>",
+      `Your previous reply («${q}») was NOT sent: it states prices of the ${course.name} and the parent did not ask about prices. The lead never saw it.`,
+      `Write your FULL reply to the lead's last message again WITHOUT any price or peso amount, and invite them to bring the child FREE to a regular class for the child's age: offer the 2 or 3 nearest real classes${last ? ` (no later than ${last})` : ""}, soonest first, and ask which day suits them. If you do not know the child's age yet, ask it. Send the course page only if they asked for photos, videos, more information or to enrol.`,
+      "Never mention this correction. End with send_reply.",
+      "</revision_precio>",
+    ].join("\n");
+  }
+  return [
+    "<revision_precio>",
+    `Tu respuesta anterior («${q}») NO se envió: da precios del ${course.name} y el papá o la mamá no preguntó por precios. El lead nunca la vio.`,
+    `Escribe de nuevo tu respuesta COMPLETA a su último mensaje SIN ningún precio ni cantidad en pesos, e invítalo a que su hijo o hija venga GRATIS a una clase regular de su edad: ofrece las 2 o 3 clases reales más próximas${last ? ` (a más tardar el ${last})` : ""}, de la más cercana a la más lejana, y pregunta qué día les queda. Si todavía no sabes la edad, pregúntala. Manda la página del curso solo si pidió fotos, videos, más información o inscribirse.`,
+    "Nunca menciones esta corrección. Termina con send_reply.",
+    "</revision_precio>",
+  ].join("\n");
+}
+
+/** One of OUR messages offers the free day / a free (trial) class (normalized text). */
+const FREE_DAY_OFFER_RE =
+  /\bdias? gratis\b|\bdias? gratuitos?\b|\bclases? (?:de )?(?:prueba|muestra)\b|\bclases? (?:regulares? )?(?:gratis|gratuitas?|sin costo)\b|\bprueba gratis\b|\bvenir gratis\b|\bfree (?:day|class|trial)\b|\btrial class\b/;
+
+/**
+ * Pure. One of our messages in the chat (bot or staff, our own follow-ups
+ * included) already offered the free day / a free class. The course's own
+ * bonus ("un mes de clases gratis") does not count.
+ */
+export function courseFreeDayOffered(recent: readonly CourseMessage[]): boolean {
+  return recent.some((m) => m.direction !== "in" && FREE_DAY_OFFER_RE.test(norm((m.body ?? "").replace(BONUS_MONTH_RE, " "))));
 }
 
 // ---- copy -----------------------------------------------------------------------
@@ -469,6 +585,19 @@ export function courseNextDayText(
   const regular = course.earlyPriceUntil !== undefined && !earlyPriceValid(course, now);
   const tpl = regular && course.copy.nextDayWithGroupRegular ? course.copy.nextDayWithGroupRegular : course.copy.nextDayWithGroup;
   return fillCourseCopy(tpl, { name, group: group.label, link });
+}
+
+/** Pure. Trial first, same day: the free-class invitation (`sameDayTrialFirst`), or null without the copy. */
+export function courseSameDayTrialFirstText(course: CourseConfig, name: string): string | null {
+  const tpl = course.copy.sameDayTrialFirst;
+  return tpl ? fillCourseCopy(tpl, { name, link: courseLink(course) }) : null;
+}
+
+/** Pure. Trial first, day after: the course page + the free-class clause (`nextDayTrialFirst`), or null without copy / page. */
+export function courseNextDayTrialFirstText(course: CourseConfig, name: string): string | null {
+  const tpl = course.copy.nextDayTrialFirst;
+  if (!tpl || !course.landingUrl) return null;
+  return fillCourseCopy(tpl, { name, link: courseLink(course) });
 }
 
 /** Pure. The last-call text, or null after the eve of the first day (or no copy / no start date). */
@@ -667,7 +796,9 @@ export type CourseStopReason =
   /** The site said this family paid (labelled `course_paid` in cron/followup-gate.ts). */
   | "paid"
   /** A free day is booked and still ahead: the chat-timed steps wait it out (the booking reminders speak). */
-  | "free_day_booked";
+  | "free_day_booked"
+  /** Trial first: we already offered the free day in this chat (never two near-identical invitations). */
+  | "free_day_offered";
 
 export type CourseSendVerdict =
   | { act: "send"; text: string }
@@ -734,6 +865,27 @@ export function courseSendDecision(input: {
   if (input.bookingLive && (input.kind === "course_same_day" || input.kind === "course_next_day")) {
     return { act: "stop", reason: "free_day_booked" };
   }
+  // Trial first (2026-12-11): same day = the free-class invitation, whatever
+  // was sent before (prices, page); day after = the page (+ the free-class
+  // clause), or the invitation when the page is already there. Never a second
+  // free-day offer from us.
+  const trialFirst = courseTrialFirstMode(track);
+  if (trialFirst && input.kind === "course_same_day") {
+    if (tooSoon) return { act: "stop", reason: "too_soon" };
+    if (input.deferred) return { act: "stop", reason: "deferred" };
+    if (courseFreeDayOffered(input.recent)) return { act: "stop", reason: "free_day_offered" };
+    const text = courseSameDayTrialFirstText(track.course, input.name);
+    return text ? { act: "send", text } : { act: "stop", reason: "no_copy" };
+  }
+  if (trialFirst && input.kind === "course_next_day") {
+    if (tooSoon) return { act: "stop", reason: "too_soon" };
+    if (input.deferred) return { act: "stop", reason: "deferred" };
+    const page = courseLinkSent(track.course, input.recent) ? null : courseNextDayTrialFirstText(track.course, input.name);
+    if (page) return { act: "send", text: page };
+    if (courseFreeDayOffered(input.recent)) return { act: "stop", reason: "free_day_offered" };
+    const invite = courseSameDayTrialFirstText(track.course, input.name);
+    return invite ? { act: "send", text: invite } : { act: "stop", reason: "no_copy" };
+  }
   if (input.kind === "course_same_day") {
     if (tooSoon) return { act: "stop", reason: "too_soon" };
     if (input.deferred) return { act: "stop", reason: "deferred" };
@@ -793,10 +945,15 @@ export function courseTemplateChoice(input: {
   now: number;
   /** Template keys already sent to this lead (kv). */
   sentTemplates: readonly string[];
+  /** Trial first (courseTrialFirstMode): the day-after step never falls back to the price template. */
+  trialFirst?: boolean;
 }): CourseTemplateChoice {
   const { kind, course } = input;
   let key: CourseTemplateKey;
   if (kind === "course_same_day") return { none: "free_form_only" };
+  // Trial first: `info` / `dates` would put unasked prices / no free class in
+  // front of the lead; the day-after step stays free-form only.
+  if (kind === "course_next_day" && input.trialFirst) return { none: "free_form_only" };
   if (kind === "course_next_day") key = earlyPriceValid(course, input.now) ? "info" : "dates";
   else if (kind === "course_early_price") key = "earlyPrice";
   else key = "dates";
@@ -1083,8 +1240,13 @@ export function cdmxIsoEpoch(iso: string | null | undefined): number | null {
  * page link and when to send it, the sibling discount, the interest-free
  * months and how a sign-up closes (a person, or the page when it can charge).
  */
-export function courseContextLines(track: CourseTrack): string[] {
+export function courseContextLines(
+  track: CourseTrack,
+  /** The turn's time (epoch s): trial first names the early-price deadline only while it applies. */
+  now?: number,
+): string[] {
   if (track.paid) return coursePaidContextLines(track.course, track.paid);
+  if (courseTrialFirstMode(track)) return courseTrialFirstLines(track, now);
   const c = track.course;
   const years = Math.round(c.minAgeMonths / 12);
   const lines = [
@@ -1108,6 +1270,58 @@ export function courseContextLines(track: CourseTrack): string[] {
   if (c.msiMonths) {
     lines.push(
       `- Hay ${c.msiMonths} meses sin intereses con tarjeta de crédito para las primeras familias y son limitados. Nunca digas cuántos quedan.`,
+    );
+  }
+  const page = link ? "mándale la página" : "confírmale lo que elige";
+  lines.push(
+    c.payOnline
+      ? `- Cierre: cuando quiera inscribirse, apartar o pagar, ${page} y dile que ahí puede apartar y pagar en línea; si prefiere, una persona del equipo le ayuda por aquí.`
+      : `- Cierre: cuando quiera inscribirse, apartar o pagar, ${page} y dile que una persona del equipo le escribe en unos minutos con el link de pago (esa frase le pasa el chat al equipo; pon escalation_reason "inscripción ${c.name}"). No pidas datos de pago ni prometas un precio distinto al de <campaign_info>.`,
+  );
+  lines.push("</curso>");
+  return lines;
+}
+
+/**
+ * Pure. The <curso> block in trial-first mode (courseTrialFirstMode; Evan
+ * 2026-12-11): the goal of the chat is the free regular class; prices (with
+ * the page) only when the parent asks; enrol / pay now is never pushed to a
+ * trial. Dates from config.
+ */
+export function courseTrialFirstLines(track: CourseTrack, now?: number): string[] {
+  const c = track.course;
+  const years = Math.round(c.minAgeMonths / 12);
+  const last = c.freeDay ? spanishDateLabel(c.freeDay.lastDay) : "";
+  const link = courseLink(c);
+  const early =
+    c.earlyPriceUntil && (now === undefined || earlyPriceValid(c, now))
+      ? ` Solo en esa respuesta con precios, di una vez que el precio de pronto pago es hasta el ${spanishDateLabel(c.earlyPriceUntil)}.`
+      : "";
+  const lines = [
+    "<curso>",
+    `Este lead llegó por la campaña del ${c.name}, un curso PAGADO para niños desde ${years} años (los datos están en <campaign_info>). La meta de este chat es que el niño o la niña venga GRATIS a una clase regular de la academia (la clase de su edad del horario regular), para que la familia conozca la academia. La inscripción al curso se cierra ese día en recepción, o en la página.`,
+    "- Si no sabes la edad del niño o la niña, pregúntala.",
+    `- Ya con la edad: dile en una línea corta a qué grupo del curso entraría e invítalo a una clase gratis: ofrece las 2 o 3 clases reales más próximas para su edad del horario regular, de la más cercana a la más lejana, todas a más tardar el ${last}, y pregunta qué día les queda. Agéndala con book_trial (la clase regular de niños de su edad). Respuesta corta.`,
+    `- Precios: en esa invitación NO des precios ni mandes la página del curso. Da precios SOLO si el papá o la mamá los pide (precio, costo, cuánto cuesta, inversión, formas de pago). Si los pide: contesta con los precios tal como vienen en <campaign_info>, manda la página del curso y cierra invitándolo igual a la clase gratis.${early}`,
+    "- Si quiere inscribirse, apartar o pagar ya, no le pidas que venga antes a la clase gratis: dale el cierre de abajo.",
+    `- Menores de ${years} años no entran al curso: ofrece Baby Fight Club.`,
+    "- Es para cualquier familia, viva o no en la Ciudad de México: no preguntes dónde vive.",
+    "- No ofrezcas clases de adultos. Solo si el papá o la mamá lo pide, contéstale sobre eso.",
+  ];
+  if (link) {
+    lines.push(
+      `- Página del curso (fotos, videos, fechas, lo que incluye y todos los precios): ${link} — mándala tal cual, completa. Mándala: cuando pida precios; cuando pida fotos, videos, más información o algo para enseñar o compartir en casa; y cuando quiera apartar, inscribirse o pagar. No la mandes en la invitación a la clase gratis si no pidió nada de eso, y no la repitas en cada mensaje.`,
+    );
+  }
+  if (c.siblingPct) {
+    const keep = 100 - c.siblingPct;
+    lines.push(
+      `- Hermanos: cuando des precios, si inscribe a 2 o más hijos de la misma familia, cada uno tiene ${c.siblingPct}% de descuento, además del pronto pago; si menciona 2 o más hijos, díselo en esa respuesta aunque no lo pregunte. Haz la cuenta solo si te la pide: precio por niño × ${keep} / 100, por cada niño.`,
+    );
+  }
+  if (c.msiMonths) {
+    lines.push(
+      `- Si pregunta por precios o formas de pago: hay ${c.msiMonths} meses sin intereses con tarjeta de crédito para las primeras familias y son limitados. Nunca digas cuántos quedan.`,
     );
   }
   const page = link ? "mándale la página" : "confírmale lo que elige";

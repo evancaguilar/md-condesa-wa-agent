@@ -1,6 +1,19 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-08** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-11** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### 2026-12-11: Curso de Invierno "trial first" — branch `feat/course-trial-first` (NOT committed, NOT deployed; waiting on Evan)
+
+Why: Evan, 2026-12-11: "only include price if they explicitly ask. otherwise the goal is free trial class". Since the free day shipped, two of three course leads went silent right after the price reply and the only sale came from a family that took a free class.
+
+- While the free day is bookable (through Sat Dec 19) and the lead has none booked / taken: `<curso>` invites to a FREE regular class with 2–3 real times once the age is known; prices + page only when the parent asks (`courseTrialFirstLines`). Enrol / pay now ⇒ the close, never a trial first.
+- Backstop: a course price in a reply when no lead message asked about price (or wants to enrol) ⇒ ONE rewrite (`<revision_precio>`, same path as the copy-guard retry); a rewrite that still carries a price ⇒ the original goes out as it is. ops_log `claims_check` endings `price_fixed` / `price_booked` / `price_kept`.
+- Follow-ups: `course_same_day` = the free-class invitation (Evan's approved wording), even after prices / the page; `course_next_day` = the page + a free-class clause, or the invitation when the page is already in the chat; stop `course_free_day_offered` once we offered it. The day-after step never falls back to the price template. Early-price reminder and last call unchanged.
+- **Switch** `course_trial_first` (kv, missing = ON, "0" = off ⇒ the 2026-12-08 free-day behavior); needs `course_free_day` on; in `/admin/api/switches`. First-hour phase (Dec 20–21), after it, booked leads: unchanged.
+- Campaign #17 text OLD → NEW pairs (Evan applies after deploy), staff rule: docs/curso-invierno-2026.md §6.
+- Tests: `test/course-trial-first.test.ts`; two legacy e2e tests now pin the switch to "0". Eval cases: `course-trial-first-age-gets-free-class` (replaces `course-free-day-not-before-prices`), `course-trial-first-price-asked`, `course-trial-first-wants-to-enrol`; 5 course cases updated (not run).
+
+**Not verified:** `npm run evals` (not run), live model, real traffic. Copy `nextDayTrialFirst` is a draft pending Evan's OK.
 
 ### 2026-12-08: Curso de Invierno free day in regular classes — branch `feat/course-free-day` (NOT merged, NOT deployed; waiting on Evan)
 

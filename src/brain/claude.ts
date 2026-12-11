@@ -53,7 +53,17 @@ import {
 } from "../services/age-band.js";
 import { SLOTS } from "./slots.gen.js";
 import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
-import { activeCourseFor, cdmxIsoEpoch, courseNeutralText, courseTrackOfTurn, freeDayBookingError, skipClaimsForCourse } from "../services/course.js";
+import {
+  activeCourseFor,
+  cdmxIsoEpoch,
+  courseNeutralText,
+  coursePriceBackstop,
+  coursePriceNote,
+  coursePriceRetryInstruction,
+  courseTrackOfTurn,
+  freeDayBookingError,
+  skipClaimsForCourse,
+} from "../services/course.js";
 import { skipClaimsForEvent } from "../services/event.js";
 import { findSlotClaimIssues, scheduleForCopy, withoutBoundaryClocks } from "./slot-claims.js";
 import { capacityClaim, comboClaimIssues } from "./fact-guards.js";
@@ -542,20 +552,33 @@ export function createBrain(deps: BrainDeps): BrainPort {
     timeoutMs: number,
     usageAcc: Required<ApiUsage>,
     sw?: () => Promise<ClaimsSwitches>,
+    /**
+     * The course "price only when asked" backstop (2026-12-11,
+     * services/course.ts coursePriceBackstop): its own instruction, and a
+     * rewrite that still states a course price (or would turn a send into a
+     * draft) keeps the ORIGINAL reply, which then goes out as it is.
+     */
+    price?: { instruction: string; stillPriced: (text: string) => boolean },
   ): Promise<BrainResult> {
     const t0 = Date.now();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const timedFetch: typeof fetch = (input, init) => doFetch(input, { ...(init ?? {}), signal: ctrl.signal });
     const st = newLoopState(sw);
-    const rctx: ConvoContext = { ...ctx, claimsCheckInstruction: guardRetryInstruction(ctx.contact.lang, reply, notes) };
+    const rctx: ConvoContext = {
+      ...ctx,
+      claimsCheckInstruction: price ? price.instruction : guardRetryInstruction(ctx.contact.lang, reply, notes),
+    };
+    const E = price
+      ? ({ fixed: "price_fixed", booked: "price_booked", held: "price_kept" } as const)
+      : ({ fixed: "guard_fixed", booked: "guard_booked", held: "guard_held" } as const);
     let out: { result: BrainResult; ending: ClaimsCheckEnding; sent?: string; detail?: string };
     try {
       const end = await runLoop(rctx, system, buildInitialMessages(rctx), timedFetch, st, usageAcc);
       if (st.pendingBookings.length) {
-        out = { result: bookResult(st.pendingBookings, ctx, end.kind === "reply" ? end.sendReply : null), ending: "guard_booked" };
+        out = { result: bookResult(st.pendingBookings, ctx, end.kind === "reply" ? end.sendReply : null), ending: E.booked };
       } else if (end.kind !== "reply") {
-        out = { result: original, ending: "guard_held", detail: `no_reply:${end.kind}` };
+        out = { result: original, ending: E.held, detail: `no_reply:${end.kind}` };
       } else {
         const msg = (end.sendReply.input as { message?: unknown }).message;
         const gopts = await guardOptsFor(ctx, typeof msg === "string" ? unescapeNewlines(msg) : "", sw);
@@ -565,21 +588,25 @@ export function createBrain(deps: BrainDeps): BrainPort {
         // existe hoy…", 2026-12-03) is a trip too (brain/guard-rebuttal.ts).
         const rebuttal = r.action === "send" || r.action === "draft" ? guardRebuttal(r.message, leadLastText(ctx.history)) : null;
         if (tr.copyNotes.length || tr.bookingGuard || (r.action !== "send" && r.action !== "draft")) {
-          out = { result: original, ending: "guard_held", detail: `tripped_again: ${tr.copyNotes.join(" ").slice(0, 100)}` };
+          out = { result: original, ending: E.held, detail: `tripped_again: ${tr.copyNotes.join(" ").slice(0, 100)}` };
         } else if (rebuttal) {
-          out = { result: original, ending: "guard_held", detail: `rebuttal: «${rebuttal.slice(0, 60)}»` };
+          out = { result: original, ending: E.held, detail: `rebuttal: «${rebuttal.slice(0, 60)}»` };
+        } else if (price && price.stillPriced(r.message)) {
+          out = { result: original, ending: E.held, detail: "the rewrite still states a price" };
+        } else if (price && r.action === "draft" && original.action === "send") {
+          out = { result: original, ending: E.held, detail: "the rewrite is a draft" };
         } else {
-          out = { result: r, ending: "guard_fixed", ...(r.action === "send" ? { sent: r.message } : { detail: "rewrite is a low-sureness draft" }) };
+          out = { result: r, ending: E.fixed, ...(r.action === "send" ? { sent: r.message } : { detail: "rewrite is a low-sureness draft" }) };
         }
       }
     } catch (err) {
       if (st.pendingBookings.length) {
-        out = { result: bookResult(st.pendingBookings, ctx, null), ending: "guard_booked" };
+        out = { result: bookResult(st.pendingBookings, ctx, null), ending: E.booked };
       } else if (ctrl.signal.aborted) {
-        out = { result: original, ending: "guard_held", detail: "timeout" };
+        out = { result: original, ending: E.held, detail: "timeout" };
       } else {
         const detail = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, " ").slice(0, 160);
-        out = { result: original, ending: "guard_held", detail: `error: ${detail}` };
+        out = { result: original, ending: E.held, detail: `error: ${detail}` };
       }
     } finally {
       clearTimeout(timer);
@@ -849,6 +876,36 @@ export function createBrain(deps: BrainDeps): BrainPort {
         ) {
           const firstMsg = first.action === "send" || first.action === "draft" ? first.message : "";
           result = await retryGuardedCopy(ctx, system, result, firstMsg, trace.copyNotes, retryMs, usageAcc, switches);
+        }
+      }
+      // Course "price only when asked" (2026-12-11, services/course.ts): a
+      // trial-first course lead got course prices nobody asked for → ONE
+      // rewrite without prices and with the free-class invitation. A rewrite
+      // that still carries a price keeps the original, which goes out as it is
+      // (a held reply costs more than a stated price). Fails soft.
+      if (end.kind === "reply" && st.pendingBookings.length === 0 && (result.action === "send" || result.action === "draft")) {
+        try {
+          const priced = coursePriceBackstop(ctx, result.message);
+          const humanPath = result.action === "draft" && classifyEscalation(result.reason) !== null;
+          const track = priced.length ? courseTrackOfTurn(ctx) : null;
+          if (priced.length && track && !humanPath && !ctx.followupInstruction) {
+            const retryCap = deps.bookingRetryCapMs ?? BOOKING_RETRY_TIMEOUT_MS;
+            const extractCap = deps.claimsExtractCapMs ?? EXTRACT_TIMEOUT_MS;
+            const left = BOOKING_RETRY_TURN_BUDGET_MS - (Date.now() - startedAt);
+            const retryMs = Math.min(BOOKING_RETRY_TIMEOUT_MS, retryCap, left - extractCap);
+            const note = coursePriceNote(priced);
+            if (retryMs > 0 && retryMs >= Math.min(BOOKING_RETRY_MIN_MS, retryCap)) {
+              const course = track.course;
+              result = await retryGuardedCopy(ctx, system, result, result.message, [note], retryMs, usageAcc, switches, {
+                instruction: coursePriceRetryInstruction(ctx.contact.lang, result.message, course),
+                stillPriced: (text) => coursePriceBackstop(ctx, text).length > 0,
+              });
+            } else {
+              console.warn(`[course-price] ${ctx.phone}: ${note} — no time left for a rewrite; sent as it is`);
+            }
+          }
+        } catch (err) {
+          console.warn(`[course-price] backstop failed for ${ctx.phone}: ${String(err)}`);
         }
       }
       // Claims check on whatever would go out now (a send_reply turn or a booking).

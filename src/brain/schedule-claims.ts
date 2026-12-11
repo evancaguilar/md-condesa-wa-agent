@@ -820,7 +820,11 @@ export type ClaimsCheckEnding =
   // Copy-guard self-correction (guardRetryInstruction), one per turn:
   | "guard_fixed" // the rewrite passed every guard and replaced the ⚠️ draft
   | "guard_booked" // the rewrite booked a (validated) class
-  | "guard_held"; // tripped a guard again / timeout / error / no send_reply → original ⚠️ draft
+  | "guard_held" // tripped a guard again / timeout / error / no send_reply → original ⚠️ draft
+  // Course "price only when asked" backstop (services/course.ts coursePriceBackstop), one per turn:
+  | "price_fixed" // the rewrite has no price and passed every guard: it went instead
+  | "price_booked" // the rewrite booked a (validated) class
+  | "price_kept"; // still a price / tripped a guard / timeout / error → the original reply, as it was
 
 export interface ClaimsCheckEvent {
   phone: string;
@@ -844,6 +848,9 @@ const ENDING_ES: Record<ClaimsCheckEnding, string> = {
   guard_fixed: "el bot se corrigió solo y pasó los filtros",
   guard_booked: "el bot se corrigió y agendó una clase válida",
   guard_held: "sigue detenido → borrador ⚠️ original para humano",
+  price_fixed: "el bot la reescribió sin precio y con la invitación a la clase gratis",
+  price_booked: "el bot la reescribió y agendó una clase válida",
+  price_kept: "no se pudo quitar el precio → salió la respuesta original tal cual",
 };
 
 /** Pure. The ONE ops_log line per catch (claims check or copy-guard self-correction). */
@@ -851,6 +858,10 @@ export function claimsCheckNote(ev: ClaimsCheckEvent): string {
   const claimed = ev.issues.map((i) => oneLine(i.replace(/^\s*⚠️\s*/u, ""), 220)).join(" | ");
   const sent = ev.sent ? ` Se envió: «${oneLine(ev.sent, 220)}».` : "";
   const tail = ev.detail ? ` (${oneLine(ev.detail, 120)})` : "";
-  const head = ev.ending.startsWith("guard_") ? "🛡️ Autocorrección de guardia" : "🕒 Revisión de horarios";
+  const head = ev.ending.startsWith("guard_")
+    ? "🛡️ Autocorrección de guardia"
+    : ev.ending.startsWith("price_")
+      ? "💲 Curso: precio sin que lo pidieran"
+      : "🕒 Revisión de horarios";
   return `${head} ${ev.phone}: ${claimed} → ${ENDING_ES[ev.ending]} en ${(ev.ms / 1000).toFixed(1)} s.${sent}${tail}`;
 }

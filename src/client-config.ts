@@ -735,6 +735,12 @@ export interface CourseConfig {
     afterFreeDay?: string;
     /** Same, +3 days (post_trial_d3, free-form only). */
     afterFreeDayFollowup?: string;
+    /** Trial first (kv `course_trial_first`, services/course.ts courseSendDecision):
+     *  the same-day follow-up = the free-class invitation (no prices). Also the
+     *  day-after one when the page is already in the chat. */
+    sameDayTrialFirst?: string;
+    /** Trial first: the day-after follow-up = the course page + a free-class clause (no prices). */
+    nextDayTrialFirst?: string;
   };
   /**
    * The free day in REGULAR classes offered to a hesitant course lead
