@@ -926,6 +926,48 @@ function declineChip(m){
   var title="Seguimiento automático detenido"+(m.text?": «"+String(m.text).slice(0,120)+"»":"");
   return '<span class="chip" title="'+esc(title)+'">⏸ Sin seguimiento'+(when?' · '+esc(when):'')+(src?' · '+esc(src):'')+'</span>';
 }
+// Interest level per offer (services/lead-interest.ts): one chip per offer the
+// lead has a level for, e.g. «🔥 Interés alto · Curso de Invierno». The reasons
+// are the chip's tooltip.
+var INTEREST_CHIP={alto:["🔥","Interés alto","gold"],pago:["✅","Pagó","green"],medio:["🙂","Interés medio","blue"],bajo:["·","Interés bajo",""]};
+function interestChips(rows){
+  if(!rows||!rows.length) return "";
+  return rows.map(function(r){
+    var k=INTEREST_CHIP[r.level]; if(!k) return "";
+    var title=(r.reasons||[]).join("; ");
+    var pk=(r.peak && r.peak!==r.level && INTEREST_CHIP[r.peak])?INTEREST_CHIP[r.peak][1]:"";
+    if(pk) title+=(title?" · ":"")+"llegó a: "+pk;
+    return ' <span class="chip'+(k[2]?' '+k[2]:'')+'" title="'+esc(title)+'">'+k[0]+' '+k[1]+' · '+esc(r.offerLabel||"")+(r.manual?' ✍️':'')+'</span>';
+  }).join("");
+}
+// Manual level (owner + staff): one select in the chat's action row, a group
+// per offer. The value is "<level>|<offerKey>"; "auto" hands the offer back to
+// the bot. A manual level shows ✍️ on its chip and the bot leaves it alone.
+var INTEREST_LEVELS=[["alto","🔥 Alto"],["medio","🙂 Medio"],["bajo","· Bajo"],["pago","✅ Pagó"]];
+function interestSelectHtml(offers,rows){
+  if(!offers||!offers.length) return "";
+  var by={}; (rows||[]).forEach(function(r){ by[r.offerKey]=r; });
+  var opts='<option value="" selected>🔥 Interés…</option>';
+  offers.forEach(function(o){
+    var cur=by[o.key];
+    opts+='<optgroup label="'+esc(o.label)+'">';
+    INTEREST_LEVELS.forEach(function(l){
+      var on=cur && cur.level===l[0];
+      opts+='<option value="'+esc(l[0]+"|"+o.key)+'">'+(on?"✓ ":"")+esc(l[1])+'</option>';
+    });
+    if(cur && cur.manual) opts+='<option value="'+esc("auto|"+o.key)+'">↩️ Automático (que decida el bot)</option>';
+    opts+='</optgroup>';
+  });
+  return '<select class="field sm" id="interestSel" title="Cambiar el nivel de interés a mano" style="width:auto;margin-top:0;min-height:36px;padding:7px 11px">'+opts+'</select>';
+}
+async function setInterest(phone,value){
+  var i=value.indexOf("|"); if(i<0) return;
+  try{
+    var r=await api("/conversations/"+encodeURIComponent(phone)+"/interest",{method:"POST",body:{level:value.slice(0,i),offerKey:value.slice(i+1)}});
+    if(chatState.phone===phone){ chatState.interest=r.interest||[]; chatState.interestOffers=r.offers||[]; renderChatHeader(); }
+    toast(value.slice(0,i)==="auto"?"Interés: de vuelta en automático":"Nivel de interés guardado","ok");
+  }catch(e){ toast("No se pudo guardar el nivel de interés","err"); }
+}
 function convoChips(c){
   var out=[];
   var cch=chanChip(c.phone);
@@ -1121,6 +1163,7 @@ async function detailTick(full){
   chatState.campaignName=d.campaignName||null;
   chatState.declined=d.declined||null;
   if(d.handoff!==undefined) chatState.handoff=d.handoff||null; // full loads only
+  if(d.interest!==undefined){ chatState.interest=d.interest||[]; chatState.interestOffers=d.interestOffers||[]; } // full loads only
   renderChatHeader(d.now);
   appendMessages(d.messages||[], full);
   renderPendingCards(d.pending||[]);
@@ -1163,7 +1206,7 @@ function renderChatHeader(nowSec){
   var assigned=c.assigned_to||null;
   head.innerHTML=(isMobile?'<button class="backbtn mobile-only" id="chatBack">←</button>':'')
     +'<div style="min-width:0"><div style="font-weight:800;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(nameOr(c.name,c.phone))+'</div>'
-    +'<div class="muted sm">'+chanChip(c.phone)+' '+esc(fmtPhone(c.phone))+(assigned?' · @'+esc(assigned):'')+(chatState.declined?' '+declineChip(chatState.declined):'')+'</div></div>';
+    +'<div class="muted sm">'+chanChip(c.phone)+' '+esc(fmtPhone(c.phone))+(assigned?' · @'+esc(assigned):'')+(chatState.declined?' '+declineChip(chatState.declined):'')+interestChips(chatState.interest)+'</div></div>';
   if(el("chatBack")) el("chatBack").onclick=backToChatList;
   var now= nowSec || Math.floor(Date.now()/1000);
   var paused=c.human_override_until && (c.human_override_until*1 > now);
@@ -1234,6 +1277,7 @@ function renderChatHeader(nowSec){
     if(paused) html+='<button class="btn green sm" id="resumeBtn">▶ Reanudar</button>';
     else html+='<button class="btn sm" id="pauseBtn">⏸ Pausar bot</button>';
     html+=assignSelectHtml(assigned);
+    html+=interestSelectHtml(chatState.interestOffers, chatState.interest);
     html+='<button class="btn sm" id="unreadBtn">📩 No leído</button>';
     if(c.status!=="student") html+='<button class="btn gold sm" id="studentBtn">🎓 Alumno</button>';
     if(c.status==="opted_out") html+='<button class="btn sm" id="optoutBtn">↩️ Quitar baja</button>';
@@ -1262,6 +1306,10 @@ function renderChatHeader(nowSec){
       if(el("cqBtn")) el("cqBtn").onclick=function(){ sendCuestionarioTo(chatState.phone); };
       if(el("assignSel")) el("assignSel").onchange=function(){
         assignConvo(chatState.phone, el("assignSel").value||null);
+      };
+      if(el("interestSel")) el("interestSel").onchange=function(){
+        var v=el("interestSel").value; el("interestSel").value="";
+        if(v) setInterest(chatState.phone, v);
       };
     }
   }

@@ -28,6 +28,7 @@ import { timingSafeEqual } from "./admin-auth.js";
 import { parseCoursePaidBody, type CoursePaidInput } from "../services/course.js";
 import { recordCoursePaid, type CoursePaidResult } from "../cron/course-followups.js";
 import { postNote, postTaskNote } from "../services/slack.js";
+import { markInterestPaid } from "../services/lead-interest-db.js";
 
 export const COURSE_PAID_PATH = "/api/course/paid";
 export const COURSE_PAID_MAX_BODY = 8 * 1024;
@@ -91,6 +92,8 @@ export function makeCoursePaidDeps(env: Env): CoursePaidRouteDeps {
         {
           postTaskNote: (t) => postTaskNote(env, t),
           postNote: (t, o) => postNote(env, t, o),
+          markPaid: (phone, course) =>
+            markInterestPaid(env, phone, { key: `curso:${course.key}`, label: course.name, kind: "curso" }, Math.floor(Date.now() / 1000)),
         },
         Math.floor(Date.now() / 1000),
       ),

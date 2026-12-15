@@ -1,6 +1,23 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-11** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-15** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### 2026-12-15: interest level per offer — pushed to main 2026-12-15 (branch `feat/lead-interest`)
+
+Why: Evan wants to see who showed real buying interest in a paid offer (Curso de Verano, Curso de Invierno, the Yazmin Jauregui seminar), to follow them up now and invite them first next time. The only "stage" so far was about the free trial (`lead-stage.ts`).
+
+- `src/services/lead-interest.ts` (pure): the OFFER of a chat (live event the person named → `evento:<key>`; the campaign's course → `curso:<key>`; any other campaign → `camp:<id>`; no campaign and no event → none) and the LEVEL from the lead's own messages by fixed rules, no model call: **alto** (asked to reserve / enrol / buy, asked how to pay, "me interesa mucho", booked the free day), **medio** (a real question or detail after our first answer), **bajo** (opening message or "ok / gracias" only), **pago** (the course page's paid signal). The opening message never moves the level (ads and page buttons prefill «quiero mi lugar…»).
+- **The level follows the chat, up and down** (Evan, 2026-12-15): what the lead did last decides. A "no" after the buying signal — the decline rules of `pipeline/decline.ts` or the brain's `lead_declined` stop — lowers it to «bajo» (reason quotes the lead); a later question brings it to «medio», a later buying signal back to «alto». Silence and old messages leaving the graded window (40 messages / 45 days) never lower it. «pago» is never lowered by the bot. `peak_level` keeps the highest level ever reached.
+- **Manual level** (owner + staff): the «🔥 Interés…» select in the chat's action row → `POST /admin/api/conversations/:phone/interest {offerKey, level: bajo|medio|alto|pago|auto}`. A manual level shows ✍️ on the chip and the bot leaves it alone (only a payment overrides it); «Automático» hands the offer back to the bot. The select also lists every course and event still on, so a lead with no campaign can be marked.
+- `src/services/lead-interest-db.ts`: graded after every inbound in the Airtable-sync chain (`pipeline/inbound.ts`) and again right after the brain sets a decline stop; stored in D1 table `lead_interest`. In a course or event (and for every manual change) the lead's Airtable **Tags** follow: `Interés alto: <oferta>` / `Pagó: <oferta>` on, off again when the level drops. `POST /api/course/paid` raises the course to «pago».
+- Panel: chips in the chat header (`🔥 Interés alto · Curso de Invierno`, reasons + "llegó a" as tooltip). API: `GET /admin/api/interest?offer=&level=` (counts per offer + the leads of one offer), `POST /admin/api/interest/backfill {campaignId, after?, limit?, dryRun?, tagCrm?}` (owner; grades a campaign's stored chats page by page; **dryRun defaults to true**; never sends).
+- **Switch** `lead_interest` (kv, missing = ON, "0" = off); in `/admin/api/switches`.
+- **Migration (Evan pastes in the D1 console — code fails soft without it: no rows, no chips, the manual select answers 409):** the `lead_interest` block at the end of `src/db/schema.sql` (CREATE TABLE + index).
+- Tests: `test/lead-interest.test.ts`. No change under `src/brain/`, persona or intake, so no eval run was needed.
+
+**Not verified:** against real chats (the rules were written from examples, not measured — run the backfill as a dry run on one campaign and read the «alto» list before trusting it), the panel chip and select in a browser, the Airtable tag write. No list view in the panel yet (the API has the data). Known test flake, not from this change: three `post-trial.test.ts` "result watcher" tests fail at some hours of the day (they use the wall clock; pass with the clock shifted 8 h).
+
+**Airtable coverage, measured 2026-12-15 (live D1):** every WhatsApp contact who wrote to us in the last 30 days has a Leads row (1,490 new contacts, 19 without a row, all 19 with zero inbound messages: people WE wrote to first). 344 of 7,010 contacts have no row in total, mostly July–October. Instagram and Messenger are off (`features.instagram` / `messenger` = false): those DMs never reach the bot, so they get no contact and no Leads row.
 
 ### 2026-12-11: Curso de Invierno "trial first" — branch `feat/course-trial-first` (NOT committed, NOT deployed; waiting on Evan)
 

@@ -511,6 +511,8 @@ export interface CoursePaidDeps {
   postTaskNote(text: string): Promise<void>;
   /** ops_log record (never throws). */
   postNote(text: string, opts?: { kind?: string; level?: "info" | "warn"; meta?: Record<string, unknown> }): Promise<void>;
+  /** Raise this lead's interest in the course to «pago» (services/lead-interest-db.ts). Optional, never throws. */
+  markPaid?(phone: string, course: { key: string; name: string }): Promise<void>;
 }
 
 export type CoursePaidResult =
@@ -570,6 +572,9 @@ export async function recordCoursePaid(
     await kvDelete(env.DB, claimKey).catch(() => undefined);
     throw err;
   }
+  // Interest level «pago» (its own kv switch `lead_interest`): a fact about the
+  // lead, stored whatever the follow-up switch below says.
+  if (contact && deps.markPaid) await deps.markPaid(phone, course).catch(() => undefined);
 
   if (!(await coursePaidSignalOn(env))) {
     return { duplicate: false, applied: false, contact, cancelled: 0 };

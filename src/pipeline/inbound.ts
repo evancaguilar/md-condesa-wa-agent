@@ -41,6 +41,7 @@ import {
 } from "../db/queries.js";
 import { withTemplateText } from "../services/template-text.js";
 import { flagOptOutInAirtable, syncLead } from "../services/lead-sync.js";
+import { refreshLeadInterest } from "../services/lead-interest-db.js";
 import {
   appendCampaignAdId,
   cancelFollowupsByKinds,
@@ -619,16 +620,19 @@ export async function processInbound(
   {
     const needsLeadCreate = contact.airtable_lead_id === null;
     const campaignJustMatched = matchedCampaign !== null;
-    if (needsLeadCreate || campaignJustMatched) {
-      ctx.waitUntil(
-        (async () => {
-          if (needsLeadCreate) await syncLead(env, msg.phone, "lead_created");
-          if (campaignJustMatched) {
-            await syncLead(env, msg.phone, "campaign_matched");
-          }
-        })(),
-      );
-    }
+    ctx.waitUntil(
+      (async () => {
+        if (needsLeadCreate) await syncLead(env, msg.phone, "lead_created");
+        if (campaignJustMatched) {
+          await syncLead(env, msg.phone, "campaign_matched");
+        }
+        // Interest level per offer (services/lead-interest.ts, kv switch
+        // `lead_interest`): graded from the lead's own messages by fixed
+        // rules, stored when it rises. In the SAME chain, after the sync, so
+        // its Tags write never races the rules engine's. Never throws.
+        await refreshLeadInterest(env, msg.phone, Math.floor(Date.now() / 1000));
+      })(),
+    );
   }
 
   // 3z. Promo button a human answers (promo-button.ts): no auto-reply, alert
@@ -1378,6 +1382,9 @@ async function routeResult(
             : (lastIn?.body ?? ""),
         postNote: (t, meta) => ports.slack.postNote(t, { kind: "decline", meta }),
       });
+      // The stop the brain just set lowers the interest level now, not on the
+      // lead's next message (services/lead-interest.ts). Never throws.
+      await refreshLeadInterest(env, phone, Math.floor(Date.now() / 1000));
     }
   } else if ((result.action === "send" || result.action === "draft") && result.leadInterested) {
     const marker = await getDeclineMarker(env.DB, phone);

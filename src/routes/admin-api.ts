@@ -304,6 +304,8 @@ import { listOpsLog, OPS_KINDS, OPS_LEVELS, OPS_LOG_RETENTION_DAYS, parseOpsLogP
 import { bookingLeadTimeReport } from "../services/booking-lead-report.js";
 import { parseLeadDays } from "../services/booking-lead-time.js";
 import { isReleaseSwitch, loadSwitchStates, RELEASE_SWITCHES, switchNote } from "../services/switches.js";
+import { backfillInterest, interestForPhone, listInterest, setInterestManual } from "../services/lead-interest-db.js";
+import { isInterestLevel, offerOptions } from "../services/lead-interest.js";
 
 // Overlay hard cap (estimated tokens). A resulting overlay above this is rejected
 // so the second cached system block stays small.
@@ -892,6 +894,37 @@ export async function handleAdminApi(
     return json({ error: "method_not_allowed" }, 405);
   }
 
+  // ---- interest level per offer (services/lead-interest.ts) ----
+  // GET ?offer=<key>&level=<bajo|medio|alto|pago>&limit= → counts per offer
+  // and, with `offer`, that offer's leads (newest first). Read-only.
+  if (path === "/admin/api/interest" && method === "GET") {
+    const level = url.searchParams.get("level");
+    const limit = Number(url.searchParams.get("limit"));
+    return json(
+      await listInterest(env.DB, {
+        offerKey: url.searchParams.get("offer"),
+        level: isInterestLevel(level) ? level : null,
+        ...(Number.isFinite(limit) && limit > 0 ? { limit } : {}),
+      }),
+    );
+  }
+  // POST {campaignId, after?, limit?, dryRun?, tagCrm?} → grade the stored
+  // chats of one campaign, a page at a time (owner). dryRun defaults to TRUE:
+  // nothing is written unless the body says dryRun:false. Never sends.
+  if (path === "/admin/api/interest/backfill" && method === "POST") {
+    if (session.role !== "owner") return json({ error: "forbidden" }, 403);
+    const body = await readJson<{ campaignId?: unknown; after?: unknown; limit?: unknown; dryRun?: unknown; tagCrm?: unknown }>(req);
+    if (typeof body.campaignId !== "number" || !Number.isInteger(body.campaignId)) return json({ error: "bad_request" }, 400);
+    const res = await backfillInterest(env, {
+      campaignId: body.campaignId,
+      after: typeof body.after === "string" ? body.after : null,
+      ...(typeof body.limit === "number" ? { limit: body.limit } : {}),
+      dryRun: body.dryRun !== false,
+      tagCrm: body.tagCrm === true,
+    });
+    return json(res, res.ok ? 200 : res.error === "campaign_not_found" ? 404 : 409);
+  }
+
   // ---- bot ops log (owner-only; services/ops-log.ts, tab "Logs") ----
   if (path === "/admin/api/ops-log" && method === "GET") {
     if (session.role !== "owner") return json({ error: "forbidden" }, 403);
@@ -1025,7 +1058,7 @@ export async function handleAdminApi(
     });
   }
   const convoMatch = path.match(
-    /^\/admin\/api\/conversations\/([^/]+)(\/(pause|resume|status|reset|send|assign|read|unread|send-media|send-video|send-later|cancel-trial|booking\/parse|booking|reactivate))?$/,
+    /^\/admin\/api\/conversations\/([^/]+)(\/(pause|resume|status|reset|send|assign|interest|read|unread|send-media|send-video|send-later|cancel-trial|booking\/parse|booking|reactivate))?$/,
   );
   if (convoMatch) {
     const phone = decodeURIComponent(convoMatch[1]!);
@@ -1056,6 +1089,20 @@ export async function handleAdminApi(
     }
     if (sub === "assign" && method === "POST") {
       return handleAssign(req, env, phone);
+    }
+    // Manual interest level (services/lead-interest-db.ts): owner and staff.
+    // {offerKey, level: bajo|medio|alto|pago|"auto"}. Writes one D1 row and
+    // moves the lead's tag in the CRM; never sends anything.
+    if (sub === "interest" && method === "POST") {
+      const body = await readJson<{ offerKey?: unknown; level?: unknown }>(req);
+      const r = await setInterestManual(
+        env,
+        phone,
+        { offerKey: body.offerKey, level: body.level, by: session.displayName || session.user },
+        nowSec(),
+      );
+      if (r.ok) return json(r);
+      return json({ error: r.error }, r.error === "not_found" ? 404 : r.error === "migration_pending" ? 409 : 400);
     }
     if (sub === "reactivate" && method === "POST") {
       return handleReactivateFollowup(env, phone, ports, session);
@@ -2174,8 +2221,22 @@ async function handleConversationDetail(
     // SPA keeps the last value).
     ...(since === undefined ? { handoff: handoffForPanel(handoffMarker, messages) } : {}),
     ...(trialRows ? { trialRows } : {}),
+    // Interest level per offer (chips in the header). Full loads only; one
+    // primary-key-prefix read, [] before the migration.
+    ...(since === undefined ? await interestForPanel(env, phone, contact.campaign_id, campaignName) : {}),
     now: nowSec(),
   });
+}
+
+/** The lead's interest rows + the offers a person may set a level for (the «🔥 Interés…» select). */
+async function interestForPanel(
+  env: Env,
+  phone: string,
+  campaignId: number | null,
+  campaignName: string | null,
+): Promise<{ interest: Awaited<ReturnType<typeof interestForPhone>>; interestOffers: ReturnType<typeof offerOptions> }> {
+  const interest = await interestForPhone(env.DB, phone);
+  return { interest, interestOffers: offerOptions({ campaignId, campaignName, now: nowSec() }, interest) };
 }
 
 async function armedTrialRows(
