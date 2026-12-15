@@ -1,6 +1,6 @@
 // Inbound pipeline. Gate order is EXACTLY as architecture.md §Inbound pipeline:
-// dedupe → kill switch → opt-out → reto login → campaign tagging → promo button → student → human override
-// → crisis → campaign first-reply → 8s debounce → acknowledgement gate → brain → route reply.
+// dedupe → kill switch → opt-out → reto login → campaign tagging → promo button → student → arrival help
+// → human override → crisis → campaign first-reply → 8s debounce → acknowledgement gate → brain → route reply.
 // Brain/Slack/Airtable arrive as injected ports.
 
 import type {
@@ -51,6 +51,7 @@ import {
   hasScheduledFollowupOfKind,
   setContactAdRef,
   setContactCampaign,
+  liveTrialRows,
   trialReminderRows,
 } from "../db/queries-admin.js";
 import { upcomingTrialDateFromReminders } from "../services/booking-guard.js";
@@ -74,6 +75,7 @@ import { greetingName } from "../cron/display-name.js";
 import { classifyReminderReply, reminderAckText } from "./reminder-reply.js";
 import {
   detectLeadCancel,
+  isCancelledTrial,
   recentCancelIntent,
   trialCancelledKey,
   type LeadCancelIntent,
@@ -117,7 +119,7 @@ import {
   lastConfirmationAt,
   releaseBookingConfirmation,
 } from "../services/confirm-once.js";
-import { channelOf } from "../services/channel.js";
+import { channelOf, displayContact } from "../services/channel.js";
 import {
   bookingApprovalKey,
   awaitingReplyKey,
@@ -187,7 +189,15 @@ import { writeOpsLog } from "../services/ops-log.js";
 import { mergeQualUpdate, programSignalUpdate } from "../services/program-signal.js";
 import { leadRunBodies, loadChatTruthSwitches, profileUpdateForTurn, reviveAskedDaysFor } from "../services/chat-truth.js";
 import { loadReplySwitches } from "../services/reply-switches.js";
-import { BLAST_TAP_CONFIRM_SWITCH, loadBookingQualitySwitches } from "../services/booking-quality.js";
+import { ARRIVAL_HELP_SWITCH, BLAST_TAP_CONFIRM_SWITCH, loadBookingQualitySwitches } from "../services/booking-quality.js";
+import {
+  ARRIVAL_COOLDOWN_SECONDS,
+  arrivalHelpKey,
+  arrivalHelpText,
+  arrivalTaskNote,
+  isArrivalQuestion,
+  trialToday,
+} from "./arrival-help.js";
 import { blastBookingKey, blastBookingMarker, isSoftExcuse, releasesBlastBooking } from "./blast-reply.js";
 import { bookingVersions } from "../services/cuestionario-core.js";
 import {
@@ -727,8 +737,48 @@ export async function processInbound(
     return;
   }
 
-  // 5. Human override active.
+  // 4b. Arrival help (pipeline/arrival-help.ts, kv `arrival_help`). A lead with
+  // a trial TODAY who asks where the door is / says it is closed gets the fixed,
+  // owner-approved directions at once — BEFORE the human-override pause and the
+  // approval queue, because that is where those messages were lost (deep dive
+  // 2026-12-15). Narrow: text only, lead only, arrival/access wording only,
+  // once per 20 min. A detector miss costs nothing; a hit costs three small
+  // reads. Sends, posts a task so someone goes to the door, and ENDS the turn.
+  // Anything that does not qualify falls through untouched. Fail-soft.
   const nowSec = Math.floor(Date.now() / 1000);
+  if ((msg.kind ?? "text") === "text" && contact.status === "lead" && isArrivalQuestion(body)) {
+    try {
+      const help = arrivalHelpText(CLIENT.copy, contact.lang);
+      if (help && (await kvGet(env.DB, ARRIVAL_HELP_SWITCH)) !== "0") {
+        const cancelledRaw = await kvGet(env.DB, trialCancelledKey(msg.phone));
+        const trial = trialToday(
+          await liveTrialRows(env.DB, msg.phone),
+          parseBookingRecordedMarker(await kvGet(env.DB, bookingRecordedKey(msg.phone))),
+          nowSec,
+          (t) => isCancelledTrial(cancelledRaw, t),
+        );
+        if (trial && (await kvClaimIfAbsentOrOlder(env.DB, arrivalHelpKey(msg.phone), nowSec, ARRIVAL_COOLDOWN_SECONDS))) {
+          await sendText(env, msg.phone, help);
+          const name = greetingName(contact.name);
+          await taskNote(
+            ports.slack,
+            arrivalTaskNote({
+              who: name ? `${name} (${displayContact(msg.phone)})` : displayContact(msg.phone),
+              body,
+              start: trial.start,
+              held: !!(contact.human_override_until && contact.human_override_until > nowSec),
+            }),
+          );
+          return;
+        }
+      }
+    } catch (err) {
+      // Window closed, kv or Slack down: the ordinary gates below still run.
+      console.warn("[inbound] arrival help failed", msg.phone, err);
+    }
+  }
+
+  // 5. Human override active.
   if (contact.human_override_until && contact.human_override_until > nowSec) {
     // Override v2: after a STAFF REPLY, a lead who writes again is not left
     // for the whole 8 h pause (…1521, …5625 waited a day). Arm a 60-min

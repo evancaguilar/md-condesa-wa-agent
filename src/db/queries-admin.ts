@@ -861,6 +861,27 @@ export async function trialReminderRows(
   return results ?? [];
 }
 
+/**
+ * A phone's live pre-class rows with their note (the note carries the class
+ * start, "trial:<epoch>"): what pipeline/arrival-help.ts reads to know whether
+ * the lead has a trial today. Same UNIQUE(phone, kind, airtable_record_id)
+ * autoindex as trialReminderRows — no scan.
+ */
+export async function liveTrialRows(
+  db: D1Database,
+  phone: string,
+): Promise<Array<{ kind: string; note: string | null; due_at: number }>> {
+  const { results } = await db
+    .prepare(
+      `SELECT kind, note, due_at FROM followups
+       WHERE phone = ?1 AND kind IN ('trial_confirm', 'day_before', 'same_day', 'no_show_hoy')
+         AND status IN ('scheduled', 'sending', 'sent')`,
+    )
+    .bind(phone)
+    .all<{ kind: string; note: string | null; due_at: number }>();
+  return results ?? [];
+}
+
 // ---- approvals: atomic claim ----
 
 /**

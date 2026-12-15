@@ -364,3 +364,90 @@ test("soft excuse: statements only, never a question", () => {
     assert.ok(!isSoftExcuse(no), no);
   }
 });
+
+// ---- arrival help (pipeline/arrival-help.ts) ---------------------------------
+
+import { arrivalHelpText, arrivalTaskNote, isArrivalQuestion, trialToday } from "../src/pipeline/arrival-help.js";
+
+test("arrival detector: arrival and access questions only", () => {
+  const yes = [
+    "El acceso es por el restaurante?",
+    "Es la puerta blanca o negra?",
+    "Está cerrado",
+    "Me podrían abrir?",
+    "ya llegué",
+    "Estoy afuera",
+    "¿Por dónde entro?",
+    "no encuentro la entrada",
+    "En qué piso es?",
+    "¿Cuál es la dirección?",
+    "I'm outside, which door is it?",
+    "the door is locked",
+  ];
+  for (const t of yes) assert.ok(isArrivalQuestion(t), t);
+  const no = [
+    "Hola, quiero información",
+    "¿Cuánto cuesta la mensualidad?",
+    "ya estoy inscrita",
+    "ya estoy trabajando en eso",
+    "No voy a poder llegar",
+    "Voy a llegar 10 minutos tarde",
+    "¿Qué tengo que llevar?",
+    "Gracias, ahí nos vemos",
+    "Confirmo",
+  ];
+  for (const t of no) assert.ok(!isArrivalQuestion(t), t);
+  assert.ok(!isArrivalQuestion(`${"x".repeat(230)} ¿por dónde entro?`));
+});
+
+// 2026-12-15 is a Tuesday. Class at 19:00 CDMX = 01:00 UTC the next day.
+const CLASS_7PM = Date.UTC(2026, 11, 16, 1, 0, 0) / 1000;
+const at = (h: number, m = 0, day = 15): number => Date.UTC(2026, 11, day, h + 6, m, 0) / 1000;
+
+test("trial today: from the reminder rows' class start, in Mexico City time, until two hours after the start", () => {
+  const rows = [
+    { kind: "same_day", note: `rec:recX;trial:${CLASS_7PM}`, due_at: at(15) },
+    { kind: "no_show_hoy", note: `rec:recX;trial:${CLASS_7PM}`, due_at: at(21) },
+  ];
+  assert.deepEqual(trialToday(rows, null, at(18, 50)), { start: CLASS_7PM });
+  assert.deepEqual(trialToday(rows, null, at(8, 0)), { start: CLASS_7PM }); // the morning of
+  assert.deepEqual(trialToday(rows, null, at(20, 59)), { start: CLASS_7PM });
+  assert.equal(trialToday(rows, null, at(21, 1)), null); // class over
+  assert.equal(trialToday(rows, null, at(18, 50, 14)), null); // the day before
+  assert.equal(trialToday(rows, null, at(0, 30, 16)), null); // after midnight: another day
+  assert.equal(trialToday(rows, null, at(18, 50), (t) => t === CLASS_7PM), null); // the lead called it off
+  assert.equal(trialToday([], null, at(18, 50)), null);
+});
+
+test("trial today: the recorded booking backs it when the rows carry no class start", () => {
+  assert.deepEqual(trialToday([], { trialDate: "2026-12-15", trialTime: "19:00" }, at(18, 50)), { start: CLASS_7PM });
+  assert.equal(trialToday([], { trialDate: "2026-12-15", trialTime: "19:00" }, at(21, 30)), null);
+  assert.equal(trialToday([], { trialDate: "2026-12-16", trialTime: "19:00" }, at(18, 50)), null);
+  assert.deepEqual(trialToday([], { trialDate: "2026-12-15" }, at(18, 50)), { start: null });
+  assert.deepEqual(trialToday([{ kind: "same_day", note: null, due_at: at(15) }], null, at(18, 50)), { start: null });
+  // Rows that name another day's class win over a stale marker.
+  const tomorrow = [{ kind: "day_before", note: `trial:${CLASS_7PM + 86400}`, due_at: at(19) }];
+  assert.equal(trialToday(tomorrow, { trialDate: "2026-12-15", trialTime: "19:00" }, at(18, 50)), null);
+});
+
+test("arrival text: filled from the client's copy; no copy, no text; the door hint only once written", () => {
+  const copy = {
+    arrivalHelpEs: "¡Te ayudo a llegar! 📍 Estamos en {donde}. {como} Mapa: {mapa}\n\nSi no nos encuentras, escríbeme aquí 🙌",
+    arrivalWhereEs: "Calle Ejemplo 1, 1º piso",
+    arrivalHowEs: "Subes por las escaleras",
+    arrivalDoorEs: "",
+    arrivalMapUrl: "https://maps.example/x",
+  };
+  assert.equal(
+    arrivalHelpText(copy, "es"),
+    "¡Te ayudo a llegar! 📍 Estamos en Calle Ejemplo 1, 1º piso. Subes por las escaleras. Mapa: https://maps.example/x\n\nSi no nos encuentras, escríbeme aquí 🙌",
+  );
+  assert.match(arrivalHelpText({ ...copy, arrivalDoorEs: "Puerta de ejemplo" }, "es") ?? "", /Subes por las escaleras\. Puerta de ejemplo\. Mapa:/);
+  assert.equal(arrivalHelpText(copy, "en"), arrivalHelpText(copy, "es")); // no English copy → Spanish
+  assert.equal(arrivalHelpText({ ...copy, arrivalHelpEs: "" }, "es"), null);
+  assert.equal(arrivalHelpText({ ...copy, arrivalWhereEs: "" }, "es"), null);
+  assert.match(arrivalHelpText({ ...copy, arrivalMapUrl: "" }, "es") ?? "", /escaleras\.\n\nSi no/);
+  const note = arrivalTaskNote({ who: "Lead (55 0000 0001)", body: "Está cerrado", start: CLASS_7PM, held: true });
+  assert.match(note, /^<!here> 🚪 Lead \(55 0000 0001\) está llegando.*clase de prueba hoy 7:00 pm.*«Está cerrado»/);
+  assert.match(note, /sigue en pausa/);
+});
