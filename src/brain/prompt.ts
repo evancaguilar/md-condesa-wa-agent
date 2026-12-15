@@ -16,6 +16,7 @@
 import type { ConvoContext, Qualification, StoredMessage } from "../types.js";
 import { CLIENT } from "../client.gen.js";
 import type { ClosedDate, PriceExperimentConfig } from "../client-config.js";
+import { locationContextLines } from "../services/location-check.js";
 import { residencyContextLine, residencyOf, residencySignals } from "../services/residency.js";
 import { cdmxIsoEpoch, courseContextLines, courseTrackOfTurn, isCourseLead } from "../services/course.js";
 import { eventContextLines, eventFor, isEventLead } from "../services/event.js";
@@ -1049,6 +1050,8 @@ export function buildContextBlock(
   if (priceReask) lines.push(priceReask);
   lines.push(...offerLines(ctx));
   lines.push(...distanceObjectionLines(ctx));
+  // Address before booking for a cold ad lead (services/location-check.ts). Not on the course track.
+  if (!course) lines.push(...locationContextLines(ctx));
   lines.push(...courseLines(ctx));
   if (event && nowEpoch !== null) lines.push(...eventContextLines(event, nowEpoch));
 

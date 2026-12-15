@@ -104,3 +104,167 @@ test("extras: the street is not repeated when the text already names it; the doo
   assert.equal(arrivalLine("en", { copy: COPY, map: false }), "📍 Getting here: Calle Ejemplo 1, 1st floor. Take the stairs.");
   assert.equal(arrivalLine("es", { copy: {} }), "");
 });
+
+// ---- location check (services/location-check.ts) ----------------------------
+
+import {
+  locationBookingError,
+  locationContextLines,
+  locationLineFor,
+  locationState,
+  saysNearby,
+  type LocationCtx,
+} from "../src/services/location-check.js";
+import type { Contact, StoredMessage } from "../src/types.js";
+
+const LOC_COPY = {
+  locationLineEs: "Estamos en Av. México 49, colonia Ejemplo 📍",
+  locationLineEn: "We're at Av. México 49, Ejemplo 📍",
+  locationAskEs: "¿Te queda bien llegar hasta acá?",
+  locationAskEn: "Is that easy for you to get to?",
+};
+
+function contact(over: Partial<Contact> = {}): Contact {
+  return {
+    phone: "5215500000001",
+    name: null,
+    lang: "es",
+    status: "lead",
+    qualification: null,
+    human_override_until: null,
+    last_inbound_at: 0,
+    campaign_id: null,
+    ad_ref: JSON.stringify({ sourceId: null, headline: "Clase de prueba", body: null }),
+    airtable_lead_id: null,
+    created_at: 0,
+    updated_at: 0,
+    ...over,
+  } as Contact;
+}
+
+function chat(...rows: Array<[StoredMessage["direction"], string]>): StoredMessage[] {
+  return rows.map(([direction, body], i) => ({ wamid: `w${i}`, phone: "5215500000001", direction, body, ts: 1000 + i, meta: null }));
+}
+
+function loc(history: StoredMessage[], over: Partial<LocationCtx> = {}): LocationCtx {
+  return { contact: contact(), history, bookingQuality: BOOKING_QUALITY_ALL_ON, ...over };
+}
+
+test("location check: a cold ad lead who never read the address cannot be booked yet", () => {
+  const c = loc(chat(["in", "Hola, info"], ["out_bot", "¡Hola! ¿Qué día te gustaría venir a probar?"], ["in", "mañana a las 7 pm"]));
+  assert.equal(locationState(c, LOC_COPY), "owed");
+  const err = locationBookingError(c, LOC_COPY);
+  assert.match(err ?? "", /has not read where the academy is/);
+  assert.ok(err!.includes("Estamos en Av. México 49, colonia Ejemplo 📍 ¿Te queda bien llegar hasta acá?"));
+  const [line] = locationContextLines(c, LOC_COPY);
+  assert.match(line ?? "", /^ubicación: /);
+  assert.ok(line!.includes(LOC_COPY.locationLineEs));
+});
+
+test("location check: once our message named the street and the lead wrote back, booking goes through", () => {
+  const c = loc(
+    chat(
+      ["in", "Hola, info"],
+      ["out_bot", "Mañana hay Box a las 7 pm. Estamos en Av. México 49, colonia Ejemplo 📍 ¿Te queda bien llegar hasta acá?"],
+      ["in", "sí, va"],
+    ),
+  );
+  assert.equal(locationState(c, LOC_COPY), "ok");
+  assert.equal(locationBookingError(c, LOC_COPY), null);
+  assert.deepEqual(locationContextLines(c, LOC_COPY), []);
+  // A person on the team naming it counts the same.
+  const human = loc(chat(["in", "info"], ["out_human", "Estamos en avenida Mexico #49"], ["in", "ok, el lunes"]));
+  assert.equal(locationState(human, LOC_COPY), "ok");
+});
+
+test("location check: \"me queda lejos\" in the messages being answered blocks the booking and leaves the turn to the distance rule", () => {
+  const c = loc(
+    chat(["in", "info"], ["out_bot", "Estamos en Av. México 49 📍 ¿Te queda bien llegar hasta acá?"], ["in", "uy, me queda muy lejos"]),
+  );
+  assert.equal(locationState(c, LOC_COPY), "far");
+  assert.match(locationBookingError(c, LOC_COPY) ?? "", /far for them/);
+  assert.deepEqual(locationContextLines(c, LOC_COPY), []);
+  // …and a later yes clears it.
+  const later = loc([...c.history, ...chat(["out_bot", "Entiendo 🙌 ¿Te late el sábado a las 10?"], ["in", "va, el sábado sí puedo"])]);
+  assert.equal(locationState(later, LOC_COPY), "ok");
+});
+
+test("location check: the lead's own words (\"vivo cerca\") count as the answer", () => {
+  assert.ok(saysNearby(chat(["in", "Vivo a unas cuadras, quiero ir mañana"])));
+  assert.ok(saysNearby(chat(["in", "trabajo muy cerca de ahí"])));
+  assert.ok(!saysNearby(chat(["in", "¿está cerca del metro?"], ["out_bot", "vivo cerca"])));
+  assert.equal(locationState(loc(chat(["in", "Vivo en la Condesa, ¿puedo ir hoy a las 7?"])), LOC_COPY), "ok");
+});
+
+test("location check: only cold ad leads — organic, students, attended, already booked and switch-off are exempt", () => {
+  const h = chat(["in", "mañana a las 7 pm"]);
+  assert.equal(locationState(loc(h, { contact: contact({ ad_ref: null }) }), LOC_COPY), "exempt");
+  assert.equal(locationState(loc(h, { contact: contact({ ad_ref: null }), adRef: { headline: "x", body: null, sourceId: null } }), LOC_COPY), "owed");
+  assert.equal(locationState(loc(h, { contact: contact({ status: "student" }) }), LOC_COPY), "exempt");
+  assert.equal(locationState(loc(h, { recordedBooking: { ts: 1 } }), LOC_COPY), "exempt");
+  assert.equal(
+    locationState(loc(h, { offer: { stage: { stage: "attended", trialDate: null }, promos: [], promoLines: true, stageLine: true } }), LOC_COPY),
+    "exempt",
+  );
+  assert.equal(locationState(loc(h, { bookingQuality: { ...BOOKING_QUALITY_ALL_ON, locationCheck: false } }), LOC_COPY), "exempt");
+  assert.equal(locationState({ contact: contact(), history: h }, LOC_COPY), "exempt"); // context built elsewhere: off
+  assert.equal(locationState(loc(h), {}), "exempt"); // a client with no location line
+  assert.equal(locationLineFor("en", LOC_COPY), "We're at Av. México 49, Ejemplo 📍 Is that easy for you to get to?");
+});
+
+import { handleBookTrial } from "../src/brain/claude.js";
+import { buildContextBlock } from "../src/brain/prompt.js";
+import type { AirtablePort, ConvoContext } from "../src/types.js";
+
+function turn(history: StoredMessage[], over: Partial<ConvoContext> = {}): ConvoContext {
+  return {
+    phone: "5215500000001",
+    contact: contact(),
+    history,
+    nowCdmx: "2026-12-08T12:10:00-06:00",
+    weekday: "martes",
+    windowOpen: true,
+    trainingWheels: false,
+    bookingQuality: BOOKING_QUALITY_ALL_ON,
+    ...over,
+  } as ConvoContext;
+}
+
+const BOOK_FRI = {
+  type: "tool_use" as const,
+  id: "b1",
+  name: "book_trial",
+  input: { name: "Lead B", discipline: "mma", audience: "adult", trial_date: "2026-12-11", trial_weekday: "vie", trial_time: "09:00", followup_message: "¡Listo! 🙌" },
+};
+
+test("location check in book_trial: refused for a cold ad lead, booked after the address was read; organic lead unaffected", async () => {
+  const booked: string[] = [];
+  const airtable: AirtablePort = {
+    async bookTrial(b) {
+      booked.push(b.trialDate);
+      return "recX";
+    },
+  };
+  const cold = chat(["in", "Hola, quiero la clase de prueba"], ["out_bot", "¡Hola! ¿Qué día te gustaría venir a probar?"], ["in", "el viernes a las 9"]);
+  const first = await handleBookTrial(airtable, turn(cold), BOOK_FRI);
+  assert.equal(first.result.is_error, true);
+  assert.match(first.result.content, /has not read where the academy is/);
+  assert.match(first.result.content, /Av\. México 49/);
+  assert.deepEqual(booked, []);
+  assert.match(buildContextBlock(turn(cold)), /\nubicación: este lead llegó por un anuncio/);
+
+  const read = chat(
+    ["in", "Hola, quiero la clase de prueba"],
+    ["out_bot", "El viernes hay MMA a las 9 am. Estamos en Av. México 49, colonia Condesa 📍 ¿Te queda bien llegar hasta acá?"],
+    ["in", "sí, perfecto"],
+  );
+  const second = await handleBookTrial(airtable, turn(read), BOOK_FRI);
+  assert.equal(second.booking?.input.trialDate, "2026-12-11");
+  assert.doesNotMatch(buildContextBlock(turn(read)), /\nubicación: /);
+
+  const organic = await handleBookTrial(airtable, turn(cold, { contact: contact({ ad_ref: null }) }), BOOK_FRI);
+  assert.equal(organic.booking?.input.trialDate, "2026-12-11");
+  // Switch off (kv location_check = "0"): as before.
+  const off = await handleBookTrial(airtable, turn(cold, { bookingQuality: { ...BOOKING_QUALITY_ALL_ON, locationCheck: false } }), BOOK_FRI);
+  assert.equal(off.booking?.input.trialDate, "2026-12-11");
+});

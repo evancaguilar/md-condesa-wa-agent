@@ -79,6 +79,7 @@ import {
 } from "./stated-date.js";
 import { cleanDayKeys } from "../services/program-signal.js";
 import { contactForThisTurn } from "../services/chat-truth.js";
+import { locationBookingError } from "../services/location-check.js";
 import { residencyBookingError, residencyOf, residencySignals } from "../services/residency.js";
 import { CLIENT } from "../client.gen.js";
 import { classifyEscalation } from "../services/slack-timeouts.js";
@@ -1553,6 +1554,19 @@ export async function handleBookTrial(
         is_error: true,
       },
     };
+  }
+
+  // A cold ad lead reads the address before anything is booked
+  // (services/location-check.ts, kv `location_check`). After the slot checks,
+  // so a class that doesn't exist is reported first. A course lead's free day
+  // is not held back.
+  if (!courseFreeDay) {
+    const locationError = locationBookingError(ctx);
+    if (locationError) {
+      return {
+        result: { type: "tool_result", tool_use_id: tu.id, content: `error: ${locationError}`, is_error: true },
+      };
+    }
   }
 
   // Free trial = Mexico City residents (services/residency.ts). Last check, so
