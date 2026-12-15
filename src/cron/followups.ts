@@ -126,6 +126,7 @@ import {
   ATTENDED_CHAIN_KINDS,
   attendedCardText,
   chainKey,
+  trialAttendedKey,
   computeNoShowSequence,
   computePostTrialCardAt,
   computePostTrialSequence,
@@ -2121,6 +2122,9 @@ async function reactToResult(
     // plus any lead drip), then arm the post-trial chain. Status stays `lead`:
     // they are still a prospect, and marking them a student would silence
     // everything else the system does for them.
+    // First: remember that this phone came to that class, whichever row says
+    // so (post-trial.ts trialAttendedKey) — no no-show touch after this.
+    if (Number.isFinite(trialEpoch)) await kvSet(env.DB, trialAttendedKey(phone, trialEpoch), recordId);
     await cancelFollowupsByKinds(
       env.DB,
       phone,
@@ -2182,6 +2186,18 @@ async function reactToResult(
       await kvSet(env.DB, kvKey, marker);
       return "other";
     }
+    // ANOTHER row of this phone says they CAME to that class (a kiosk scan or
+    // "Asistió" on a duplicate / sibling row): attendance wins. The attended
+    // chain stays, no no-show row is armed, and this value is not re-processed.
+    // The SAME row going from "Asistió" to "No asistió" is staff correcting a
+    // wrong tap: the marker goes and the no-show branch runs as always.
+    const attendedBy = Number.isFinite(trialEpoch) ? await kvGet(env.DB, trialAttendedKey(phone, trialEpoch)) : null;
+    if (attendedBy !== null && attendedBy !== recordId) {
+      console.log(`[result] ${phone} ${recordId}: "No asistió" ignored — ${attendedBy} marks that class attended`);
+      await kvSet(env.DB, kvKey, marker);
+      return "other";
+    }
+    if (attendedBy !== null) await kvDelete(env.DB, trialAttendedKey(phone, trialEpoch));
     // Drip + pre-class rows go; the no-show chain itself stays (the first
     // touch may already be armed from the booking).
     await cancelFollowupsByKinds(env.DB, phone, [
