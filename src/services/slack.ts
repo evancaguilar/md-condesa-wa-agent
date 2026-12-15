@@ -67,6 +67,7 @@ import {
   guardedApprovalKey,
   reasonKindKey,
   runPostSendEffects,
+  approvalSender,
   surenessKey,
 } from "./approvals.js";
 import {
@@ -1249,7 +1250,10 @@ export async function runApprovalTimeouts(
         // same second wins and the lead never gets the draft twice.
         if (!(await queries.claimApproval(env.DB, a.id, "auto_sent", a.draft))) continue;
         try {
-          await deps.sendText(env, a.phone, a.draft);
+          // features.trialQr: a booking-origin draft rides on the lead's QR
+          // image (flag off ⇒ deps.sendText itself, no extra read).
+          const send = await approvalSender(env, a.id, (e, p, body) => deps.sendText(e, p, body));
+          await send(env, a.phone, a.draft);
         } catch (err) {
           if (err instanceof WindowClosedError) {
             // decideTimeout checked the window, but it can close in between.

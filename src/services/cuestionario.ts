@@ -36,6 +36,7 @@ import { bandFromQualification } from "./age-band.js";
 import { cdmxDateStr } from "../cron/time.js";
 import { postNote as slackOpsNote } from "./slack.js";
 import { armOriginQuestion } from "./origin-question.js";
+import { sendTextWithTrialQr, type TrialQrDeps } from "./trial-qr.js";
 import { TOKEN_TTL_SEC, signToken, tokenId, verifyToken, type CuestionarioVersion } from "./cuestionario-token.js";
 import {
   F_SENT,
@@ -176,6 +177,25 @@ export interface CuestionarioDeps {
   sendText?: (env: Env, phone: string, body: string, opts?: SendTextOpts) => Promise<string>;
   sendTemplate?: (env: Env, phone: string, name: string, lang: string, components?: unknown[]) => Promise<string>;
   patch?: (env: Env, recordId: string, fields: Record<string, unknown>) => Promise<unknown>;
+  /** Trial-QR seams (services/trial-qr.ts); `sendText` above stays the plain path. */
+  trialQr?: Omit<TrialQrDeps, "sendText">;
+}
+
+/** The plain free-form send, or (features.trialQr) the same text as the caption
+ *  of the lead's QR image. Flag off ⇒ exactly `(deps.sendText ?? sendText)(…)`. */
+function confirmationSend(
+  env: Env,
+  deps: Pick<CuestionarioDeps, "sendText" | "trialQr">,
+  phone: string,
+  text: string,
+  recordId: string,
+  sendOpts: SendTextOpts,
+): Promise<string> {
+  return sendTextWithTrialQr(env, phone, text, {
+    recordId,
+    sendOpts,
+    deps: { ...(deps.trialQr ?? {}), ...(deps.sendText ? { sendText: deps.sendText } : {}) },
+  });
 }
 
 export interface SendCuestionarioInput {
@@ -185,6 +205,11 @@ export interface SendCuestionarioInput {
   /** Exact contact id to send to (the bot hook knows the webhook wa_id).
    *  Absent ⇒ the record's phone, normalized. */
   phone?: string;
+  /** This invite IS the booking confirmation the lead gets (the Airtable sync
+   *  of a re-armed record, syncCuestionario) ⇒ it may carry the trial QR
+   *  (features.trialQr). Absent for the post-confirmation fallback invite and
+   *  the admin / Airtable-automation sends, which are not a confirmation. */
+  withTrialQr?: boolean;
 }
 
 export type SendCuestionarioResult =
@@ -372,7 +397,9 @@ export async function sendCuestionario(
 
   let via: "text" | "template" = "text";
   try {
-    await (deps.sendText ?? sendText)(env, phone, text, { metaExtra: { cuestionario: version } });
+    const sendOpts: SendTextOpts = { metaExtra: { cuestionario: version } };
+    if (input.withTrialQr) await confirmationSend(env, deps, phone, text, rec.id, sendOpts);
+    else await (deps.sendText ?? sendText)(env, phone, text, sendOpts);
   } catch (err) {
     if (!(err instanceof WindowClosedError)) {
       await release();
@@ -486,7 +513,11 @@ export async function syncCuestionario(
     if (cellFilled(rec.cuestionarioEnviado)) return null;
     if (await kvGet(env.DB, sentKey(rec.id))) return null;
     if (!(await kvSetIfAbsent(env.DB, syncTryKey(rec.id), String(nowSec)))) return null;
-    const r = await sendCuestionario(env, { postNote, now: () => nowSec }, { recordId: rec.id, phone });
+    const r = await sendCuestionario(
+      env,
+      { postNote, now: () => nowSec },
+      { recordId: rec.id, phone, withTrialQr: true },
+    );
     if (!r.ok && r.reason !== "already_sent") console.warn(`[cuestionario] sync ${rec.id}: ${r.reason}`);
     return r;
   } catch (err) {
@@ -562,7 +593,7 @@ export type FirstClassConfirmResult =
  */
 export async function sendFirstClassConfirmation(
   env: Env,
-  deps: Pick<CuestionarioDeps, "getRecord" | "getContact" | "sendText" | "sendTemplate" | "now">,
+  deps: Pick<CuestionarioDeps, "getRecord" | "getContact" | "sendText" | "sendTemplate" | "now" | "trialQr">,
   input: { recordId: string; phone: string },
 ): Promise<FirstClassConfirmResult> {
   if (!cuestionarioEnabled(env)) return { ok: false, reason: "disabled" };
@@ -575,7 +606,8 @@ export async function sendFirstClassConfirmation(
   const text = confirmationText({ version, lang, name, kid, trialEpoch, link });
   if (!text) return { ok: false, reason: "no_copy" };
   try {
-    await (deps.sendText ?? sendText)(env, input.phone, text, { metaExtra: { cuestionario: version } });
+    // features.trialQr: the same text as the caption of the lead's QR image.
+    await confirmationSend(env, deps, input.phone, text, recordId, { metaExtra: { cuestionario: version } });
     return { ok: true, via: "text", text, version, recordId };
   } catch (err) {
     if (!(err instanceof WindowClosedError)) throw err;

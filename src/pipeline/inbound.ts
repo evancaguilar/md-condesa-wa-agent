@@ -70,7 +70,9 @@ import {
 } from "./campaigns.js";
 import { nextTrialSlot } from "../cron/next-slot.js";
 import { greetingName } from "../cron/display-name.js";
-import { classifyReminderReply, reminderAckText } from "./reminder-reply.js";
+import { classifyReminderReply, reminderAckText, typedAffirmativeConfirms } from "./reminder-reply.js";
+import { reconfirmWithTrialQr, sendTextWithTrialQr, trialQrEnabled } from "../services/trial-qr.js";
+import { reminderRecordId, trialQrReconfirmCaption } from "../services/trial-qr-core.js";
 import {
   detectLeadCancel,
   recentCancelIntent,
@@ -747,9 +749,13 @@ export async function processInbound(
   // automated (pipeline/auto-responder.ts) there is no brain turn, and the
   // declined stop (source autoresponder) cancels every chase; ONE ops note.
   // The first message that does not look automated lifts the stop and goes on.
+  // Newest outbound ts from the same read (features.trialQr, gate 5b'): a typed
+  // "sí" only confirms when the reminder is the last thing we sent.
+  let lastOutboundTs: number | null = null;
   try {
     const marker = await getDeclineMarker(env.DB, msg.phone);
     const recentAuto = await recentMessages(env.DB, msg.phone, 20, nowSec - 3 * 24 * 3600);
+    for (const m of recentAuto) if (m.direction !== "in") lastOutboundTs = Math.max(lastOutboundTs ?? 0, m.ts);
     const signal = msg.kind === "button" ? null : autoResponderSignal(body, recentAuto);
     if (signal) {
       // A stop already set for another reason (objection, complaint…) is kept
@@ -778,14 +784,36 @@ export async function processInbound(
   // written to Airtable here; since 2026-10-21 step 1c already cancelled the
   // old class's reminders (the phrase reads as a reschedule), and the NEW
   // booking's sequence re-arms them for the new slot.
+  // features.trialQr: a confirm (or, only then, a typed "sí"/"ok" right after
+  // the reminder) is answered with the lead's QR, once per CDMX day; when the
+  // QR does not go, a confirm keeps today's behaviour and a typed affirmative
+  // goes on to the brain exactly as before.
   let reschedule = false;
   try {
+    const reminders = await trialReminderRows(env.DB, msg.phone);
     const reminderReply = classifyReminderReply({
       body,
       kind: msg.kind,
-      reminders: await trialReminderRows(env.DB, msg.phone),
+      reminders,
       now: nowSec,
     });
+    const qrOn = trialQrEnabled();
+    const affirmative =
+      qrOn &&
+      reminderReply === null &&
+      typedAffirmativeConfirms({ enabled: qrOn, body, kind: msg.kind, reminders, lastOutboundTs, now: nowSec });
+    if (
+      (reminderReply === "confirm" || affirmative) &&
+      qrOn &&
+      (await reconfirmWithTrialQr(env, msg.phone, {
+        recordId: reminderRecordId(reminders, nowSec),
+        caption: trialQrReconfirmCaption(contact.lang, greetingName(contact.name), CLIENT.copy),
+        nowSec,
+      }))
+    ) {
+      console.log(`[inbound] reminder confirm from ${msg.phone}; QR sent, no brain turn`);
+      return;
+    }
     if (reminderReply === "confirm") {
       const copy = CLIENT.copy as unknown as Record<string, string | undefined>;
       const ack = contact.lang === "en" ? copy.reminderAckEn : copy.reminderAckEs;
@@ -1495,6 +1523,7 @@ async function routeResult(
           "high",
           history,
           true,
+          result.recordId,
         );
       } finally {
         // Not delivered (send threw / window closed → a draft): give the claim
@@ -1708,9 +1737,14 @@ async function deliverOrDraft(
   confidence: "high" | "low",
   history: StoredMessage[],
   bookingOrigin = false,
+  /** Booking's Leads record (features.trialQr: the QR it carries). */
+  qrRecordId?: string | null,
 ): Promise<boolean> {
   try {
-    await sendText(env, ctx.phone, message);
+    // THE booking confirmation rides on the lead's QR image (features.trialQr;
+    // flag off ⇒ exactly sendText(env, phone, message)).
+    if (bookingOrigin) await sendTextWithTrialQr(env, ctx.phone, message, { recordId: qrRecordId ?? null });
+    else await sendText(env, ctx.phone, message);
   } catch (err) {
     if (err instanceof WindowClosedError) {
       // Window closed: can't free-form. Surface as an approval so a human can
@@ -2039,9 +2073,10 @@ async function queueApproval(
     created_at: Math.floor(Date.now() / 1000),
     resolved_at: null,
     final_text: null,
-    contextText: reason
-      ? `${reason}${registrarHint(reason, draft)}\n\n${contextText}`
-      : contextText,
+    contextText:
+      // features.trialQr: say on the card that the confirmation goes with the QR.
+      (bookingOrigin && trialQrEnabled() ? "📷 Se enviará con su QR de check-in\n\n" : "") +
+      (reason ? `${reason}${registrarHint(reason, draft)}\n\n${contextText}` : contextText),
   });
   await setApprovalSlackTs(env.DB, id, slackTs);
   return id;

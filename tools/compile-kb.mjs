@@ -415,6 +415,7 @@ function renderClientTs(cfg, persona, version) {
       metaAudiences: !!cfg.features?.metaAudiences,
       autoConfirmBookings: !!cfg.features?.autoConfirmBookings,
       aiFollowups: !!cfg.features?.aiFollowups,
+      trialQr: !!cfg.features?.trialQr,
     },
     ...(cfg.safety ? { safety: cfg.safety } : {}),
     ...(cfg.airtableLeads ? { airtableLeads: cfg.airtableLeads } : {}),

@@ -1,6 +1,18 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-11-21** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-11-24** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### 2026-11-24: trial-class QR check-in, agent side — branch `feat/trial-qr`, NOT LIVE
+
+**NOT LIVE: built on branch `feat/trial-qr`, flag `features.trialQr` off.** Go-live needs (1) the md-checkin kiosk deployed with `?Lead=` support, (2) Evan's OK on the draft copy (`trialQrLine*`, `trialQrReconfirm*`, `studentQrSame*` in clients/md-condesa/client.mjs), (3) the flag flip. With the flag off every send, row and call order is the same as before (tests in test/trial-qr.test.ts). Plan: docs/trial-checkin-qr-plan.md (§ "Built (agent side)").
+
+- **QR string:** `https://mdcondesa.com/checkin?Lead=<Leads record id>` (`trialCheckinUrl`, src/services/qr-png.ts).
+- **Booking confirmation = QR image + caption** (`sendTextWithTrialQr`, src/services/trial-qr.ts; pure rules in trial-qr-core.ts). Caption = confirmation text + blank line + `trialQrLine*` when ≤ 1,024 chars, else the text alone; text > 1,024, no Leads record id (explicit, or from the signed first-class link in the text), IG/FB, or a PNG/upload/Graph failure → the plain text exactly as before. Closed window / baja throw like `sendText`. Once the image is delivered nothing throws (outbound row and marker are best-effort), so nothing is sent twice. Wired into: the brain's direct/auto-confirmed booking send (`deliverOrDraft`), approved/edited/best-bet booking drafts (`approvalSender`, approvals.ts + slack.ts), `sendFirstClassConfirmation` (web form), the `trial_confirm` free-form fallback (followups.ts) and the Airtable-sync invite (`syncCuestionario` → `sendCuestionario` with `withTrialQr`). The admin / Airtable-automation invite sends and the post-confirmation fallback invite carry no QR. Closed-window templates (`primera_clase*`, `cuestionario_invite*`, `trial_confirm`) carry no QR in v1.
+- **QR again on the attendance confirm** (gate 5b', src/pipeline/inbound.ts): "Ahí estaré" (button or the typed CONFIRM phrases) and, flag on only, short typed affirmatives ("sí", "ok", "nos vemos"… whole message, `typedAffirmativeConfirms` in reminder-reply.ts) when a day_before / same_day reminder went out in the last 12 h AND is the newest outbound message. Record id = the reminder row's `airtable_record_id`. Once per phone per CDMX day; QR sent → no brain turn. Anything else (no record, already claimed today, send failed) → today's behaviour: silence / ack for CONFIRM phrases, the brain for affirmatives.
+- **Student kit:** flag on + kv marker + the Lead links to exactly one Alumno → the kit's image is the Lead QR with caption `studentQrSame*` (closed window: `student_qr` template with that image). Ops note adds "(el mismo QR de su clase de prueba)".
+- **Slack card:** booking-origin approvals get "📷 Se enviará con su QR de check-in" (flag on).
+- **kv keys:** `trial_qr_sent:<lead record id>` (QR delivered; the kit reads it), `trial_qr_reconfirm:<phone>:<YYYY-MM-DD CDMX>` (once-per-day claim). Outbound image rows: body = caption, meta `{type:"image", mediaId, caption, trialQr:<record id>, …caller's metaExtra}`. No D1 schema change; `trialReminderRows` now also selects `status, airtable_record_id` (same rows).
+- Not verified: nothing here was sent through real WhatsApp (QR scan from a phone screen, caption rendering, Graph upload) — all fakes.
 
 ### 2026-11-21: panel on a phone (Chats, Aprobar, Agenda) — branch `fix/mobile-panel`
 
