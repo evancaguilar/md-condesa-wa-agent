@@ -66,6 +66,29 @@ export function promisesBooking(text: string): boolean {
   });
 }
 
+// ---- a slot held for a name (2026-12-15) --------------------------------------
+
+/** Our reply asks the lead's or the child's name. */
+const NAME_ASK =
+  /(?:me\s+(?:confirmas|compartes|pasas|dices|das|regalas)|conf[ií]rmame|comp[áa]rteme|p[áa]same|d[ií]me|reg[áa]lame)[^.?!]{0,60}\bnombres?\b|\bc[oó]mo\s+(?:te\s+llamas|se\s+llama)\b|\bcu[áa]l\s+es\s+(?:tu|su|el)\s+nombre\b/i;
+/** …and holds a slot for it: "les aparto…", "te apunto…", "para dejarlo agendado / agendarte". */
+const HOLDS_SLOT =
+  /\b(?:te|les|lo|la|los|las)\s+(?:apunto|aparto|anoto|agendo|reservo)\b|\bqueda(?:n)?\s+(?:apartad|agendad|reservad)[oa]s?\b|\bpara\s+(?:dejarl[oa]s?|dejarte|dejarles|poder)\s+agendar|\bpara\s+dejarl[oa]s?\s+agendad|\bpara\s+(?:agendarte|agendarles|agendarlos|agendarla|agendarlo|apartarte|apartarles|apartarlo|apartarla|reservarte|reservarles)\b/i;
+/** …for a concrete time ("a la 1 pm", "5:00 pm", "a las 4"). */
+const NAMES_TIME = /\b\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.\s?m\.|p\.\s?m\.)|\ba\s+las?\s+\d{1,2}\b/i;
+
+/**
+ * Pure. The reply holds a concrete slot while it asks for a name ("¡Va! Les
+ * aparto mañana a la 1 pm. ¿Me confirmas tu nombre y el de tu peque?") — the
+ * pattern ASKS_TO_BOOK lets through claimsBooking. Since 2026-12-15 a booking
+ * never waits for a name (book_trial falls back to the WhatsApp profile name),
+ * so brain/booking-retry.ts treats this like an unbacked claim: one corrective
+ * call that books now.
+ */
+export function holdsSlotForName(text: string): boolean {
+  return NAME_ASK.test(text) && HOLDS_SLOT.test(text) && NAMES_TIME.test(text);
+}
+
 /** True when `text` reads as a confirmed (not offered) booking claim. */
 export function claimsBooking(text: string): boolean {
   if (ASKS_TO_BOOK.test(text)) return false;

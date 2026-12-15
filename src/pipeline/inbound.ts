@@ -1659,8 +1659,15 @@ async function routeResult(
     if (qualUpdate) {
       try {
         const fresh = await getContact(env.DB, phone);
-        const merged = mergeQualUpdate(parseQualification(fresh ?? ctx.contact), qualUpdate);
+        const before = parseQualification(fresh ?? ctx.contact);
+        const merged = mergeQualUpdate(before, qualUpdate);
         if (merged) await setQualification(env.DB, phone, JSON.stringify(merged));
+        // The child's name told after a booking made without it (2026-12-15):
+        // onto the CRM row too (fill-if-empty, services/lead-sync.ts). syncLead
+        // never throws.
+        if (merged && qualUpdate.child_name && qualUpdate.child_name !== before.child_name) {
+          await syncLead(env, phone, "child_name_updated");
+        }
       } catch (err) {
         console.error("[routeResult] qualification update failed", phone, err);
       }

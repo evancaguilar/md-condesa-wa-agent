@@ -646,6 +646,9 @@ export interface LeadFieldsInput {
   /** Google Ads click from the site's WhatsApp prefill (kv gclick:<phone>);
    *  gclid + gclid_time, fill-if-empty as a pair. */
   googleClick?: GoogleClick | null;
+  /** The child's name the parent told us (qualification.child_name; e.g. after a booking made
+   *  without it, 2026-12-15). Fill-if-empty: a name staff typed is never replaced. */
+  childName?: string | null;
 }
 
 /** Case/space-insensitive name equality for the replace rule. */
@@ -695,6 +698,8 @@ export function buildLeadFields(
   if (ad && isEmpty(current?.[map.ad])) f[map.ad] = ad;
   const camp = (input.campaignName ?? "").trim();
   if (camp) f[map.campaign] = camp;
+  const child = (input.childName ?? "").trim();
+  if (child && map.childName && isEmpty(current?.[map.childName])) f[map.childName] = child;
   // The click id is immutable for a lead: written once, never overwritten
   // (a human-pasted or earlier value wins), and only when the map names a column.
   const clid = (input.ctwaClid ?? "").trim();

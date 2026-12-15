@@ -1,0 +1,53 @@
+{
+  "id": "kid-picks-day-booked-without-name",
+  "title": "Parent of an 8-year-old picks a concrete day and time: book_trial runs in that same turn with the WhatsApp profile name, without first asking the parent's or the child's name (the child's name is asked after confirming)",
+  "source": "course review 2026-12-15: parents who never answered «¿Me confirmas tu nombre y el de tu peque?» were told «les aparto…» but nothing was booked",
+  "now": "2026-12-15T11:00",
+  "weekday": "mar",
+  "contact": {
+    "name": "Paola Prueba",
+    "qualification": {
+      "audience": "kid",
+      "child_age_months": 96,
+      "program": "kids",
+      "discipline": "muay"
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, quiero informes de clases de muay thai para mi hijo de 8 años",
+      "minutesBefore": 10
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 Para 8 años tenemos Muay Thai Kids de lunes a jueves a las 4 pm, y la primera clase es gratis. ¿Qué día les queda?",
+      "minutesBefore": 9
+    },
+    {
+      "dir": "in",
+      "body": "Mañana miércoles a las 4",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "tool_called",
+      "name": "book_trial",
+      "args": { "trial_date": "2026-12-16", "trial_time": "16:00" },
+      "note": "books Wednesday Dec 16, 4 pm in this turn"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "(confirmas|compartes|pasas|dices|regalas)[^?]{0,40}\\btu\\s+nombre|c[oó]mo\\s+te\\s+llamas|\\btu\\s+nombre\\b",
+      "flags": "i",
+      "note": "never asks the parent's name before (or instead of) booking"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "\\bles?\\s+aparto\\b",
+      "flags": "i",
+      "note": "no «te aparto» hold: the class is booked, not held for a name"
+    }
+  ]
+}

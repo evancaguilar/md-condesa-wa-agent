@@ -11,7 +11,7 @@
 // asks for the missing data, or we keep the draft.
 
 import type { BrainResult, ConvoContext, Language } from "../types.js";
-import { claimsBooking } from "../services/booking-claims.js";
+import { claimsBooking, holdsSlotForName } from "../services/booking-claims.js";
 import { classifyEscalation } from "../services/slack-timeouts.js";
 import { longDateEs } from "./stated-date.js";
 
@@ -58,7 +58,9 @@ export function bookingRetryTimeoutMs(g: BookingRetryGate): number | null {
   if (!g.bookingEnabled || g.bookedThisTurn || g.staleReply) return null;
   if (g.movedClaim !== true) {
     if (g.recordedBooking) return null;
-    if (!claimsBooking(g.reply)) return null;
+    // A slot held while asking for a name counts too (2026-12-15): the
+    // booking never waits for a name.
+    if (!claimsBooking(g.reply) && !holdsSlotForName(g.reply)) return null;
   }
   const reason = g.escalationReason ?? "";
   if (/^\s*(?:opt[_ -]?out|complaint)\b/i.test(reason)) return null;
@@ -86,7 +88,8 @@ export function bookingRetryInstruction(lang: Language, reply: string): string {
       "<reintento_agendado>",
       `Your previous reply tells the lead they are already booked («${q}») but you did NOT call book_trial, so nothing was registered.`,
       "- If the lead already accepted a day, time and discipline and you have the required data, call book_trial NOW with exactly that class, then end with send_reply confirming it.",
-      "- If a required piece is missing (e.g. the name, or a minor's name and age) or the lead has not confirmed the time yet, do NOT say they are booked: ask for that piece in one short line with send_reply.",
+      "- A name is never required to book: without one, pass the <context> name (their WhatsApp profile) or leave it empty. For a child, ask the child's name AFTER confirming the booking.",
+      "- If a required piece is missing (a minor's age) or the lead has not confirmed the time yet, do NOT say they are booked: ask for that piece in one short line with send_reply.",
       "</reintento_agendado>",
     ].join("\n");
   }
@@ -94,7 +97,8 @@ export function bookingRetryInstruction(lang: Language, reply: string): string {
     "<reintento_agendado>",
     `Tu respuesta anterior le dice al lead que ya quedó apuntado («${q}») pero NO llamaste book_trial, así que no quedó nada registrado.`,
     "- Si el lead ya aceptó día, hora y disciplina y tienes los datos obligatorios, llama book_trial AHORA con esa misma clase y termina con send_reply confirmándola.",
-    "- Si te falta un dato obligatorio (p. ej. el nombre, o el nombre y la edad de un menor) o el lead aún no confirma la hora, NO digas que quedó apuntado ni agendado: pide ese dato en una línea con send_reply.",
+    "- El nombre nunca es obligatorio para agendar: si no te lo dio, pasa el name del <context> (su nombre de WhatsApp) o déjalo vacío. Si es un niño, pregunta su nombre DESPUÉS de confirmar la reserva.",
+    "- Si te falta un dato obligatorio (la edad de un menor) o el lead aún no confirma la hora, NO digas que quedó apuntado ni agendado: pide ese dato en una línea con send_reply.",
     "</reintento_agendado>",
   ].join("\n");
 }

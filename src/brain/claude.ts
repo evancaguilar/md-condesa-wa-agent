@@ -1405,7 +1405,9 @@ export async function handleBookTrial(
     lives_in_cdmx?: unknown;
   };
 
-  const name = input.name ?? ctx.contact.name ?? "";
+  // A booking never waits for a name (2026-12-15): an empty name falls back to
+  // the WhatsApp profile name the contact row holds.
+  const name = (input.name ?? "").trim() || (ctx.contact.name ?? "").trim();
   const childName = (input.child_name ?? "").trim();
   const discipline = normalizeDiscipline(input.discipline ?? "");
   const audience = (input.audience === "kid" ? "kid" : "adult") as Audience;
