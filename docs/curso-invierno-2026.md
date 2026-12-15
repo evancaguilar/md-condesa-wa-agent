@@ -268,3 +268,20 @@ WHERE id = 17;
 ```
 
 (The third UPDATE replaces only the unique opening of bullet 3 above; the rest of that bullet is unchanged.) The replay fixtures of the course cases carry the resulting text, reconstructed from this doc and the quoted live lines (not a D1 copy).
+
+## 7. Review fixes 2026-12-15 (branch `fix/course-review-1215`, NOT pushed)
+
+1. **First-day guarantee.** `courses[0].firstDayGuarantee: true` (client.mjs). Every `<curso>` block (normal and trial first) carries one line (`courseGuaranteeLine`): after the course's FIRST day, a child who does not want to continue ⇒ 100% back; use it when the parent hesitates ("quiero ver si le gusta", "lo consulto con mi pareja", price doubts, or wants the free class first but the early price ends before it) ⇒ they can reserve now without risk. Nothing broader: no other refunds, no make-up days.
+2. **Booking never waits for a name** (all bookings, not only the course). `book_trial` books with the name the lead gave, else the WhatsApp profile name; the child's name is optional and asked AFTER the confirmation («¿Cómo se llama tu peque, para avisarle al coach?»); when it arrives (`send_reply.child_name`) it is written to the Leads row («Nombre Del Niñ@», fill-if-empty). A reply that holds a concrete slot while asking for a name («Les aparto mañana a las 4 pm. ¿Me confirmas tu nombre…?») now gets the one corrective booking call (`holdsSlotForName`, brain/booking-retry.ts). persona.md / intake.md lines that asked names first were rewritten (no new rules).
+3. **Soft deferral delays, it does not stop** (course steps only; the adult drip is unchanged). "Lo voy a consultar con mi esposo", "sí me encantaría, mañana los contacto", "te confirmo", "mañana te aviso": no same-day step (stop `course_soft_deferred`); the day-after step goes no sooner than 20 h after the parent's message (08:00 if that lands at night); `course_early_price` / `course_last_call` keep their day (held to the 20 h mark only while it still falls that same day before 20:30). A brain `lead_declined` on such a message is read as a soft deferral for the course steps (`courseSoftDecline`); "no me interesa", "está caro", a complaint or an opt-out still stop everything. A dated deferral ("en enero", "la próxima semana") keeps the old behaviour.
+4. **No «aparta tu lugar» before the free class.** While the booked free class is still ahead (booking reminder rows scheduled, or the chat booking marker's slot not started) every course step, the dated ones included, closes with `course_free_day_booked` («tiene su clase gratis agendada y aún no llega»). After the class the post-class course copy and the dated steps go as before.
+
+No new kill switch: `course_followups` / `course_free_day` still turn the course steps off. Tests: `test/course-review-1215.test.ts` (+ two tests in `test/course-free-day.test.ts` updated). Eval case: `kid-picks-day-booked-without-name` (validated only, not run).
+
+### Campaign #17 text — POLÍTICAS (Evan applies after the deploy)
+
+Replace «POLÍTICAS: no hay reembolsos ni reposición de días que el niño falte…» with:
+
+```
+POLÍTICAS: Garantía del primer día: si después del primer día del curso tu hijo o hija no quiere continuar, te devolvemos el 100% de lo que pagaste. Fuera de eso no hay reembolsos ni reposición de días que el niño falte.
+```

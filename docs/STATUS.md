@@ -2,6 +2,16 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-15** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
+### 2026-12-15: Curso de Invierno review fixes — branch `fix/course-review-1215` (committed, NOT pushed; waiting on Evan)
+
+- **First-day guarantee** in every `<curso>` block (config `courses[0].firstDayGuarantee`), scoped to "after the course's first day, 100% back"; for hesitant parents.
+- **Bookings never wait for a name**: `book_trial` falls back to the WhatsApp profile name; the child's name is asked after the confirmation and written to the Leads row when it arrives (fill-if-empty); a reply holding a slot while asking a name triggers the booking retry (`holdsSlotForName`). persona.md / intake.md lines rewritten. Affects every booking, not only the course.
+- **Course soft deferral delays instead of stopping**: no same-day step (`course_soft_deferred`), day-after ≥ 20 h after the parent's message, dated steps keep their day; a brain `lead_declined` on a soft deferral counts as one for the course steps only. Dated deferrals and real declines unchanged. Adult drip unchanged.
+- **No early-price / last-call reminder while the booked free class is still ahead** (`course_free_day_booked` now covers every course kind).
+- No new switch (`course_followups`, `course_free_day` as before). Details + the campaign #17 POLÍTICAS replacement: docs/curso-invierno-2026.md §7. Tests: `test/course-review-1215.test.ts`. Eval case `kid-picks-day-booked-without-name` validated only.
+
+**Not verified:** `npm run evals` (not run: persona/intake/src/brain changed — run it before pushing), live model, real traffic. The live chats behind fix 3 were not read (no D1 access in this session): the code paths that could drop the steps are listed in the branch's report.
+
 ### 2026-12-15: interest level per offer — pushed to main 2026-12-15 (branch `feat/lead-interest`)
 
 Why: Evan wants to see who showed real buying interest in a paid offer (Curso de Verano, Curso de Invierno, the Yazmin Jauregui seminar), to follow them up now and invite them first next time. The only "stage" so far was about the free trial (`lead-stage.ts`).
