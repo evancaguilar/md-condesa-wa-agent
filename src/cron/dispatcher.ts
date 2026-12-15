@@ -12,7 +12,8 @@
 import type { Env, Ports } from "../types.js";
 import { getPendingApprovals } from "../db/queries.js";
 import { makeAirtablePort } from "../services/airtable.js";
-import { runDueFollowups, syncBookings, syncStudents } from "./followups.js";
+import { runDueFollowups, sameDayReminderAt, scheduleTrialSequence, syncBookings, syncStudents } from "./followups.js";
+import { runUnconfirmedList } from "./unconfirmed-list.js";
 import { runKbExpirySweep } from "../services/kb-meta.js";
 import { runBudgetReport } from "./budget.js";
 import { maybeRunEditTuning } from "../services/edit-tuner.js";
@@ -216,6 +217,19 @@ export async function runCron(env: Env, _ports: Ports): Promise<void> {
   // Every tick: due followups + approval timeouts. Isolate failures so one
   // subsystem can't starve the others.
   await safe("runDueFollowups", () => runDueFollowups(env, cronDeps));
+  // Unconfirmed trials for the front desk + the reminder-coverage net
+  // (cron/unconfirmed-list.ts): self-gated to every 15 min, 09:00–21:00 CDMX.
+  await safe("unconfirmedList", () =>
+    runUnconfirmedList(
+      env,
+      {
+        postTaskNote: (t) => taskNote(cronDeps.slack, t),
+        sameDayAt: sameDayReminderAt,
+        arm: (phone, recordId, trialIso) => scheduleTrialSequence(env, phone, recordId, trialIso, { includeConfirm: false }),
+      },
+      nowEpoch,
+    ).then(() => {}),
+  );
   // Dated KB overlay notes (services/kb-meta.ts): 1 kv read per tick; switches
   // off a note whose end day passed (+ revision + one owner note, once).
   await safe("kbExpirySweep", () =>

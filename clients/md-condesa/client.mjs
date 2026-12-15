@@ -367,6 +367,11 @@ export default {
     // is NO "Se inscribió" column on Leads (it is a choice inside "Resultado
     // Clase Prueba"; naming a missing field makes Airtable reject the whole
     // read), so enrolment comes from classifyResult(). Never written by the worker.
+    // Checkboxes the bot ticks when the lead confirms the booked class
+    // (services/trial-confirm.ts): any confirmation, and the ones that came on a
+    // day before the class. Unticked again when the class is cancelled or moved.
+    confirmed: "Reservación confirmada",
+    confirmedNightBefore: "Confirmado la noche anterior",
     whoTrains: "Quién entrena",
     cuestionarioStatus: "Respuestas cuestionario",
     // Read-only: enrolment amount (MXN), used as the Purchase value sent to
@@ -626,6 +631,19 @@ export default {
       "Hola{who}! Mañana a las {hora} es la clase de {kid}. Ya le pasé al coach que buscan {motivo}, lo va a estar esperando. Av. México 49, 1º piso. Lleguen 10 min antes.",
     reminderMotivoKidsEn:
       "Hi{who}! {kid}'s class is tomorrow at {hora}. I already told the coach you're looking for {motivo}, they'll be expecting {kid}. Av. México 49, 1st floor. Please arrive 10 min early.",
+    // A lead confirms the class reminder in words ("sí", "confirmo"): this fixed
+    // line goes out at once, with no brain turn and no Aprobar wait. {cuando} is
+    // written by code from the booking ("mañana lunes a las 8:00 pm").
+    // PROPOSED wording 2026-12-15 — Evan to confirm. Delete both keys for silence.
+    reminderConfirmAckEs: "¡Listo {name}! 🙌 Confirmado, nos vemos {cuando}.",
+    reminderConfirmAckEn: "Great {name}! 🙌 Confirmed, see you {cuando}.",
+    // The second ask (cron/second-ask.ts): one message when a class reminder got
+    // no answer, window open. Closed window ⇒ template trial_reconfirm
+    // (docs/templates.md §21). PROPOSED wording 2026-12-15 — Evan to confirm.
+    secondAskEs:
+      "Hola {name} 👋 ¿Sigues en pie para tu clase de {cuando}? Respóndeme «sí» y te esperamos, o dime si prefieres otro día.",
+    secondAskEn:
+      "Hi {name} 👋 Are we still on for your class {cuando}? Reply «yes» and we'll be waiting, or tell me if another day works better.",
     // Post-trial chain (attended, did not sign up).
     // NO PRICE, NO DISCOUNT, NO DEADLINE in any of these (owner, 2026-09-21):
     // the inscription discount is SAME-DAY-ONLY at the academy, so holding it

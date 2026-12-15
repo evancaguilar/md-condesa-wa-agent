@@ -195,10 +195,18 @@ test("shouldSendReminder: a record moved to another datetime than the row was ar
   assert.equal(shouldSendReminder(row("day_before", CLASS), rec(CLASS + H), DAY_BEFORE_AT).send, false);
 });
 
-test("shouldSendReminder: Resultado Asistió / No asistió / Se inscribió → skip", () => {
-  for (const r of ["Asistió", "No asistió", "Se inscribió", "Asistió, Se inscribió"]) {
+test("shouldSendReminder: Resultado Asistió / Se inscribió → skip; «No asistió» before the class is an OLD class's mark", () => {
+  for (const r of ["Asistió", "Se inscribió", "Asistió, Se inscribió"]) {
     assert.deepEqual(shouldSendReminder(row("same_day", CLASS), rec(CLASS, r), SAME_DAY_AT), { send: false, why: "result_marked" }, r);
   }
+  // 2026-12-15 (cron/reminder-coverage.ts): Airtable keeps one row per lead, so
+  // a rebook after a no-show still carries "No asistió" — it used to drop both
+  // reminders of the new class. Switch `reminder_coverage` off ⇒ the old rule.
+  assert.deepEqual(shouldSendReminder(row("same_day", CLASS), rec(CLASS, "No asistió"), SAME_DAY_AT), { send: true, trialEpoch: CLASS });
+  assert.deepEqual(
+    shouldSendReminder(row("same_day", CLASS), rec(CLASS, "No asistió"), SAME_DAY_AT, { coverageOn: false }),
+    { send: false, why: "result_marked" },
+  );
   // "Dijo que se va a inscribir" alone is not a result about this class
   assert.equal(shouldSendReminder(row("same_day", CLASS), rec(CLASS, "Dijo que se va a inscribir"), SAME_DAY_AT).send, true);
 });

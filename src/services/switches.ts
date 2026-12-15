@@ -13,6 +13,9 @@ export interface ReleaseSwitch {
   label: string;
   /** What turning it OFF does, in one sentence. */
   off: string;
+  /** true ⇒ the switch is OFF until someone turns it on (kv "1"): new messages
+   *  to leads and CRM writes that wait for the owner's go. Default: missing = ON. */
+  startsOff?: boolean;
 }
 
 export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
@@ -137,6 +140,41 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     off: "El bot deja de calificar el interés de cada lead en cursos, seminarios y campañas (bajo / medio / alto / pagó) y de poner la etiqueta «Interés alto» en Airtable. Lo ya guardado se queda.",
   },
   {
+    key: "reminder_coverage",
+    label: "Recordatorios para todas las pruebas",
+    off: "Vuelven los huecos: sin recordatorio para quien reagendó después de faltar, doble «mañana es tu clase» en reservas de dos personas, sin respaldo cuando falla la plantilla en inglés, sin red para reservas que la sincronización no vio.",
+  },
+  {
+    key: "reminder_second_ask",
+    label: "Segunda pregunta si no contestan el recordatorio (empieza apagado)",
+    off: "El bot no manda «¿sigues en pie?» a quien no contestó el recordatorio de su clase de prueba.",
+    startsOff: true,
+  },
+  {
+    key: "reminder_confirm_words",
+    label: "Respuesta fija al «sí» escrito tras el recordatorio (empieza apagado)",
+    off: "Un «sí» escrito después del recordatorio pasa por la IA y Aprobar como antes (la confirmación se registra de todos modos).",
+    startsOff: true,
+  },
+  {
+    key: "unconfirmed_list",
+    label: "Lista de pruebas sin confirmar en #wa-leads (empieza apagado)",
+    off: "No se publica la lista de clases de prueba sin confirmar para que recepción llame o mande nota de voz.",
+    startsOff: true,
+  },
+  {
+    key: "confirmation_crm",
+    label: "Confirmaciones en Airtable (empieza apagado)",
+    off: "El bot no marca «Reservación confirmada» / «Confirmado la noche anterior» cuando el lead confirma su clase.",
+    startsOff: true,
+  },
+  {
+    key: "reschedule_crm",
+    label: "Cancelaciones anticipadas en Airtable (empieza apagado)",
+    off: "El bot no borra en Airtable la fecha de una prueba que el lead canceló con anticipación y no reagendó.",
+    startsOff: true,
+  },
+  {
     key: "schedule_image_enabled",
     label: "Imagen del horario",
     off: "El bot deja de mandar la imagen del horario aunque el lead la pida; solo sale el texto.",
@@ -153,10 +191,31 @@ export interface SwitchState extends ReleaseSwitch {
   on: boolean;
 }
 
-/** Pure. kv rows → the state of every switch (missing = ON, "0" = off). */
+/** Pure. One switch's state from its kv value: missing = ON and "0" = off —
+ *  except a `startsOff` switch, which is on only at "1". */
+export function switchValueOn(s: Pick<ReleaseSwitch, "startsOff">, value: string | null | undefined): boolean {
+  return s.startsOff ? value === "1" : value !== "0";
+}
+
+/** Pure. kv rows → the state of every switch (missing = ON, "0" = off; startsOff: on only at "1"). */
 export function switchStates(rows: readonly { key: string; value: string | null }[]): SwitchState[] {
-  const off = new Set(rows.filter((r) => r.value === "0").map((r) => r.key));
-  return RELEASE_SWITCHES.map((s) => ({ ...s, on: !off.has(s.key) }));
+  const by = new Map(rows.map((r) => [r.key, r.value]));
+  return RELEASE_SWITCHES.map((s) => ({ ...s, on: switchValueOn(s, by.get(s.key)) }));
+}
+
+/**
+ * One kv primary-key read: is this listed switch on? A failed read answers the
+ * switch's resting state (ON, or OFF for a `startsOff` switch) — never throws.
+ */
+export async function switchOn(db: D1Database, key: string): Promise<boolean> {
+  const s = RELEASE_SWITCHES.find((x) => x.key === key) ?? { startsOff: false };
+  try {
+    const row = await db.prepare(`SELECT value FROM kv WHERE key = ?1`).bind(key).first<{ value: string | null }>();
+    return switchValueOn(s, row?.value);
+  } catch (err) {
+    console.warn(`[switches] read of «${key}» failed: ${String(err)}`);
+    return !s.startsOff;
+  }
 }
 
 /** One primary-key IN read (≤ 14 rows). */

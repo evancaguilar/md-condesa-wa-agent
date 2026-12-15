@@ -71,7 +71,7 @@ import {
 } from "./campaigns.js";
 import { nextTrialSlot } from "../cron/next-slot.js";
 import { greetingName } from "../cron/display-name.js";
-import { classifyReminderReply, reminderAckText } from "./reminder-reply.js";
+import { handleReminderReply } from "../services/trial-confirm.js";
 import {
   detectLeadCancel,
   recentCancelIntent,
@@ -800,27 +800,29 @@ export async function processInbound(
     console.warn("[inbound] auto-responder check failed", msg.phone, err);
   }
 
-  // 5b'. Trial-reminder quick replies (owner decision 2026-10-11; …2139 got
-  // "te esperamos hoy a las 9 am" 6.5 h late, after the class). "Ahí estaré"
-  // → no brain turn: silence, or CLIENT.copy.reminderAckEs/En when set.
-  // "Necesito reagendar" → brain turn with a <reschedule> hint. Nothing is
-  // written to Airtable here; since 2026-10-21 step 1c already cancelled the
-  // old class's reminders (the phrase reads as a reschedule), and the NEW
-  // booking's sequence re-arms them for the new slot.
+  // 5b'. Replies to a class reminder (owner decision 2026-10-11; …2139 got
+  // "te esperamos hoy a las 9 am" 6.5 h late, after the class). «Ahí estaré»
+  // or a bare yes in words while the reminder is the last thing we said → no
+  // brain turn: a fixed acknowledgement (CLIENT.copy.reminderAckEs/En for the
+  // button, reminderConfirmAckEs/En for words) or silence when the copy is not
+  // set. «Necesito reagendar» → brain turn with a <reschedule> hint. The
+  // confirmation is recorded in kv + Airtable (services/trial-confirm.ts);
+  // step 1c already cancelled the old class's reminders on a reschedule, and
+  // the NEW booking's sequence re-arms them for the new slot.
   let reschedule = false;
   try {
-    const reminderReply = classifyReminderReply({
+    const reminderReply = await handleReminderReply(env, {
+      phone: msg.phone,
       body,
       kind: msg.kind,
-      reminders: await trialReminderRows(env.DB, msg.phone),
+      lang: contact.lang,
+      name: contact.name,
       now: nowSec,
     });
-    if (reminderReply === "confirm") {
-      const copy = CLIENT.copy as unknown as Record<string, string | undefined>;
-      const ack = contact.lang === "en" ? copy.reminderAckEn : copy.reminderAckEs;
-      if (ack) {
+    if (reminderReply.reply === "confirm") {
+      if (reminderReply.ack) {
         try {
-          await sendText(env, msg.phone, reminderAckText(ack, greetingName(contact.name)));
+          await sendText(env, msg.phone, reminderReply.ack);
         } catch (err) {
           if (!(err instanceof WindowClosedError)) throw err;
         }
@@ -828,7 +830,7 @@ export async function processInbound(
       console.log(`[inbound] reminder confirm from ${msg.phone}; no brain turn`);
       return;
     }
-    reschedule = reminderReply === "reschedule";
+    reschedule = reminderReply.reply === "reschedule";
   } catch (err) {
     console.warn("[inbound] reminder reply check failed", msg.phone, err);
   }
