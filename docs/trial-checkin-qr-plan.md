@@ -148,3 +148,12 @@ Deviations:
 - **The confirm reply** is the QR with a fixed caption (`trialQrReconfirm*`), no brain turn and no approval — it replaces the silence (or `reminderAckEs/En`), it is not a brain reply with an image attached.
 - **§6.1–6.2 deferred** (Airtable `QR prueba enviado` checkbox, `Record ID`, the `QR Code` formula change, reading `QR Code` instead of rebuilding it): the agent writes nothing to Airtable. The kit decides from the kv marker `trial_qr_sent:<lead>` plus "the Lead links to exactly one Alumno" instead. Until §6.1 exists, the Alumnos `QR Code` formula (badges, `sync-qr.html`) still encodes `?Alumno=`.
 - Human registration (staff write their own confirmation in the chat) gets no QR; only the bot's sends do.
+
+## 2026-12-15 — committed, merged with main, attendance drives the follow-ups
+
+Branch `feat/trial-qr` is committed and current with `origin/main`; the kiosk's QR work is committed in `~/md-checkin` (branch `feat/trial-qr`, coach page left out). Still not pushed, not deployed, flag off.
+
+- §2 step 4 says the watcher reacts "within ~5 min": it is up to 15 min (`minute % 15 < 5`).
+- New: attendance on any Leads row of the phone beats the no-show chain (kv `trial_attended:<phone>:<date>`, see docs/STATUS.md 2026-12-15). This covers the duplicate-row case of §6.4 for follow-ups.
+- §5 "Wrong day" and "No date" are still open on the follow-up side: the kiosk marks "Asistió" but the post-trial chain is timed from the booked date (nothing is armed when that date is more than a day ahead or missing). Proposed: the "Sí, toma clase hoy" button also writes `Fecha Clase Prueba` = now. Needs Evan's OK (second field the kiosk would write).
+
