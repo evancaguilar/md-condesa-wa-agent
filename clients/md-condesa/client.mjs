@@ -610,6 +610,45 @@ export default {
       "Listo{who}, {kid} ya tiene su lugar en Baby Fight Club! 🙌 Los esperamos a los dos{cuando} en MD Condesa. Aquí está todo lo que necesitan saber para su primera clase, y 2 minutos de preguntas para que el coach los conozca antes de llegar 🥋 {link}",
     primeraClaseBfcEn:
       "All set{who}, {kid} has a spot in Baby Fight Club! 🙌 We'll see you both{cuando} at MD Condesa. Here's everything you need to know for the first class, plus 2 minutes of questions so the coach gets to know you before you arrive 🥋 {link}",
+    // Booking-quality release (2026-12-15). DRAFT wording, pending Evan's OK.
+    // Every fact is copied from md-condesa-site: the address block ("Av. México
+    // 49, 1º piso, Condesa · Arriba de Santas Conchas, junto a Parque México"),
+    // /tu-primera-clase-bebes/ ("Es en el primer piso — subiendo las escaleras.
+    // Si te pierdes, escríbenos por WhatsApp y te guiamos"), content/site.js
+    // mapsUrl, and intake.md (the building has an elevator).
+    arrivalWhereEs: "Av. México 49, 1º piso, Condesa (arriba de Santas Conchas, junto a Parque México)",
+    arrivalWhereEn: "Av. México 49, 1st floor, Condesa (above Santas Conchas, next to Parque México)",
+    arrivalHowEs: "Es en el primer piso: subes por las escaleras o el elevador",
+    arrivalHowEn: "We're on the first floor: take the stairs or the elevator",
+    // TBD (Evan): which door from the street, and whether you walk in through
+    // the business downstairs. Not written anywhere in the site repo; leads
+    // asked "¿el acceso es por el restaurante?" and "¿es la puerta blanca o
+    // negra?" (2026-12-06, 12-10). Empty = the sentence is left out.
+    arrivalDoorEs: "",
+    arrivalDoorEn: "",
+    arrivalMapUrl: "https://maps.app.goo.gl/CFsQeXTGNjYbd2fE7",
+    // THE fixed answer to an arrival / access question on the day of the trial
+    // (src/pipeline/arrival-help.ts; sent at once, no approval). {donde} =
+    // arrivalWhere, {como} = arrivalHow + arrivalDoor, {mapa} = arrivalMapUrl.
+    // "Ya le avisé al equipo" is true: the same step posts the #wa-leads task.
+    arrivalHelpEs:
+      "¡Te ayudo a llegar! 📍 Estamos en {donde}. {como} Mapa: {mapa}\n\nYa le avisé al equipo que estás por llegar; si no nos encuentras, escríbeme aquí y te guiamos 🙌",
+    arrivalHelpEn:
+      "Let me help you find us! 📍 We're at {donde}. {como} Map: {mapa}\n\nI've let the team know you're on your way; if you can't find us, message me here and we'll guide you 🙌",
+    // Added by the code to every booking confirmation that carries the signed
+    // first-class link (cuestionario-core.ts confirmExtrasLines).
+    confirmCuestionarioEs:
+      "📝 Último paso para apartar tu lugar: contesta las preguntas de esa página antes de tu clase (2 a 3 minutos).",
+    confirmCuestionarioEn:
+      "📝 Last step to hold your spot: answer the questions on that page before your class (2 to 3 minutes).",
+    // The one-line address + zone and the question a cold ad lead reads before
+    // a booking (src/services/location-check.ts).
+    // Zone facts: "Col. Condesa, Ciudad de México" (site, aviso de privacidad),
+    // "junto a Parque México" (site), nearest metro (intake.md).
+    locationLineEs: "Estamos en Av. México 49, colonia Condesa, Ciudad de México (junto a Parque México; el metro más cercano es Chilpancingo) 📍",
+    locationLineEn: "We're at Av. México 49, Condesa, Mexico City (next to Parque México; the nearest metro is Chilpancingo) 📍",
+    locationAskEs: "¿Te queda bien llegar hasta acá?",
+    locationAskEn: "Is that easy for you to get to?",
     // REQUIRED closing of every confirmation (owner, 2026-10-16) — 👊, not 💪.
     confirmClosingEs: "Si quieres invitar a un amigo o pariente, estaría súper 👊 Cualquier duda, aquí estoy 🙏",
     confirmClosingEn: "If you'd like to invite a friend or family member, that'd be awesome 👊 Any questions, I'm here 🙏",

@@ -36,6 +36,7 @@ import { bandFromQualification } from "./age-band.js";
 import { cdmxDateStr } from "../cron/time.js";
 import { postNote as slackOpsNote } from "./slack.js";
 import { armOriginQuestion } from "./origin-question.js";
+import { CONFIRM_EXTRAS_SWITCH } from "./booking-quality.js";
 import { TOKEN_TTL_SEC, signToken, tokenId, verifyToken, type CuestionarioVersion } from "./cuestionario-token.js";
 import {
   F_SENT,
@@ -516,22 +517,43 @@ export async function personalizeBookingConfirmation(
   env: Env,
   phone: string,
   text: string,
-  opts: { recordId?: string | null; lang?: Language | null; deps?: Pick<CuestionarioDeps, "getRecord" | "getContact">; now?: number } = {},
+  opts: {
+    recordId?: string | null;
+    lang?: Language | null;
+    deps?: Pick<CuestionarioDeps, "getRecord" | "getContact">;
+    now?: number;
+    /** Versions booked this turn (cuestionario-core.ts bookingVersions): each
+     *  gets its own signed link, so a sibling's page is never the baby's. [] /
+     *  absent ⇒ the record's version, as before. */
+    versions?: readonly CuestionarioVersion[];
+    /** kv `confirm_extras` as the caller read it: the questionnaire step + how to get in. */
+    extras?: boolean;
+  } = {},
 ): Promise<string> {
   const lang: Language = opts.lang === "en" ? "en" : "es";
   let link: string | null = null;
+  const links: Partial<Record<CuestionarioVersion, string>> = {};
   if (cuestionarioEnabled(env)) {
     try {
       const recordId = bareRecordId(opts.recordId) ?? (await recordIdForPhone(env, phone));
       if (recordId) {
-        const prep = await prepareFirstClassLink(
-          env,
-          opts.deps ?? {},
-          { recordId, phone },
-          opts.now ?? Math.floor(Date.now() / 1000),
-        );
-        if (prep.ok) link = prep.link;
-        else console.warn(`[cuestionario] confirmation for ${phone}: generic link (${prep.reason})`);
+        const now = opts.now ?? Math.floor(Date.now() / 1000);
+        const wanted: Array<CuestionarioVersion | undefined> = opts.versions?.length ? [...opts.versions] : [undefined];
+        for (const version of wanted) {
+          const prep = await prepareFirstClassLink(
+            env,
+            opts.deps ?? {},
+            { recordId, phone, ...(version ? { version } : {}) },
+            now,
+          );
+          if (prep.ok) {
+            link = link ?? prep.link;
+            links[prep.version] = prep.link;
+          } else {
+            console.warn(`[cuestionario] confirmation for ${phone}: generic link (${prep.reason})`);
+            break; // not configured / no record: the next version fails the same way
+          }
+        }
       } else {
         console.warn(`[cuestionario] confirmation for ${phone}: no Leads record, generic link`);
       }
@@ -540,9 +562,21 @@ export async function personalizeBookingConfirmation(
     }
   }
   try {
-    return personalizeConfirmation(text, link, lang);
+    return personalizeConfirmation(text, link, lang, undefined, {
+      ...(Object.keys(links).length > 1 ? { links } : {}),
+      ...(opts.extras ? { extras: true } : {}),
+    });
   } catch {
     return text;
+  }
+}
+
+/** kv `confirm_extras` (services/booking-quality.ts): missing / unreadable = ON. */
+async function confirmExtrasOn(env: Env): Promise<boolean> {
+  try {
+    return ((await kvGet(env.DB, CONFIRM_EXTRAS_SWITCH)) ?? "").trim() !== "0";
+  } catch {
+    return true;
   }
 }
 
@@ -572,8 +606,11 @@ export async function sendFirstClassConfirmation(
   const prep = await prepareFirstClassLink(env, deps, { recordId, phone: input.phone }, now);
   if (!prep.ok) return { ok: false, reason: prep.reason, ...(prep.detail ? { detail: prep.detail } : {}) };
   const { lang, version, trialEpoch, token, link, name, kid } = prep;
-  const text = confirmationText({ version, lang, name, kid, trialEpoch, link });
-  if (!text) return { ok: false, reason: "no_copy" };
+  const base = confirmationText({ version, lang, name, kid, trialEpoch, link });
+  if (!base) return { ok: false, reason: "no_copy" };
+  // Free-form only: the questionnaire step + how to get in (kv `confirm_extras`).
+  // The closed-window template below is Meta-reviewed copy and stays as it is.
+  const text = (await confirmExtrasOn(env)) ? personalizeConfirmation(base, link, lang, undefined, { extras: true }) : base;
   try {
     await (deps.sendText ?? sendText)(env, input.phone, text, { metaExtra: { cuestionario: version } });
     return { ok: true, via: "text", text, version, recordId };

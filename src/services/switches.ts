@@ -141,6 +141,32 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     label: "Imagen del horario",
     off: "El bot deja de mandar la imagen del horario aunque el lead la pida; solo sale el texto.",
   },
+  // Booking-quality release 2026-12-15 (services/booking-quality.ts).
+  {
+    key: "location_check",
+    label: "Dirección y zona antes de agendar (leads de anuncio)",
+    off: "El bot vuelve a agendar a un lead de anuncio sin haberle dicho antes dónde estamos ni preguntarle si le queda llegar.",
+  },
+  {
+    key: "blast_tap_confirm",
+    label: "Un botón de envío masivo no agenda solo",
+    off: "Un toque en el botón de una plantilla vuelve a agendar sin pregunta de confirmación, y un \"no puedo\" después de eso ya no libera el lugar.",
+  },
+  {
+    key: "confirm_extras",
+    label: "Confirmación: cómo llegar + cuestionario",
+    off: "La confirmación de la clase deja de llevar cómo llegar y el cuestionario como paso para apartar el lugar.",
+  },
+  {
+    key: "arrival_help",
+    label: "Ayuda para llegar el día de la clase",
+    off: "Una pregunta de llegada (\"¿por dónde entro?\", \"está cerrado\") el día de la prueba vuelve a esperar a una persona o a la aprobación.",
+  },
+  {
+    key: "course_ask_any",
+    label: "Curso de vacaciones para cualquier lead",
+    off: "Un lead que no llegó por la campaña del curso y pregunta por un curso de vacaciones deja de recibir los datos del curso vigente.",
+  },
 ];
 
 const KEYS: ReadonlySet<string> = new Set(RELEASE_SWITCHES.map((s) => s.key));

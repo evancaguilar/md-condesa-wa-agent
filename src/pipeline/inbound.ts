@@ -187,6 +187,8 @@ import { writeOpsLog } from "../services/ops-log.js";
 import { mergeQualUpdate, programSignalUpdate } from "../services/program-signal.js";
 import { leadRunBodies, loadChatTruthSwitches, profileUpdateForTurn, reviveAskedDaysFor } from "../services/chat-truth.js";
 import { loadReplySwitches } from "../services/reply-switches.js";
+import { loadBookingQualitySwitches } from "../services/booking-quality.js";
+import { bookingVersions } from "../services/cuestionario-core.js";
 import {
   attachScheduleFor,
   scheduleImageOnFor,
@@ -1186,6 +1188,8 @@ export async function buildBrainContext(
   const offer = await loadOfferContext(env.DB, fresh, nowSec);
   // Slot-offer switches (services/reply-switches.ts): one kv read, two rows.
   const replySwitches = await loadReplySwitches(env.DB);
+  // Booking-quality switches (services/booking-quality.ts): one kv read, five rows.
+  const bookingQuality = await loadBookingQualitySwitches(env.DB);
 
   const cdmx = cdmxNow();
   const brainCtx: ConvoContext = {
@@ -1208,6 +1212,7 @@ export async function buildBrainContext(
     ...(offer ? { offer } : {}),
     chatTruth,
     replySwitches,
+    bookingQuality,
     residencyGate,
     courseGate,
     courseFreeDay,
@@ -1560,6 +1565,11 @@ async function routeResult(
     const confirmation = await personalizeBookingConfirmation(env, phone, result.followupMessage, {
       recordId: result.recordId ?? list[0]?.recordId,
       lang: ctx.contact.lang,
+      // Each program booked this turn gets its own page (a 3-year-old's link
+      // is never the baby's), and the questionnaire step + how to get in ride
+      // on the confirmation (kv `confirm_extras`).
+      versions: bookingVersions(list),
+      extras: ctx.bookingQuality?.confirmExtras === true,
     });
     // Auto-confirm (owner, 2026-11-10): with training wheels ON, a booking
     // that book_trial validated and wrote sends its confirmation at once —

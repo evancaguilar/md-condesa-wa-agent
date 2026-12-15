@@ -518,6 +518,27 @@ export interface ConvoContext {
    *  kv = ON, set by inbound.ts buildBrainContext). ABSENT here = OFF. Only has
    *  effect with courseFreeDay on. */
   courseTrialFirst?: boolean;
+  /**
+   * Kill switches of the booking-quality release (services/booking-quality.ts,
+   * 2026-12-15; kv missing = ON, "0" = off). Loaded once per turn in
+   * buildBrainContext. ABSENT here = every one OFF: a context built elsewhere
+   * (older tests, the sandbox) keeps the earlier behaviour.
+   */
+  bookingQuality?: BookingQualitySwitches;
+}
+
+/** See ConvoContext.bookingQuality. */
+export interface BookingQualitySwitches {
+  /** book_trial waits until a cold ad lead has read the address + zone line. */
+  locationCheck: boolean;
+  /** A quick-reply tap on a template never books by itself. */
+  blastTapConfirm: boolean;
+  /** The booking confirmation carries how to get in + the questionnaire step. */
+  confirmExtras: boolean;
+  /** Arrival / access questions on the trial day get the fixed directions at once. */
+  arrivalHelp: boolean;
+  /** A holiday-course question outside the course campaign gets the course's facts. */
+  courseAsk: boolean;
 }
 
 /** See ConvoContext.replySwitches. */
