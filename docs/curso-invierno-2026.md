@@ -139,7 +139,7 @@ Unknown fields are ignored; a known field with the wrong type is a 400. Body ≤
 
 **Retry guidance.** The call is idempotent on `paymentId`, so retrying (or calling from both `/api/invierno/pagar` and `/api/invierno/webhook` for the same payment) is safe: the second call answers `duplicate:true` and does nothing. Never block or fail the family's checkout on this call: run it in `waitUntil` after the payment is approved, with a 5 s timeout, and retry on network errors / 5xx / 503 up to 3 times (1 s, 5 s, 30 s). The Mercado Pago webhook is the natural safety net: calling it there too (after the existing `saveSignup`) covers a failed call from `/pagar`.
 
-**What the bot does.** Matches the phone to an existing chat (exact 521 / 52 shapes, then last 10 digits); stores kv `course_paid:<courseKey>:<phone>`; cancels the phone's scheduled course steps and free-trial drip nudges; posts ONE line to #wa-leads (last 4 digits, option, amount; never the name). From then on, while the course runs: no course step or drip nudge is armed or sent (stop `course_paid`), and the brain's `<curso>` block says the family already paid (logistics only; payment, invoices, changes, another child → a person). An unknown phone still gets the marker and the note; no contact is created and nothing is sent to the parent. `contacts.status` is not changed.
+**What the bot does.** Matches the phone to an existing chat (exact 521 / 52 shapes, then last 10 digits); stores kv `course_paid:<courseKey>:<phone>`; cancels the phone's scheduled course steps and free-trial drip nudges; posts ONE line to #wa-leads (last 4 digits, option, amount; never the name). From then on, while the course runs: no course step or drip nudge is armed or sent (stop `course_paid`), and the brain's `<curso>` block says the family already paid (logistics only; payment, invoices, changes, another child → a person). An unknown phone still gets the marker and the note; no contact is created. Since 2026-12-15 the parent gets a WhatsApp confirmation, queued here and sent by the cron (§8). `contacts.status` is not changed.
 
 **Today (site `origin/main`)** nothing calls the bot: `functions/api/invierno/pagar.js` `onRequestPost` charges (`createPayment`), saves the Airtable rows (`saveSignup`) and posts to `INVIERNO_SLACK_WEBHOOK` (`notifySlack`); `functions/api/invierno/webhook.js` re-reads the payment and re-saves on a missed write. Both have the parent's phone at that point (`order.parent.phone`, from the form, normalized by `normPhone` in `functions/_lib/agendar.js` to 10 digits or `+<digits>`; the webhook unpacks it from the payment's `metadata.invierno`). The site change is one helper, called in both places with `{ phone: order.parent.phone, courseKey: "invierno-2026", paymentId: String(p.id), amount: p.transaction_amount, option: describe(order), children: order.kids.length }`.
 
@@ -285,3 +285,29 @@ Replace «POLÍTICAS: no hay reembolsos ni reposición de días que el niño fal
 ```
 POLÍTICAS: Garantía del primer día: si después del primer día del curso tu hijo o hija no quiere continuar, te devolvemos el 100% de lo que pagaste. Fuera de eso no hay reembolsos ni reposición de días que el niño falte.
 ```
+
+## 8. WhatsApp confirmation when a payment arrives (2026-12-15, branch `fix/course-review-1215`, NOT pushed)
+
+The thank-you page promises «Te escribimos por WhatsApp para confirmar». Now the bot does:
+
+1. The paid signal (§5), when it is new and the option does not start with «PRUEBA», queues ONE row `course_paid_confirm` per payment id (due now; 08:00 CDMX if it arrives during quiet hours). The route itself sends nothing and its answer is unchanged.
+2. The 5-minute cron sends it. Open 24 h window (the parent wrote less than 23 h 45 min ago) ⇒ the free-form text below; window closed or the phone never wrote to the bot ⇒ the template `curso_invierno_inscripcion_es` with `{{1}}` = the option. A template Meta has not APPROVED ⇒ nothing sent, one ops_log note («Escríbele a mano»).
+3. Once per payment id (kv `course_paid_confirm_sent:<paymentId>`). A second child paid apart = a second payment = a second confirmation.
+4. Opt-out stops it. A decline, a hand-off, the `course_paid` stop and the paid cancel do not.
+5. **Switch** `course_paid_confirm` (missing = on, "0" = off).
+
+Text (Evan's wording; config `courses[0].paidConfirm.text`). `{opcion}` = the site's option, plus ", N niños" when 2+; with 2+ children "tus peques la van a pasar increíble"; with no option the ": {opcion}" clause is dropped:
+
+```
+¡Hola! Te escribimos de MD Condesa 🙌 Recibimos tu pago y tu inscripción al Curso de Invierno está confirmada: {opcion}.
+
+¡Qué gusto que se sumen! 🥋 Nos emociona muchísimo recibirlos y estamos seguros de que tu peque la va a pasar increíble.
+
+Dónde: Av. México 49, 1er piso, Col. Hipódromo, frente al Parque México.
+Qué llevar: ropa deportiva, un snack, botella de agua y chanclas para ir al baño. Se entrena descalzo.
+
+Muy pronto te mandamos más información por aquí. Si tienes cualquier duda, escríbenos.
+```
+
+Template body: docs/templates.md §21 (NOT submitted yet; one fixed wording, "tu peque").
+

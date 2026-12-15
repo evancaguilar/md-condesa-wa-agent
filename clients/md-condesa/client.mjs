@@ -193,6 +193,19 @@ export default {
           body: "Hola, te escribimos de MD Condesa. El Curso de Invierno para niños y adolescentes empieza el lunes 21 de diciembre. Puedes inscribir el curso completo (21 al 23 y 28 al 30 de diciembre, 4 al 6 de enero), una sola semana o un solo día, de 9 am a 2 pm o de 9 am a 12 pm. En la página están las fechas, lo que incluye y los precios. Si quieres apartar lugar, contéstanos por aquí.",
         },
       },
+      // Confirmation to the parent once the page's payment is in (Evan's wording,
+      // 2026-12-15; kv switch `course_paid_confirm`). Free-form in an open window;
+      // otherwise the UTILITY template below, {{1}} = the option (docs/templates.md,
+      // NOT submitted yet). {opcion} = the site's option (+ ", N niños").
+      paidConfirm: {
+        template: "curso_invierno_inscripcion_es",
+        text:
+          "¡Hola! Te escribimos de MD Condesa 🙌 Recibimos tu pago y tu inscripción al Curso de Invierno está confirmada: {opcion}.\n\n" +
+          "¡Qué gusto que se sumen! 🥋 Nos emociona muchísimo recibirlos y estamos seguros de que tu peque la va a pasar increíble.\n\n" +
+          "Dónde: Av. México 49, 1er piso, Col. Hipódromo, frente al Parque México.\n" +
+          "Qué llevar: ropa deportiva, un snack, botella de agua y chanclas para ir al baño. Se entrena descalzo.\n\n" +
+          "Muy pronto te mandamos más información por aquí. Si tienes cualquier duda, escríbenos.",
+      },
     },
   ],
   // One-off ticketed events sold on their own page (src/services/event.ts).

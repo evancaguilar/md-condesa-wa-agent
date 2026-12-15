@@ -122,6 +122,11 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     off: "El bot guarda el aviso de pago de la página pero no lo usa: puede seguir mandando seguimientos del curso a familias que ya pagaron, no le avisa al equipo y no sabe en el chat que ya pagaron.",
   },
   {
+    key: "course_paid_confirm",
+    label: "Curso de Invierno: confirmación por WhatsApp al pagar",
+    off: "Cuando una familia paga el curso en la página, el bot ya no le manda la confirmación por WhatsApp (texto con la ventana abierta, plantilla si no); el equipo tendría que escribirle a mano.",
+  },
+  {
     key: "course_free_day",
     label: "Curso de Invierno: día gratis en clases regulares",
     off: "El bot vuelve a no ofrecer día gratis a los papás del curso: si piden clase de prueba salen del seguimiento del curso y entran a los recordatorios de clase de prueba, como antes (y aplica otra vez la regla de residentes de CDMX).",

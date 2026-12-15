@@ -2,6 +2,19 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-15** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
+### 2026-12-15: Curso de Invierno — WhatsApp confirmation when a payment arrives — branch `fix/course-review-1215` (committed, NOT pushed, NOT deployed; waiting on Evan)
+
+Why: the site's thank-you page promises «Te escribimos por WhatsApp para confirmar»; until now the paid signal sent nothing to the parent.
+
+- `POST /api/course/paid` (non-duplicate payment, option not starting with «PRUEBA») queues ONE followups row of the new kind `course_paid_confirm` per payment id (`airtable_record_id = pay:<id>`), due now, or 08:00 CDMX when it lands in quiet hours. The route never sends and never fails because of it (a queue failure = one ops_log note).
+- The 5-minute cron sends it: open 24 h window (last inbound < 23 h 45 min ago) ⇒ Evan's free-form text (`courses[0].paidConfirm.text`, "tus peques" for 2+ children), logged as an `out_bot` row; window closed or no chat at all ⇒ the UTILITY template `curso_invierno_inscripcion_es` with `{{1}}` = the option, only when Meta shows it APPROVED (otherwise nothing is sent and one ops_log note says to write by hand). kv claim `course_paid_confirm_sent:<paymentId>` prevents a double send on a retry.
+- Not stopped by a decline, a hand-off, the `course_paid` stop or the paid cancel; stopped by opt-out. Unknown phone: sent by template to the 521 shape; no contact row is created (the message row exists in D1 but no chat appears in the panel until the parent writes).
+- **Switch** `course_paid_confirm` (kv, missing = ON, "0" = off); in `/admin/api/switches`. Independent of `course_paid_signal`.
+- **Template NOT submitted to Meta** (docs/templates.md §21). Until it is approved, only parents with an open window get the confirmation.
+- No D1 schema change (`followups.kind` has no CHECK). Tests: `test/course-paid-confirm.test.ts` (18). Details: docs/curso-invierno-2026.md §8.
+
+**Not verified:** a real send (text or template), Meta's category decision for the template (it may move UTILITY → MARKETING).
+
 ### 2026-12-15: Curso de Invierno review fixes — branch `fix/course-review-1215` (committed, NOT pushed; waiting on Evan)
 
 - **First-day guarantee** in every `<curso>` block (config `courses[0].firstDayGuarantee`), scoped to "after the course's first day, 100% back"; for hesitant parents.

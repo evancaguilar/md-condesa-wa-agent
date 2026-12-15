@@ -54,6 +54,7 @@ import { CLIENT } from "../client.gen.js";
 import type { ClassClaim } from "../brain/schedule-claims.js";
 import type { Contact } from "../types.js";
 import { cdmxDateStr, cdmxParts, cdmxToEpoch, DAY } from "../cron/time.js";
+import { isQuietHour, shiftOutOfQuiet } from "../cron/quiet.js";
 import { childAgeMonthsFromText } from "./age-band.js";
 import { adultSelfSignal, botAskedAge, programSignalFromText } from "./program-signal.js";
 import { detectDecline, detectDeferral } from "../pipeline/decline.js";
@@ -1733,4 +1734,147 @@ export function coursePaidContextLines(c: CourseConfig, m: CoursePaidMarker): st
     "- No ofrezcas clase de prueba, día gratis ni clases de adultos, salvo que lo pida.",
     "</curso>",
   ];
+}
+
+// ---- confirmation to the parent after the paid signal (2026-12-15) --------------------
+//
+// The site's thank-you page promises "Te escribimos por WhatsApp para
+// confirmar". recordCoursePaid (cron/course-followups.ts) queues ONE followups
+// row of kind `course_paid_confirm` per payment id (airtable_record_id
+// `pay:<id>`: UNIQUE(phone, kind, record) dedupes), due now or at 08:00 CDMX
+// when it lands in quiet hours. The 5-minute cron sends it: free-form text in
+// an open 24 h window, else the course's APPROVED UTILITY template with {{1}} =
+// the option. kv switch `course_paid_confirm` (missing = on, "0" = off). Not a
+// chasing kind: a decline marker, a hand-off and the `course_paid` stop leave
+// it alone; opt-out stops it.
+
+/** kv kill switch of the confirmation. */
+export const COURSE_PAID_CONFIRM_KEY = "course_paid_confirm";
+
+/** The followups kind. */
+export const COURSE_PAID_CONFIRM_KIND = "course_paid_confirm";
+
+/** An open window this close to its 24 h end counts as closed (the send could cross it). */
+export const COURSE_PAID_CONFIRM_WINDOW_MARGIN = 15 * 60;
+
+/** kv "the confirmation of this payment went out" (claimed before the send, released on a definite failure). */
+export function coursePaidConfirmSentKey(paymentId: string): string {
+  return `course_paid_confirm_sent:${paymentId}`;
+}
+
+/** followups.airtable_record_id of the row: one per payment id. */
+export function coursePaidConfirmToken(paymentId: string): string {
+  return `pay:${paymentId}`;
+}
+
+/** Pure. The site's $10 test payments ("PRUEBA …") never get a confirmation. */
+export function isTestCoursePayment(option: string | undefined | null): boolean {
+  return /^\s*prueba\b/i.test(option ?? "");
+}
+
+/** Pure. "{option}" + ", N niños" when 2+; null when the site sent no option. */
+export function coursePaidOptionText(input: { option?: string | null; children?: number | null }): string | null {
+  const o = cleanSiteLabel(input.option ?? "", 120);
+  if (!o) return null;
+  const n = input.children ?? 1;
+  return n > 1 ? `${o}, ${n} niños` : o;
+}
+
+const PEQUE_ONE = "tu peque la va a pasar";
+const PEQUE_MANY = "tus peques la van a pasar";
+
+/**
+ * Pure. The free-form confirmation from the configured text: {opcion} filled
+ * (no option ⇒ the ": {opcion}" clause is dropped so the sentence still reads
+ * right), and "tus peques la van a pasar" for 2+ children.
+ */
+export function coursePaidConfirmText(text: string, input: { option?: string | null; children?: number | null }): string {
+  const opt = coursePaidOptionText(input);
+  let out = opt === null ? text.replace(/:\s*\{opcion\}/g, "").replace(/\{opcion\}/g, "") : text.replace(/\{opcion\}/g, opt);
+  if ((input.children ?? 1) > 1) out = out.replace(PEQUE_ONE, PEQUE_MANY);
+  return out;
+}
+
+/** Pure. The template's {{1}}: the option text, else the course name (a template variable can't be empty). */
+export function coursePaidTemplateParam(course: { name: string }, input: { option?: string | null; children?: number | null }): string {
+  return coursePaidOptionText(input) ?? course.name;
+}
+
+/** The row's note (JSON): what the send needs, nothing personal. */
+export interface CoursePaidConfirmNote {
+  paymentId: string;
+  courseKey: string;
+  option?: string;
+  children?: number;
+}
+
+/** Pure. note JSON → payload (garbage ⇒ null). */
+export function parseCoursePaidConfirmNote(raw: string | null | undefined): CoursePaidConfirmNote | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Partial<CoursePaidConfirmNote>;
+    if (!v || typeof v.paymentId !== "string" || !v.paymentId || typeof v.courseKey !== "string") return null;
+    const out: CoursePaidConfirmNote = { paymentId: v.paymentId, courseKey: v.courseKey };
+    if (typeof v.option === "string" && v.option) out.option = v.option;
+    if (typeof v.children === "number" && Number.isInteger(v.children) && v.children > 0) out.children = v.children;
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pure. Queue a confirmation for this paid signal? `skip` reasons: `no_config`
+ * (the course has no paidConfirm), `off` (switch), `test_payment` ("PRUEBA").
+ * Otherwise due now, or 08:00 CDMX when `now` is in quiet hours (cron/quiet.ts
+ * isQuietHour — the same window every unsolicited send uses).
+ */
+export function coursePaidConfirmPlan(input: {
+  course: CourseConfig;
+  option?: string | null;
+  switchOn: boolean;
+  now: number;
+}): { act: "skip"; reason: "no_config" | "off" | "test_payment" } | { act: "queue"; dueAt: number } {
+  if (!input.course.paidConfirm?.text || !input.course.paidConfirm.template) return { act: "skip", reason: "no_config" };
+  if (!input.switchOn) return { act: "skip", reason: "off" };
+  if (isTestCoursePayment(input.option)) return { act: "skip", reason: "test_payment" };
+  return { act: "queue", dueAt: shiftOutOfQuiet(input.now) };
+}
+
+export type CoursePaidConfirmDecision =
+  | { act: "stop"; reason: "off" | "no_config" | "bad_note" | "already_sent" | "opted_out" | "test_payment" }
+  | { act: "wait"; retryAt: number }
+  | { act: "text" }
+  | { act: "template" };
+
+/**
+ * Pure. Send time of a `course_paid_confirm` row. Order: config / note / switch
+ * / test payment / opt-out / already sent ⇒ stop; quiet hours ⇒ 08:00 CDMX;
+ * then the channel: a known chat whose last inbound is inside the 24 h window
+ * (minus COURSE_PAID_CONFIRM_WINDOW_MARGIN) ⇒ free-form text; a closed window
+ * or no chat at all ⇒ the template. Nothing about declines, hand-offs, bookings
+ * or the `course_paid` marker: this answers a payment the parent just made.
+ */
+export function coursePaidConfirmDecision(input: {
+  hasConfig: boolean;
+  note: CoursePaidConfirmNote | null;
+  switchOn: boolean;
+  optedOut: boolean;
+  alreadySent: boolean;
+  contactExists: boolean;
+  lastInbound: number | null;
+  now: number;
+}): CoursePaidConfirmDecision {
+  if (!input.hasConfig) return { act: "stop", reason: "no_config" };
+  if (!input.note) return { act: "stop", reason: "bad_note" };
+  if (!input.switchOn) return { act: "stop", reason: "off" };
+  if (isTestCoursePayment(input.note.option)) return { act: "stop", reason: "test_payment" };
+  if (input.optedOut) return { act: "stop", reason: "opted_out" };
+  if (input.alreadySent) return { act: "stop", reason: "already_sent" };
+  if (isQuietHour(input.now)) return { act: "wait", retryAt: shiftOutOfQuiet(input.now) };
+  const open =
+    input.contactExists &&
+    input.lastInbound !== null &&
+    input.now - input.lastInbound < DAY - COURSE_PAID_CONFIRM_WINDOW_MARGIN;
+  return open ? { act: "text" } : { act: "template" };
 }

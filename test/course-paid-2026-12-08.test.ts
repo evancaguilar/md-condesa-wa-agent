@@ -244,8 +244,10 @@ function setup() {
     say("out_bot", text, ts);
     await withClock(ts, () => armNudges(env, PHONE));
   };
+  // Chasers only: the parent's payment confirmation (kind course_paid_confirm,
+  // test/course-paid-confirm.test.ts) is not a follow-up.
   const scheduled = () =>
-    (raw.prepare(`SELECT kind FROM followups WHERE phone = ? AND status = 'scheduled' ORDER BY due_at, id`).all(PHONE) as { kind: string }[]).map(
+    (raw.prepare(`SELECT kind FROM followups WHERE phone = ? AND status = 'scheduled' AND kind <> 'course_paid_confirm' ORDER BY due_at, id`).all(PHONE) as { kind: string }[]).map(
       (r) => r.kind,
     );
   const kv = (key: string) => (raw.prepare(`SELECT value FROM kv WHERE key = ?`).get(key) as { value: string } | undefined)?.value ?? null;
@@ -347,7 +349,7 @@ test("end to end — a second payment (another child, new paymentId) counts, and
   assert.equal(s.tasks.length, 2);
 });
 
-test("end to end — unknown phone: marker under the 521 shape + note; no contact, no conversation, nothing sent", async () => {
+test("end to end — unknown phone: marker under the 521 shape + note; no contact, no conversation, nothing sent from the route", async () => {
   const s = setup();
   const r = await recordCoursePaid(s.env, input({ phone: "55 0000 0002", paymentId: "pay-x" }), s.deps, at(9, 12));
   assert.deepEqual(r, { duplicate: false, applied: true, contact: false, cancelled: 0 });

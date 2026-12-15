@@ -771,6 +771,18 @@ export interface CourseConfig {
   templates?: Partial<Record<CourseTemplateKey, CourseTemplate>>;
   /** Button labels every course template carries (plus the opt-out quick reply). */
   templateButtons?: { reserve: string; page: string };
+  /**
+   * The WhatsApp confirmation to the parent after the site's paid signal
+   * (cron/course-followups.ts, followups kind `course_paid_confirm`; kv switch
+   * `course_paid_confirm`). Absent ⇒ no confirmation.
+   */
+  paidConfirm?: {
+    /** UTILITY template (Spanish), ONE body variable {{1}} = the option text. Used when the 24 h window is closed or there is no chat. */
+    template: string;
+    /** Free-form text (open window). Placeholder {opcion}; must contain ": {opcion}" and
+     *  "tu peque la va a pasar" (2+ children ⇒ "tus peques la van a pasar"; unit test). */
+    text: string;
+  };
 }
 
 /**

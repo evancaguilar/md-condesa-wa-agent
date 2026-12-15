@@ -362,6 +362,12 @@ export type FollowupKind =
   | "course_next_day"
   | "course_early_price"
   | "course_last_call"
+  /** The WhatsApp confirmation to the parent after the course page's paid
+   *  signal (cron/course-followups.ts processCoursePaidConfirm). One per payment:
+   *  airtable_record_id = 'pay:<paymentId>', note = JSON {paymentId, courseKey,
+   *  option?, children?}. Not a chasing kind (declines / hand-offs / the
+   *  `course_paid` stop leave it alone); kv switch `course_paid_confirm`. */
+  | "course_paid_confirm"
   /** Owner-approved template blast row (src/services/blast.ts BlastPayload in
    *  note; airtable_record_id = 'blast:<runId>' so UNIQUE(phone,kind,record)
    *  dedupes per run). Drained by src/cron/blasts.ts, NOT by runDueFollowups. */

@@ -886,6 +886,30 @@ Button (URL): **Ver mi primera clase** / **See my first class** →
 (bfc); `{{1}}` = the signed token. No footer. Bodies are generated from
 client.mjs copy — a copy change needs a new seed key + Meta re-review.
 
+## 21. curso_invierno_inscripcion_es — Utility (Curso de Invierno payment confirmation) — NOT submitted yet
+
+The parent's confirmation after the course page's paid signal when the 24 h
+window is closed or the phone never wrote to the bot
+(src/cron/course-followups.ts processCoursePaidConfirm; open window ⇒ the same
+text free-form from `courses[0].paidConfirm.text`). Name in
+`courses[0].paidConfirm.template`. Language `es`. No buttons, no footer. The
+code sends it only once Meta lists it APPROVED; until then a closed-window
+parent gets nothing and ops_log says to write by hand. **Not submitted by the
+worker** — submit by hand (WhatsApp Manager or the blast template endpoint).
+Templates can't branch, so it keeps "tu peque" for any number of children.
+
+**ES (`curso_invierno_inscripcion_es`)** — `{{1}}` = the option (+ ", N niños" when 2+; the course name when the site sent no option)
+> ¡Hola! Te escribimos de MD Condesa 🙌 Recibimos tu pago y tu inscripción al Curso de Invierno está confirmada: {{1}}.
+>
+> ¡Qué gusto que se sumen! 🥋 Nos emociona muchísimo recibirlos y estamos seguros de que tu peque la va a pasar increíble.
+>
+> Dónde: Av. México 49, 1er piso, Col. Hipódromo, frente al Parque México.
+> Qué llevar: ropa deportiva, un snack, botella de agua y chanclas para ir al baño. Se entrena descalzo.
+>
+> Muy pronto te mandamos más información por aquí. Si tienes cualquier duda, escríbenos.
+
+Sample `{{1}}`: "Curso completo 9 am – 2 pm".
+
 ---
 
 # Blast templates (bulk sends, docs/blasts.md) — Marketing

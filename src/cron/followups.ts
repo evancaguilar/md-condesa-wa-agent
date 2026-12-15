@@ -104,7 +104,7 @@ import {
 } from "../services/airtable.js";
 import { SILENT, policySkipNote, type LeadEngagement } from "./nudge-policy.js";
 import { gateStopKey, gateStopNoteText, type FollowupStopReason } from "./followup-gate.js";
-import { armCourseForPhone, processCourseFollowup, type CourseTemplateTick } from "./course-followups.js";
+import { armCourseForPhone, processCourseFollowup, processCoursePaidConfirm, type CourseTemplateTick } from "./course-followups.js";
 import { engagementByPhone } from "../db/nudge-engagement.js";
 import {
   processNudge,
@@ -900,6 +900,23 @@ async function processOne(
           );
         },
         ...(tick ? { onStop: (r: string) => countCourseStop(tick, r, f.kind) } : {}),
+      });
+      if (typeof res === "object") await rescheduleRow(env, f, res.retryAt);
+      else await markFollowup(env.DB, f.id, res);
+      return;
+    }
+
+    case "course_paid_confirm": {
+      // The parent's WhatsApp confirmation after the course page's paid signal
+      // (cron/course-followups.ts). Opt-out is the early return above; it is
+      // not a decline / hand-off / ceiling kind. Quiet hours ⇒ 08:00 (in the
+      // decision); free-form in an open window, else the APPROVED template.
+      const res = await processCoursePaidConfirm(env, f.phone, f.note, {
+        sendText,
+        sendTemplate,
+        isWindowClosed: (err) => err instanceof WindowClosedError,
+        // One Graph read per row that needs the template (a handful per course, never a batch).
+        postNote: (t, o) => deps.slack.postNote(t, o),
       });
       if (typeof res === "object") await rescheduleRow(env, f, res.retryAt);
       else await markFollowup(env.DB, f.id, res);

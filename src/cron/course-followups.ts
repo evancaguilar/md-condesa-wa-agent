@@ -21,6 +21,9 @@
 //   /api/course/paid, routes/course-paid.ts) — kv marker per phone, the
 //   phone's course steps + drip nudges cancelled, one #wa-leads line; the
 //   marker then stops every chaser (stop `course_paid`) and changes <curso>.
+//   It also queues ONE `course_paid_confirm` row per payment id (2026-12-15):
+//   processCoursePaidConfirm sends the parent's WhatsApp confirmation from the
+//   cron (free-form in an open window, else the APPROVED UTILITY template).
 
 import type { Contact, Env } from "../types.js";
 import {
@@ -38,6 +41,7 @@ import {
   kvSet,
   kvSetIfAbsent,
   recentMessages,
+  scheduleFollowup,
   scheduleOrReviveFollowup,
 } from "../db/queries.js";
 import {
@@ -68,6 +72,16 @@ import {
   coursePaymentKvKey,
   mergeCoursePaidMarker,
   parseCoursePaidMarker,
+  COURSE_PAID_CONFIRM_KEY,
+  COURSE_PAID_CONFIRM_KIND,
+  coursePaidConfirmDecision,
+  coursePaidConfirmPlan,
+  coursePaidConfirmSentKey,
+  coursePaidConfirmText,
+  coursePaidConfirmToken,
+  coursePaidTemplateParam,
+  parseCoursePaidConfirmNote,
+  type CoursePaidConfirmNote,
   type CourseKind,
   type CoursePaidInput,
   type CoursePaidMarker,
@@ -607,8 +621,11 @@ export const COURSE_PAID_CANCEL_KINDS: readonly string[] = [...COURSE_KINDS, ...
  * steps and drip nudges of the phone cancelled, ONE #wa-leads note. The phone
  * is matched to an existing chat (exact shapes, then last 10 digits); an
  * unknown phone still gets the marker (under its normalized 521 shape) and the
- * note; no contact or conversation is created and nothing is sent to the
- * parent. contacts.status is NOT changed (the course lives in its own Airtable
+ * note; no contact or conversation is created. Nothing is sent to the parent
+ * HERE: a `course_paid_confirm` row is queued (switch `course_paid_confirm`,
+ * never for a "PRUEBA" payment) and the cron sends it (processCoursePaidConfirm);
+ * a failure to queue is logged and never fails the route.
+ * contacts.status is NOT changed (the course lives in its own Airtable
  * table; "student" would start the regular-student flows).
  * Throws only when the marker could not be stored — the claim is released
  * first, so the site's retry runs the whole thing again.
@@ -641,6 +658,10 @@ export async function recordCoursePaid(
   // Interest level «pago» (its own kv switch `lead_interest`): a fact about the
   // lead, stored whatever the follow-up switch below says.
   if (contact && deps.markPaid) await deps.markPaid(phone, course).catch(() => undefined);
+
+  // The parent's WhatsApp confirmation (its own switch, independent of
+  // `course_paid_signal`): queued, never sent from the route.
+  await queueCoursePaidConfirm(env, phone, course, input, deps, now);
 
   if (!(await coursePaidSignalOn(env))) {
     return { duplicate: false, applied: false, contact, cancelled: 0 };
@@ -682,4 +703,190 @@ export async function recordCoursePaid(
     console.warn(`[course] paid: Slack note failed: ${String(err)}`);
   }
   return { duplicate: false, applied: true, contact, cancelled };
+}
+
+// ---- the parent's confirmation (2026-12-15) -------------------------------------------
+
+/** kv `course_paid_confirm` (missing = on, "0" = off). A failed read counts as on. */
+export async function coursePaidConfirmOn(env: Env): Promise<boolean> {
+  try {
+    return ((await kvGet(env.DB, COURSE_PAID_CONFIRM_KEY)) ?? "").trim() !== "0";
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Queue the confirmation row of one payment (due now, or 08:00 CDMX in quiet
+ * hours). INSERT OR IGNORE on (phone, kind, `pay:<id>`): one row per payment.
+ * Never throws — a failure is one ops_log note (the payment itself is stored).
+ */
+async function queueCoursePaidConfirm(
+  env: Env,
+  phone: string,
+  course: CourseConfig,
+  input: CoursePaidInput,
+  deps: CoursePaidDeps,
+  now: number,
+): Promise<void> {
+  try {
+    const plan = coursePaidConfirmPlan({
+      course,
+      ...(input.option !== undefined ? { option: input.option } : {}),
+      switchOn: await coursePaidConfirmOn(env),
+      now,
+    });
+    if (plan.act === "skip") return;
+    const note: CoursePaidConfirmNote = {
+      paymentId: input.paymentId,
+      courseKey: course.key,
+      ...(input.option !== undefined ? { option: input.option } : {}),
+      ...(input.children !== undefined ? { children: input.children } : {}),
+    };
+    await scheduleFollowup(env.DB, {
+      phone,
+      kind: COURSE_PAID_CONFIRM_KIND,
+      dueAt: plan.dueAt,
+      airtableRecordId: coursePaidConfirmToken(input.paymentId),
+      note: JSON.stringify(note),
+    });
+  } catch (err) {
+    console.warn(`[course] paid: confirmation not queued for …${phone.slice(-4)}: ${String(err)}`);
+    await deps
+      .postNote(`⚠️ ${course.name}: no se pudo programar la confirmación por WhatsApp para …${phone.slice(-4)} (pago registrado). Escríbele a mano.`, {
+        kind: "course_paid",
+        level: "warn",
+        meta: { course: course.key, phoneTail: phone.slice(-4), error: String(err).slice(0, 200) },
+      })
+      .catch(() => undefined);
+  }
+}
+
+export interface CoursePaidConfirmDeps {
+  /** wa.sendText (records an `out_bot` row; throws WindowClosedError / OptedOutError). */
+  sendText: (env: Env, phone: string, body: string, opts?: { metaExtra?: Record<string, unknown> }) => Promise<string>;
+  /** wa.sendTemplate (records `[template:<name>]` + the body params). */
+  sendTemplate: (env: Env, phone: string, name: string, lang: string, components?: unknown[]) => Promise<string>;
+  isWindowClosed: (err: unknown) => boolean;
+  /** The WABA template catalog (default: one Graph read). */
+  templateCatalog?: (env: Env) => Promise<TemplateCatalog>;
+  /** ops_log record (never throws). */
+  postNote: (text: string, opts?: { kind?: string; level?: "info" | "warn"; meta?: Record<string, unknown> }) => Promise<void>;
+  /** CourseConfig lookup (tests). Default: CLIENT.courses. */
+  course?: (key: string) => CourseConfig | null;
+}
+
+export type CoursePaidConfirmOutcome = "sent" | "cancelled" | "skipped_optout" | { outcome: "deferred"; retryAt: number };
+
+/**
+ * Send time of a `course_paid_confirm` row (cron/followups.ts processOne). The
+ * pure decision is services/course.ts coursePaidConfirmDecision. The kv claim
+ * `course_paid_confirm_sent:<paymentId>` is taken BEFORE the send and released
+ * on a definite failure, so a retry after a partial failure never sends twice.
+ * A template Meta has not approved (or an unreadable catalog) closes the row
+ * softly with one ops_log note — never a throw.
+ */
+export async function processCoursePaidConfirm(
+  env: Env,
+  phone: string,
+  rawNote: string | null,
+  deps: CoursePaidConfirmDeps,
+  now: number = nowSec(),
+): Promise<CoursePaidConfirmOutcome> {
+  const note = parseCoursePaidConfirmNote(rawNote);
+  const course = note ? (deps.course ?? courseByKey)(note.courseKey) : null;
+  const cfg = course?.paidConfirm ?? null;
+  const contact = await getContact(env.DB, phone);
+  const sentKey = note ? coursePaidConfirmSentKey(note.paymentId) : "";
+  let alreadySent = false;
+  if (note) {
+    try {
+      alreadySent = (await kvGet(env.DB, sentKey)) !== null;
+    } catch {
+      // Unreadable: the atomic claim below still refuses a second send.
+      alreadySent = false;
+    }
+  }
+  const v = coursePaidConfirmDecision({
+    hasConfig: !!cfg || !note,
+    note,
+    switchOn: await coursePaidConfirmOn(env),
+    optedOut: contact?.status === "opted_out",
+    alreadySent,
+    contactExists: !!contact,
+    lastInbound: contact?.last_inbound_at ?? null,
+    now,
+  });
+  if (v.act === "wait") return { outcome: "deferred", retryAt: v.retryAt };
+  if (v.act === "stop") return v.reason === "opted_out" ? "skipped_optout" : "cancelled";
+  // v.act is text | template: note, course and cfg are known here.
+  const n = note!;
+  const c = course!;
+  const conf = cfg!;
+  const tail = phone.slice(-4);
+  if (!(await kvSetIfAbsent(env.DB, sentKey, String(now)))) return "cancelled";
+  const release = () => kvDelete(env.DB, sentKey).catch(() => undefined);
+  const meta = { coursePaidConfirm: c.key, paymentId: n.paymentId };
+  // A send that threw. Meta refused it for sure ("WA send failed …", from
+  // wa.post) ⇒ nothing reached the parent: release the claim and throw (the
+  // cron retries). Anything else (a network error, the outbound row write after
+  // Meta accepted) may have landed ⇒ keep the claim, close the row, one note.
+  const failed = async (err: unknown): Promise<CoursePaidConfirmOutcome> => {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (err instanceof Error && err.name === "OptedOutError") {
+      await release();
+      return "skipped_optout";
+    }
+    if (/^WA send failed/.test(msg)) {
+      await release();
+      throw err;
+    }
+    await deps
+      .postNote(`⚠️ ${c.name}: la confirmación de pago a …${tail} pudo no salir (${msg.slice(0, 160)}). Revisa el chat; no se reintenta para no duplicarla.`, {
+        kind: "course_paid",
+        level: "warn",
+        meta: { course: c.key, phoneTail: tail },
+      })
+      .catch(() => undefined);
+    return "cancelled";
+  };
+
+  if (v.act === "text") {
+    try {
+      await deps.sendText(env, phone, coursePaidConfirmText(conf.text, n), { metaExtra: meta });
+      return "sent";
+    } catch (err) {
+      if (!deps.isWindowClosed(err)) return failed(err);
+      // Closed after all (the margin missed it): the template path below.
+    }
+  }
+
+  let catalog: TemplateCatalog;
+  try {
+    catalog = await (deps.templateCatalog ?? ((e: Env) => fetchTemplateCatalog(e)))(env);
+  } catch (err) {
+    catalog = { ok: false, wabaId: null, templates: [], error: String(err) };
+  }
+  const status = catalog.ok ? (findTemplate(catalog.templates, conf.template, "es")?.status ?? null) : null;
+  const softStop = async (why: string): Promise<CoursePaidConfirmOutcome> => {
+    await release();
+    await deps
+      .postNote(
+        `⚠️ ${c.name}: la confirmación de pago a …${tail} NO salió (${why}). Escríbele a mano por WhatsApp.`,
+        { kind: "course_paid", level: "warn", meta: { course: c.key, phoneTail: tail, template: conf.template, reason: why } },
+      )
+      .catch(() => undefined);
+    return "cancelled";
+  };
+  if (!catalog.ok) return softStop(`ventana cerrada y no se pudo leer el catálogo de plantillas: ${catalog.error ?? "?"}`);
+  if (status !== "APPROVED") return softStop(`ventana cerrada y la plantilla ${conf.template} no está aprobada por Meta (${status ?? "no existe"})`);
+  const components = [{ type: "body", parameters: [{ type: "text", text: coursePaidTemplateParam(c, n) }] }];
+  try {
+    await deps.sendTemplate(env, phone, conf.template, "es", components);
+    return "sent";
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (isTemplateMissingError(msg)) return softStop(`Meta no reconoce la plantilla ${conf.template}`);
+    return failed(err);
+  }
 }
