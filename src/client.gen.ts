@@ -280,6 +280,7 @@ export const CLIENT: ClientConfig = {
       "siblingPct": 10,
       "msiMonths": 3,
       "payOnline": true,
+      "firstDayGuarantee": true,
       "minAgeMonths": 36,
       "groups": [
         {

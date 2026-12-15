@@ -84,10 +84,10 @@ import {
   type NudgePolicy,
 } from "./nudge-policy.js";
 import { engagementByPhone } from "../db/nudge-engagement.js";
-import { isDeclined } from "../services/decline-stop.js";
+import { getDeclineMarker, isDeclined } from "../services/decline-stop.js";
 import { chatStop, type ChatStop } from "../pipeline/handoff.js";
 import { getHandoffMarker } from "../services/handoff-hold.js";
-import { COURSE_KINDS } from "../services/course.js";
+import { COURSE_KINDS, courseSoftDecline } from "../services/course.js";
 import {
   armCourseFollowups,
   courseFollowupsOn,
@@ -939,31 +939,39 @@ async function canArm(env: Env, contact: Contact): Promise<boolean> {
 }
 
 /**
- * The drip may not arm because the lead has a trial booked (or had one). For a
- * course-campaign lead with the free day live (config + kv `course_free_day`)
- * the course's DATED steps (early price, last call) are armed anyway; the
- * chat-timed ones are not (courseFollowupPlan `booked`). Same contact-state
- * rules as canArm otherwise. Any failure arms nothing (logged).
+ * The drip may not arm because the lead has a trial booked (or had one), or a
+ * declined stop. For a course-campaign lead:
+ *  - booked, with the free day live (config + kv `course_free_day`): the
+ *    course's DATED steps (early price, last call) are armed anyway; the
+ *    chat-timed ones are not (courseFollowupPlan `booked`);
+ *  - declined by the brain on a message that is really a soft deferral ("lo
+ *    consulto con mi esposo"; services/course.ts courseSoftDecline,
+ *    2026-12-15): the course steps are armed as for a soft deferral (delayed,
+ *    not dropped). Any other decline arms nothing.
+ * Same contact-state rules as canArm otherwise. Any failure arms nothing (logged).
  */
-async function armCourseForBookedLead(env: Env, phone: string, contact: Contact): Promise<void> {
+async function armCourseForBlockedLead(env: Env, phone: string, contact: Contact): Promise<void> {
   try {
     if (!CLIENT.features.nudges || contact.status !== "lead") return;
     const now = nowSec();
     if (contact.human_override_until && contact.human_override_until > now) return;
+    const marker = await getDeclineMarker(env.DB, contact.phone);
+    const softDecline = courseSoftDecline(marker) ? marker : null;
+    if (marker && !softDecline) return;
     const booked =
       (await hasScheduledFollowupOfKind(env.DB, contact.phone, BOOKING_KINDS)) || (await bookedBefore(env, contact.phone));
-    if (!booked || (await isDeclined(env.DB, contact.phone))) return;
-    if (!(await freeDayKeepsCourseSteps(env, contact, now))) return;
+    if (!booked && !softDecline) return;
+    if (booked && !(await freeDayKeepsCourseSteps(env, contact, now))) return;
     const recent = await recentMessages(env.DB, phone, 30, now - 7 * DAY);
     const convo: ConvoMessage[] = recent.map((m) => ({ direction: m.direction, body: m.body, ts: m.ts }));
     const stop = chatStop({ marker: await getHandoffMarker(env.DB, phone), recent: convo, now });
     if (stop?.level === "hard") return;
-    const track = await courseTrackFor(env, contact, convo, now, { freeDayUsed: true });
-    if (!track?.freeDayOn) return;
+    const track = await courseTrackFor(env, contact, convo, now, booked ? { freeDayUsed: true } : {});
+    if (!track || (booked && !track.freeDayOn)) return;
     const facts = withLeadDeferral(withChatStop(conversationFacts(convo, now), stop), convo);
-    await armCourseFollowups(env, phone, contact, track, facts, now, { booked: true });
+    await armCourseFollowups(env, phone, contact, track, facts, now, { ...(booked ? { booked: true } : {}), convo, softDecline });
   } catch (err) {
-    console.warn(`[nudges] course arm for a booked lead failed for ${phone}: ${String(err)}`);
+    console.warn(`[nudges] course arm for a booked / soft-declined lead failed for ${phone}: ${String(err)}`);
   }
 }
 
@@ -985,9 +993,10 @@ export async function armNudges(env: Env, phone: string): Promise<void> {
   await cancelFollowupsByKinds(env.DB, phone, [...ALL_NUDGE_KINDS, ...COURSE_KINDS]);
 
   if (!(await canArm(env, contact))) {
-    // A course lead whose free day is booked (or taken): the drip stays off,
-    // but the course's dated steps keep going (services/course.ts).
-    await armCourseForBookedLead(env, phone, contact);
+    // A course lead whose free day is booked (or taken), or whose "decline"
+    // was a soft deferral: the drip stays off, the course steps keep going
+    // (services/course.ts).
+    await armCourseForBlockedLead(env, phone, contact);
     return;
   }
 
@@ -1022,7 +1031,7 @@ export async function armNudges(env: Env, phone: string): Promise<void> {
   try {
     const course = await courseTrackFor(env, contact, convo, now);
     if (course) {
-      await armCourseFollowups(env, phone, contact, course, withLeadDeferral(withChatStop(facts, stop), convo), now);
+      await armCourseFollowups(env, phone, contact, course, withLeadDeferral(withChatStop(facts, stop), convo), now, { convo });
       return;
     }
   } catch (err) {

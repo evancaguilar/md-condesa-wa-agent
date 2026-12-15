@@ -51,6 +51,8 @@ import {
   COURSE_TEMPLATES_PER_DAY,
   courseClosedWindowVerdict,
   courseFollowupPlan,
+  courseSoftDecline,
+  courseSoftDeferral,
   courseSendDecision,
   courseTemplateChoice,
   courseTemplateDayKey,
@@ -78,6 +80,9 @@ import { fetchTemplateCatalog, findTemplate, type TemplateCatalog } from "../ser
 import { isTemplateMissingError } from "../services/template-params.js";
 import { chatStop } from "../pipeline/handoff.js";
 import { getHandoffMarker } from "../services/handoff-hold.js";
+import { getDeclineMarker } from "../services/decline-stop.js";
+import { bookingRecordedKey, parseBookingRecordedMarker } from "../services/booking-core.js";
+import type { DeclineMarker } from "../pipeline/decline.js";
 import { conversationFacts, type ConvoFacts, type ConvoMessage } from "./nudge-context.js";
 import {
   botDeferredContact,
@@ -92,7 +97,7 @@ import { hasBuyIntent } from "./nudge-signals.js";
 import { greetingName } from "./display-name.js";
 import { ALL_NUDGE_KINDS, parseQualification } from "./nudge-copy.js";
 import { shiftOutOfQuiet } from "./quiet.js";
-import { DAY } from "./time.js";
+import { cdmxIso, DAY } from "./time.js";
 
 const HOUR = 3600;
 
@@ -234,6 +239,46 @@ export function courseToken(track: CourseTrack): string {
   return `course:${track.course.key}`;
 }
 
+/** A course lead's deferral as the course steps read it (2026-12-15). */
+export interface CourseDeferral {
+  /** Deferred to a later date ("en enero", "la próxima semana") that has not come yet: the old stop. */
+  dated: boolean;
+  /** The latest SOFT deferral (no date): it delays the steps (services/course.ts COURSE_DEFERRAL_HOLD_SECONDS). */
+  softTs: number | null;
+}
+
+/**
+ * Pure. Dated wins (unchanged behaviour). Otherwise the latest soft deferral
+ * among: the drip's facts (last burst, standing "yo confirmo", the schedule
+ * soft stop), the course-only phrasings of the last burst ("mañana los
+ * contacto", "lo consulto con mi esposo") and a brain decline that was really
+ * a soft deferral (services/course.ts courseSoftDecline).
+ */
+export function courseDeferralOf(
+  facts: ConvoFacts,
+  convo: readonly ConvoMessage[] | undefined,
+  now: number,
+  softDecline: DeclineMarker | null | undefined,
+): CourseDeferral {
+  if (facts.deferUntil !== null && facts.deferUntil > now) return { dated: true, softTs: null };
+  const ts = [facts.softDeferral?.ts, convo ? courseSoftDeferral(convo)?.ts : undefined, softDecline && courseSoftDecline(softDecline) ? softDecline.ts : undefined]
+    .filter((t): t is number => typeof t === "number" && Number.isFinite(t));
+  return { dated: false, softTs: ts.length ? Math.max(...ts) : null };
+}
+
+/**
+ * Pure. The free class is booked and its time is still ahead: the scheduled
+ * booking reminders (FollowupState.bookingLive), or the chat booking marker
+ * (kv `booking_recorded:<phone>`) whose recorded slot has not started.
+ */
+export function freeClassAhead(bookingLive: boolean, markerRaw: string | null, now: number): boolean {
+  if (bookingLive) return true;
+  const m = parseBookingRecordedMarker(markerRaw);
+  if (!m?.trialDate || !m.trialTime) return false;
+  const at = Math.floor(Date.parse(cdmxIso(m.trialDate, m.trialTime)) / 1000);
+  return Number.isFinite(at) && at > now;
+}
+
 /**
  * (Re)arm the course follow-ups for a lead on the course track: clears the
  * pending ones, then schedules what courseFollowupPlan says (never a step
@@ -247,8 +292,10 @@ export async function armCourseFollowups(
   track: CourseTrack,
   facts: ConvoFacts,
   now: number,
-  /** A free day is booked: only the dated steps are armed (courseFollowupPlan `booked`). */
-  opts: { booked?: boolean } = {},
+  /** booked: a free day is booked, only the dated steps are armed (courseFollowupPlan `booked`).
+   *  convo: the chat (course-only soft-deferral phrasings). softDecline: the lead's declined
+   *  marker when it is really a soft deferral (courseSoftDecline). */
+  opts: { booked?: boolean; convo?: readonly ConvoMessage[]; softDecline?: DeclineMarker | null } = {},
 ): Promise<void> {
   await cancelFollowupsByKinds(env.DB, phone, COURSE_KINDS);
   let sent: string[];
@@ -258,12 +305,13 @@ export async function armCourseFollowups(
     console.warn(`[course] sent-history read failed for ${phone}: ${String(err)}`);
     return;
   }
-  const deferred = !!facts.softDeferral || (facts.deferUntil !== null && facts.deferUntil > now);
+  const deferral = courseDeferralOf(facts, opts.convo, now, opts.softDecline);
   const rows = courseFollowupPlan({
     course: track.course,
     lastInbound: contact.last_inbound_at ?? now,
     now,
-    deferred,
+    deferred: deferral.dated,
+    softDeferralTs: deferral.softTs,
     sent,
     phone,
     paid: !!track.paid,
@@ -305,7 +353,7 @@ export async function armCourseForPhone(env: Env, phone: string): Promise<void> 
     const chat = chatStop({ marker: await getHandoffMarker(env.DB, phone), recent: convo, now });
     if (chat?.level === "hard") return;
     const facts = withLeadDeferral(withChatStop(conversationFacts(convo, now), chat), convo);
-    await armCourseFollowups(env, phone, contact, track, facts, now);
+    await armCourseFollowups(env, phone, contact, track, facts, now, { convo });
   } catch (err) {
     console.warn(`[course] re-arm after course_lead stop failed for ${phone}: ${String(err)}`);
   }
@@ -361,10 +409,16 @@ export async function processCourseFollowup(
   // Contact state: opted out, not a lead, human override, declined, visitor,
   // a booking live / attended / booked before. With the course's free day live
   // (config + switch `course_free_day`) a booking does not stop the course:
-  // the dated steps still go; the chat-timed ones stop while the class is
-  // ahead (courseSendDecision `free_day_booked`).
+  // while the class is ahead every course step closes (courseSendDecision
+  // `free_day_booked`, 2026-12-15: the dated ones too); after it, the dated
+  // steps still go.
   const state = await deps.loadState(env, contact, now);
-  const early = gateState(state);
+  // A brain decline on a message that is really a soft deferral ("lo consulto
+  // con mi esposo"): for the course steps it delays, it does not stop
+  // (services/course.ts courseSoftDecline). Every other decline still stops.
+  const declineMarker = state.declined ? await getDeclineMarker(env.DB, phone) : null;
+  const softDecline = courseSoftDecline(declineMarker) ? declineMarker : null;
+  const early = gateState(softDecline ? { ...state, declined: false } : state);
   const bookingStop = early !== null && BOOKING_STOP_REASONS.has(early.reason);
   if (early && !(bookingStop && contact && (await freeDayKeepsCourseSteps(env, contact, now)))) {
     deps.onStop?.(early.reason);
@@ -391,8 +445,19 @@ export async function processCourseFollowup(
     return "cancelled";
   }
   const facts = withLeadDeferral(withChatStop(conversationFacts(convo, now), chat), convo);
-  const deferred = !!facts.softDeferral || (facts.deferUntil !== null && facts.deferUntil > now);
+  const deferral = courseDeferralOf(facts, convo, now, softDecline);
   const freeDayUsed = state.bookingLive || state.attended || state.bookedBefore;
+  // The free class still ahead (2026-12-15): no course step until it happened.
+  // One kv PK read (the reminder rows above miss a chat booking whose day_before already went).
+  let markerRaw: string | null = null;
+  if (!state.bookingLive) {
+    try {
+      markerRaw = await kvGet(env.DB, bookingRecordedKey(phone));
+    } catch {
+      markerRaw = null;
+    }
+  }
+  const classAhead = freeClassAhead(state.bookingLive, markerRaw, now);
   const track = contact ? await courseTrackFor(env, contact, convo, now, { freeDayUsed }) : null;
   const q = parseQualification(contact);
   const name = greetingName(q.name) || greetingName(contact?.name);
@@ -402,10 +467,11 @@ export async function processCourseFollowup(
     name,
     recent: convo,
     now,
-    deferred,
+    deferred: deferral.dated,
+    softDeferralTs: deferral.softTs,
     lastCourseSendTs: await lastCourseSendTs(env, phone),
     lastInbound: contact?.last_inbound_at ?? null,
-    bookingLive: state.bookingLive,
+    bookingLive: classAhead,
   });
   if (v.act === "wait") return { outcome: "deferred", retryAt: shiftOutOfQuiet(v.retryAt) };
   if (v.act === "stop") {

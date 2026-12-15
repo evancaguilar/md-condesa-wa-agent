@@ -56,6 +56,8 @@ import type { Contact } from "../types.js";
 import { cdmxDateStr, cdmxParts, cdmxToEpoch, DAY } from "../cron/time.js";
 import { childAgeMonthsFromText } from "./age-band.js";
 import { adultSelfSignal, botAskedAge, programSignalFromText } from "./program-signal.js";
+import { detectDecline, detectDeferral } from "../pipeline/decline.js";
+import { normalizeText } from "../pipeline/campaigns.js";
 
 const HOUR = 3600;
 
@@ -93,6 +95,8 @@ export const COURSE_SPREAD_MINUTES = 5 * 60;
 export const COURSE_LAST_CALL_DAYS_BEFORE = 3;
 /** A lead who wrote this recently is in a live chat: the reminder waits. */
 export const COURSE_LIVE_CHAT_SECONDS = 2 * HOUR;
+/** A soft deferral ("lo consulto con mi esposo", "mañana te aviso") holds the next course step this long (2026-12-15). */
+export const COURSE_DEFERRAL_HOLD_SECONDS = 20 * HOUR;
 
 /** Per-lead caps: every kind at most once (UNIQUE token) and at most this many as templates. */
 export const COURSE_MAX_FOLLOWUPS_PER_LEAD = COURSE_KINDS.length;
@@ -706,6 +710,26 @@ export function courseNextDayDue(lastInbound: number, now: number): number {
 }
 
 /**
+ * Pure. The earliest moment the next course step may go after a soft deferral
+ * at `deferralTs`: COURSE_DEFERRAL_HOLD_SECONDS later, moved out of the night
+ * (before 08:00 → 08:00 that day; from 21:00 → 08:00 the next day).
+ */
+export function courseSoftHoldUntil(deferralTs: number): number {
+  const t = deferralTs + COURSE_DEFERRAL_HOLD_SECONDS;
+  const p = cdmxParts(t);
+  const min = p.hour * 60 + p.minute;
+  if (min < 8 * 60) return cdmxToEpoch(p.year, p.month, p.day, 8, 0, 0);
+  if (min >= 21 * 60) return cdmxToEpoch(p.year, p.month, p.day, 8, 0, 0) + DAY;
+  return t;
+}
+
+/** Pure. 20:30 CDMX on the day of `now`: a dated step held by a soft deferral never waits past it. */
+function courseDayLatest(now: number): number {
+  const p = cdmxParts(now);
+  return cdmxToEpoch(p.year, p.month, p.day, 20, 30, 0);
+}
+
+/**
  * Pure. When the early-price reminder goes: 11:00 CDMX + the phone's offset on
  * the eve of the deadline; once that is past, the same slot on the deadline
  * day; null after that (or when the course has no early price).
@@ -742,15 +766,21 @@ export interface CourseRow {
  *  - the day after, unless it would land within COURSE_MIN_GAP_SECONDS of a
  *    dated one (the dated one asks for the same thing and carries the date);
  *  - the early-price reminder and the last call on their dates.
- * A deferral ("lo pienso y te aviso") drops the two chat-timed ones; nothing
- * is armed past the course's last day.
+ * A dated deferral ("en enero", "después de las fiestas") drops the two
+ * chat-timed ones. A soft one ("lo pienso y te aviso", "lo consulto con mi
+ * esposo", "mañana te confirmo"; 2026-12-15) DELAYS instead: no same-day
+ * step, the day-after one no sooner than COURSE_DEFERRAL_HOLD_SECONDS after
+ * the deferral (courseSoftHoldUntil). Nothing is armed past the course's last day.
  */
 export function courseFollowupPlan(input: {
   course: CourseConfig;
   lastInbound: number;
   now: number;
-  /** The lead deferred ("lo pienso y te aviso", "la próxima semana"). */
+  /** The lead deferred to a later date ("la próxima semana", "en enero"), or any
+   *  deferral when `softDeferralTs` is not given (the pre-2026-12-15 callers). */
   deferred: boolean;
+  /** A SOFT deferral (no date) at this time: delays the chat-timed steps instead of dropping them. */
+  softDeferralTs?: number | null;
   /** Course kinds already sent to this lead. */
   sent: readonly string[];
   /** The lead's phone (the per-phone offset of the dated rows). */
@@ -768,18 +798,99 @@ export function courseFollowupPlan(input: {
   const early = has("course_early_price") ? null : courseEarlyReminderDue(course, now, input.phone);
   const last = has("course_last_call") ? null : courseLastCallDue(course, now, input.phone);
   const chatTimed = !input.deferred && !input.booked;
-  if (chatTimed && !has("course_same_day")) {
+  const soft = input.softDeferralTs ?? null;
+  if (chatTimed && soft === null && !has("course_same_day")) {
     const due = courseSameDayDue(input.lastInbound, now);
     if (due !== null && due <= end) rows.push({ kind: "course_same_day", dueAt: due });
   }
   if (chatTimed && !has("course_next_day")) {
-    const due = courseNextDayDue(input.lastInbound, now);
+    const next = courseNextDayDue(input.lastInbound, now);
+    const due = soft === null ? next : Math.max(next, courseSoftHoldUntil(soft));
     const clash = [early, last].some((d) => d !== null && Math.abs(d - due) < COURSE_MIN_GAP_SECONDS);
     if (due <= end && !clash) rows.push({ kind: "course_next_day", dueAt: due });
   }
   if (early !== null) rows.push({ kind: "course_early_price", dueAt: early });
   if (last !== null) rows.push({ kind: "course_last_call", dueAt: last });
   return rows.sort((a, b) => a.dueAt - b.dueAt);
+}
+
+// ---- soft deferral, course only (2026-12-15) ----------------------------------------
+//
+// "Lo voy a consultar con mi esposo", "sí me encantaría, mañana los contacto",
+// "te confirmo": the parent is not saying no. For a course lead that DELAYS
+// the next step (courseFollowupPlan / courseSendDecision `softDeferralTs`);
+// the adult free-trial drip keeps its own rules (pipeline/decline.ts
+// detectDeferral, unchanged). These extra phrasings are read only here.
+
+const SOFT_TIME = "(?:manana|al rato|mas tarde|en la noche|en la tarde|hoy en la noche|en un rato|despues|luego|pronto|el fin de semana|en estos dias|en la semana)";
+const SOFT_COURTESY = "(?:si|ok|okey|va|sale|claro|perfecto|gracias|muchas gracias|muy bien|de acuerdo|bueno|vale|super|genial|excelente|me encantaria|me interesa|nos interesa|me gusta)";
+const SOFT_VERB = "(?:aviso|avisamos|confirmo|confirmamos|contacto|contactamos|escribo|escribimos|marco|busco|buscamos|comento|comentamos|digo|decimos)";
+const SOFT_PARTNER = "(?:esposo|esposa|pareja|marido|mujer|papa|mama|novio|novia|familia)";
+const COURSE_SOFT_DEFERRAL_RES: RegExp[] = [
+  // "mañana los contacto", "te confirmo", "sí, mañana te aviso", "les escribo al rato"
+  new RegExp(`^(?:${SOFT_COURTESY} )*(?:${SOFT_TIME} )?(?:yo |nosotros )?(?:te|les|le|los|las) ${SOFT_VERB}(?: ${SOFT_TIME})?$`),
+  // "lo voy a consultar con mi esposo", "tengo que platicarlo con mi pareja", "le pregunto a mi esposo"
+  new RegExp(
+    `\\b(?:consulto|consultar|consultarlo|consultarla|platico|platicar|platicarlo|comento|comentar|comentarlo|hablo|hablar|hablarlo|pregunto|preguntar|preguntarle|checo|checar|checarlo|reviso|revisar|revisarlo|pienso|pensar|pensarlo|veo|ver|verlo) (?:con|a) (?:mi|el|la|su) ${SOFT_PARTNER}\\b`,
+  ),
+];
+
+/** Non-question clauses of a message (split on sentence punctuation and commas). */
+function statementClausesOf(body: string): string[] {
+  return body
+    .split(/[.!;\n…,]+/)
+    .map((c) => c.trim())
+    .filter((c) => c && !/[?¿]/.test(c));
+}
+
+/**
+ * Pure. A soft deferral as the course reads it: pipeline/decline.ts
+ * detectDeferral, or one of the course-only phrasings above. Never a decline
+ * ("no me interesa", "está caro") — those keep their stop.
+ */
+export function courseSoftDeferralText(body: string | null | undefined): boolean {
+  const b = body ?? "";
+  if (!b.trim() || detectDecline(b)) return false;
+  if (detectDeferral(b)) return true;
+  return statementClausesOf(b).some((c) => {
+    const n = normalizeText(c);
+    return n !== "" && COURSE_SOFT_DEFERRAL_RES.some((re) => re.test(n));
+  });
+}
+
+/**
+ * Pure. The lead's soft deferral in their LAST burst (the inbound messages
+ * after the outbound that precedes their newest message — our reply to it may
+ * already be stored), course phrasings included, or null.
+ */
+export function courseSoftDeferral(recent: readonly CourseMessage[]): { ts: number; text: string } | null {
+  const sorted = [...recent].sort((a, b) => a.ts - b.ts);
+  let end = -1;
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    if (sorted[i]!.direction === "in") {
+      end = i;
+      break;
+    }
+  }
+  let out: { ts: number; text: string } | null = null;
+  for (let i = end; i >= 0 && sorted[i]!.direction === "in"; i--) {
+    const m = sorted[i]!;
+    if (!out && courseSoftDeferralText(m.body)) out = { ts: m.ts, text: (m.body ?? "").slice(0, 160) };
+  }
+  return out;
+}
+
+/**
+ * Pure. A declined stop (pipeline/decline.ts marker) that, for the COURSE
+ * follow-ups only, is really a soft deferral: set by the brain's
+ * `lead_declined` on a message that is a soft deferral and states no decline
+ * or objection. Course steps then treat it as a soft deferral at the marker's
+ * time (delay, not stop). Every other source (not interested, objection,
+ * promise, complaint, autoresponder) stays a stop.
+ */
+export function courseSoftDecline(marker: { source: string; ts: number; text?: string } | null | undefined): boolean {
+  if (!marker || marker.source !== "brain" || !marker.text) return false;
+  return courseSoftDeferralText(marker.text);
 }
 
 // ---- send-time decision ---------------------------------------------------------
@@ -798,7 +909,9 @@ export type CourseStopReason =
   /** A free day is booked and still ahead: the chat-timed steps wait it out (the booking reminders speak). */
   | "free_day_booked"
   /** Trial first: we already offered the free day in this chat (never two near-identical invitations). */
-  | "free_day_offered";
+  | "free_day_offered"
+  /** A soft deferral and a same-day step (it would land within COURSE_DEFERRAL_HOLD_SECONDS). */
+  | "soft_deferred";
 
 export type CourseSendVerdict =
   | { act: "send"; text: string }
@@ -847,12 +960,15 @@ export function courseSendDecision(input: {
   name: string;
   recent: readonly CourseMessage[];
   now: number;
-  /** The lead deferred (soft or dated) since our last offer. */
+  /** The lead deferred to a later date since our last offer (or any deferral when
+   *  `softDeferralTs` is not given: the pre-2026-12-15 behaviour). */
   deferred: boolean;
+  /** A SOFT deferral (no date; 2026-12-15) at this time: it delays, it does not stop. */
+  softDeferralTs?: number | null;
   /** When the last other course follow-up was sent, if one was. */
   lastCourseSendTs: number | null;
   lastInbound: number | null;
-  /** A trial booking is still ahead (FollowupState.bookingLive). */
+  /** A free-class booking whose class time is still ahead (cron/course-followups.ts classAhead). */
   bookingLive?: boolean;
 }): CourseSendVerdict {
   const { track, now } = input;
@@ -860,10 +976,22 @@ export function courseSendDecision(input: {
   if (track.paid) return { act: "stop", reason: "paid" };
   const tooSoon = input.lastCourseSendTs !== null && now - input.lastCourseSendTs < COURSE_MIN_GAP_SECONDS;
   const liveChat = input.lastInbound !== null && now - input.lastInbound < COURSE_LIVE_CHAT_SECONDS;
-  // A free day on the calendar: the booking reminders / anti-no-show sequence
-  // speak; the chat-timed course steps stop (the dated ones still go).
-  if (input.bookingLive && (input.kind === "course_same_day" || input.kind === "course_next_day")) {
-    return { act: "stop", reason: "free_day_booked" };
+  // A free class on the calendar and still ahead: the booking reminders /
+  // anti-no-show sequence speak; no course step asks the family to reserve
+  // before they came (2026-12-15: the dated ones too). After the class the
+  // post-class messages take over (coursePostClassText).
+  if (input.bookingLive) return { act: "stop", reason: "free_day_booked" };
+  // A soft deferral ("lo consulto con mi esposo", "mañana te aviso"): the
+  // same-day step never goes; the day-after one waits out the hold; the dated
+  // ones keep their day (held to the hold only while it ends that same day).
+  const soft = input.deferred ? null : (input.softDeferralTs ?? null);
+  if (soft !== null) {
+    const hold = courseSoftHoldUntil(soft);
+    if (input.kind === "course_same_day") return { act: "stop", reason: "soft_deferred" };
+    if (now < hold) {
+      if (input.kind === "course_next_day") return { act: "wait", retryAt: hold };
+      if (cdmxDateStr(hold) === cdmxDateStr(now) && hold <= courseDayLatest(now)) return { act: "wait", retryAt: hold };
+    }
   }
   // Trial first (2026-12-11): same day = the free-class invitation, whatever
   // was sent before (prices, page); day after = the page (+ the free-class
@@ -1272,6 +1400,8 @@ export function courseContextLines(
       `- Hay ${c.msiMonths} meses sin intereses con tarjeta de crédito para las primeras familias y son limitados. Nunca digas cuántos quedan.`,
     );
   }
+  const guarantee = courseGuaranteeLine(c);
+  if (guarantee) lines.push(guarantee);
   const page = link ? "mándale la página" : "confírmale lo que elige";
   lines.push(
     c.payOnline
@@ -1280,6 +1410,22 @@ export function courseContextLines(
   );
   lines.push("</curso>");
   return lines;
+}
+
+/**
+ * Pure. The first-day guarantee line of the <curso> block (config
+ * `firstDayGuarantee`, the landing page's promise; 2026-12-15), or null. Same
+ * line in both modes. It says exactly what the page says and when to use it
+ * (a hesitant parent can reserve now without risk); every other case keeps
+ * "no refunds, no make-up days".
+ */
+export function courseGuaranteeLine(c: CourseConfig): string | null {
+  if (!c.firstDayGuarantee) return null;
+  return (
+    "- Garantía del primer día: si después del primer día del curso su hijo o hija no quiere continuar, le devolvemos el 100% de lo que pagó. " +
+    "Úsala cuando el papá o la mamá duda («quiero ver si le gusta», «lo consulto con mi pareja», le parece caro, o quiere venir antes a la clase gratis pero el pronto pago termina antes de esa clase): puede apartar ya, sin riesgo. " +
+    "No la amplíes: aplica solo después del primer día del curso; fuera de eso no hay reembolsos ni reposición de días que el niño falte."
+  );
 }
 
 /**
@@ -1324,6 +1470,8 @@ export function courseTrialFirstLines(track: CourseTrack, now?: number): string[
       `- Si pregunta por precios o formas de pago: hay ${c.msiMonths} meses sin intereses con tarjeta de crédito para las primeras familias y son limitados. Nunca digas cuántos quedan.`,
     );
   }
+  const guarantee = courseGuaranteeLine(c);
+  if (guarantee) lines.push(guarantee);
   const page = link ? "mándale la página" : "confírmale lo que elige";
   lines.push(
     c.payOnline

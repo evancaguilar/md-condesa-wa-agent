@@ -335,13 +335,15 @@ test("next day: the free-day copy only once prices were given, only before the c
 
 // ---- 5. a booked free day ----------------------------------------------------------------
 
-test("booked free day: the chat-timed steps stop (labelled); the dated ones still go; the plan arms only dated rows", () => {
+test("booked free day: while the class is ahead every course step stops (labelled; 2026-12-15 the dated ones too); after it the dated ones go; the plan arms only dated rows", () => {
   const d = (kind: "course_same_day" | "course_next_day" | "course_early_price" | "course_last_call", now: number, bookingLive: boolean) =>
     courseSendDecision({ kind, track: trackAt(now, { freeDayUsed: true }), name: "", recent: [], now, deferred: false, lastCourseSendTs: null, lastInbound: at(9, 10), bookingLive });
   assert.deepEqual(d("course_same_day", at(10, 12), true), { act: "stop", reason: "free_day_booked" });
   assert.deepEqual(d("course_next_day", at(10, 12), true), { act: "stop", reason: "free_day_booked" });
-  assert.equal(d("course_early_price", at(14, 11), true).act, "send");
-  assert.equal(d("course_last_call", at(18, 11), true).act, "send");
+  assert.deepEqual(d("course_early_price", at(14, 11), true), { act: "stop", reason: "free_day_booked" });
+  assert.deepEqual(d("course_last_call", at(18, 11), true), { act: "stop", reason: "free_day_booked" });
+  assert.equal(d("course_early_price", at(14, 11), false).act, "send", "class already happened: the dated step goes");
+  assert.equal(d("course_last_call", at(18, 11), false).act, "send");
   assert.equal(d("course_next_day", at(10, 12), false).act, "send", "no live booking: unchanged");
   assert.ok(COURSE_STOP_LABEL.course_free_day_booked);
   const plan = courseFollowupPlan({ course: COURSE, lastInbound: at(9, 10), now: at(9, 10, 1), deferred: false, sent: [], phone: PHONE, booked: true });
@@ -452,7 +454,7 @@ test("end to end — a trial ask keeps the course follow-ups (no drip); switch o
   assert.ok(!o.rows().some((k) => k.startsWith("course_")), o.rows().join());
 });
 
-test("end to end — a booked free day: only the dated course steps are armed; chat-timed rows stop at send; dated ones send", async () => {
+test("end to end — a booked free day: only the dated course steps are armed; every course row stops while the class is ahead; dated ones send after it", async () => {
   const s = setup();
   s.say(lead(PREFILL, at(9, 10)));
   await s.botSays(PRICE_REPLY, at(9, 10, 1));
@@ -473,7 +475,15 @@ test("end to end — a booked free day: only the dated course steps are armed; c
     assert.equal(await processCourseFollowup(s.env, PHONE, "course_next_day", deps(sent, stops)), "cancelled");
   });
   assert.deepEqual(stops, ["course_free_day_booked"]);
-  // The dated one still goes (window open: the parent wrote on the 13th).
+  // The dated one while the class is still ahead (its reminder row is still scheduled): closed, same label.
+  s.raw.prepare(`UPDATE contacts SET last_inbound_at = ? WHERE phone = ?`).run(at(9, 10, 8), PHONE);
+  await withClock(at(11, 11), async () => {
+    assert.equal(await processCourseFollowup(s.env, PHONE, "course_early_price", deps(sent, stops)), "cancelled");
+  });
+  assert.deepEqual(stops, ["course_free_day_booked", "course_free_day_booked"]);
+  assert.equal(sent.length, 0);
+  // After the class (the reminder went out): the dated one goes (window open: the parent wrote on the 13th).
+  s.raw.prepare(`UPDATE followups SET status = 'sent' WHERE phone = ? AND kind = 'day_before'`).run(PHONE);
   s.raw.prepare(`UPDATE contacts SET last_inbound_at = ? WHERE phone = ?`).run(at(13, 12), PHONE);
   await withClock(at(14, 11), async () => {
     assert.equal(await processCourseFollowup(s.env, PHONE, "course_early_price", deps(sent, stops)), "sent");
@@ -487,7 +497,7 @@ test("end to end — a booked free day: only the dated course steps are armed; c
   await withClock(at(15, 11), async () => {
     assert.equal(await processCourseFollowup(s.env, PHONE, "course_early_price", deps([], stops2)), "cancelled");
   });
-  assert.deepEqual(stops2, ["booking_live"]);
+  assert.deepEqual(stops2, ["booked_before"]);
 });
 
 // ---- 6. mixed replies ---------------------------------------------------------------------

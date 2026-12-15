@@ -707,6 +707,10 @@ export interface CourseConfig {
   msiMonths?: number;
   /** The landing page can take the payment itself. false ⇒ a person sends the payment link. */
   payOnline?: boolean;
+  /** The landing page's first-day guarantee: after the course's FIRST day, a child who does not
+   *  want to continue gets 100% of what was paid back. Nothing broader (no other refunds or
+   *  make-up days). The brain's <curso> block carries it (services/course.ts courseGuaranteeLine). */
+  firstDayGuarantee?: boolean;
   /** Every price (MXN) the copy may quote. */
   prices: number[];
   /** Follow-up copy. Placeholders: {nombre} (" Ana" or ""), {grupo}, {cuando} ("mañana" | "hoy"),

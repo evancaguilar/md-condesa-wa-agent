@@ -125,7 +125,8 @@ export const STOP_LABEL: Readonly<Record<FollowupStopReason, string>> = {
 /** Labels for the paid-course follow-ups' own stops (cron/course-followups.ts). */
 export const COURSE_STOP_LABEL: Readonly<Record<string, string>> = {
   course_off_track: "curso: ya no aplica (pidió prueba/adultos, menor de 3 o curso terminado)",
-  course_deferred: "curso: dijo que lo piensa / después",
+  course_deferred: "curso: pidió que le escriban en una fecha más adelante",
+  course_soft_deferred: "curso: dijo que lo consulta / avisa (el paso del mismo día no va; los demás esperan 20 h)",
   course_past_deadline: "curso: ya pasó el pronto pago",
   course_started: "curso: ya empezó (último aviso tarde)",
   course_too_soon: "curso: otro seguimiento hace menos de 18 h",
@@ -136,7 +137,7 @@ export const COURSE_STOP_LABEL: Readonly<Record<string, string>> = {
   course_template_cap: "curso: ventana cerrada y ya recibió sus plantillas (máx. 2, sin repetir)",
   course_template_pending: "curso: ventana cerrada y la plantilla aún no está aprobada en Meta",
   course_template_unavailable: "curso: ventana cerrada y no se pudo leer el catálogo de plantillas",
-  course_free_day_booked: "curso: tiene su día gratis agendado (hablan los recordatorios de la clase)",
+  course_free_day_booked: "curso: tiene su clase gratis agendada y aún no llega (hablan los recordatorios; nada de «aparta tu lugar» antes de venir)",
   course_free_day_offered: "curso: ya le ofrecimos el día gratis en este chat (no se repite la invitación)",
 };
 

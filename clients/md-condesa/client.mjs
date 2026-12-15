@@ -108,6 +108,11 @@ export default {
       // The landing page charges online since 2026-12-08 (Evan): the close is
       // "aparta y paga en la página"; a person helps on request.
       payOnline: true,
+      // First-day guarantee, as the landing page states it (2026-12-15): if
+      // after the course's first day the child does not want to continue, the
+      // family gets back 100% of what it paid. Nothing broader: every other
+      // case keeps "no refunds, no make-up days".
+      firstDayGuarantee: true,
       minAgeMonths: 36,
       groups: [
         { label: "3 a 5 años", minMonths: 36, maxMonths: 72 },

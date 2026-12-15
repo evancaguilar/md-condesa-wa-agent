@@ -74,7 +74,8 @@ import {
   ceilingVerdict,
   sentChasingAts,
 } from "./send-ceiling.js";
-import { clearDecline, isDeclined } from "../services/decline-stop.js";
+import { clearDecline, getDeclineMarker } from "../services/decline-stop.js";
+import { courseSoftDecline, isCourseKind } from "../services/course.js";
 import {
   clampToWindow,
   cdmxToEpoch,
@@ -639,9 +640,15 @@ async function processOne(
   // Declined (src/pipeline/decline.ts): every chasing kind closes quietly at
   // send time — the race-proof twin of the cancel in applyDecline. A booked
   // class's reminders, staff sends and the student kit are not chasing kinds.
-  if (isDeclineCancelKind(f.kind) && (await isDeclined(env.DB, f.phone))) {
-    await markFollowup(env.DB, f.id, "cancelled");
-    return;
+  // A course step is the exception when the "decline" was the brain reading a
+  // soft deferral ("lo consulto con mi esposo"): the course gate delays it
+  // instead (services/course.ts courseSoftDecline, 2026-12-15).
+  if (isDeclineCancelKind(f.kind)) {
+    const marker = await getDeclineMarker(env.DB, f.phone);
+    if (marker && !(isCourseKind(f.kind) && courseSoftDecline(marker))) {
+      await markFollowup(env.DB, f.id, "cancelled");
+      return;
+    }
   }
   // The booked class does not run that day (a closed / tbd / special holiday
   // configured after the booking — incident 2026-11-16): never "mañana es tu
