@@ -184,6 +184,51 @@ test("report: when kv throws, the colo-wide Cache API gate coordinates isolates"
   }
 });
 
+test("report: a no-op Cache API (workers.dev) is no gate — admin stays silent, cron posts once", async () => {
+  resetInfraAlertMemoryForTests();
+  const posts: string[] = [];
+  // workers.dev: put resolves, match always misses.
+  const noopCache = { async match() { return undefined; }, async put() {} };
+  (globalThis as { caches?: unknown }).caches = { default: noopCache };
+  try {
+    const deps = {
+      postNote: async (t: string) => void posts.push(t),
+      kvClaim: async () => {
+        throw D1_OVERLOADED;
+      },
+    };
+    assert.equal(await reportInfraError(deps, "admin", D1_OVERLOADED, 100), null);
+    assert.equal(posts.length, 0);
+    resetInfraAlertMemoryForTests();
+    assert.equal(await reportInfraError(deps, "cron x", D1_OVERLOADED, 100), "d1_overloaded");
+    assert.equal(posts.length, 1);
+    assert.match(posts[0]!, /puede repetirse/);
+  } finally {
+    delete (globalThis as { caches?: unknown }).caches;
+  }
+});
+
+test("report: a burst of concurrent failures in one isolate posts ONE note", async () => {
+  resetInfraAlertMemoryForTests();
+  const posts: string[] = [];
+  const deps = {
+    postNote: async (t: string) => void posts.push(t),
+    // Slow claim that every caller would win: only the memory slot can dedupe.
+    kvClaim: async () => {
+      await new Promise<void>((r) => setTimeout(() => r(), 5));
+      return true;
+    },
+  };
+  const res = await Promise.all(
+    Array.from({ length: 8 }, () => reportInfraError(deps, "admin", D1_OVERLOADED, 100)),
+  );
+  assert.equal(res.filter((k) => k === "d1_overloaded").length, 1);
+  assert.equal(posts.length, 1);
+  // Admin scope reports the panel, not a dead bot.
+  assert.match(posts[0]!, /el panel está fallando/);
+  assert.doesNotMatch(posts[0]!, /NO está procesando/);
+});
+
 test("classify: WhatsApp token/auth failures are wa_auth (blocking), Messenger and 400s are not", () => {
   // services/wa.ts post(): `WA send failed (${status}) [${code}]: ${message}`.
   assert.equal(
@@ -245,4 +290,23 @@ test("report: wa_auth alarm names the token and how to rotate it", async () => {
     await reportInfraError(deps, "cron x", new Error("WA send failed (503) [0]: down"), 9000 + 10),
     "meta_api",
   );
+});
+
+test("classify: a bare edge 52x is not blamed on Meta; a labeled WhatsApp 52x is", async () => {
+  // 2026-12-08: this exact error, raised after the reply had already gone out,
+  // paged "La API de WhatsApp (Meta) está fallando — el bot NO está procesando".
+  const bare = new SyntaxError(`Unexpected token 'e', "error code: 522 " is not valid JSON`);
+  assert.equal(classifyInfraError(bare)?.kind, "upstream_network");
+  assert.equal(classifyInfraError(new Error("WA send failed (522): non-JSON response body"))?.kind, "meta_api");
+  assert.equal(classifyInfraError(new Error("WA media upload failed (502): non-JSON response body"))?.kind, "meta_api");
+  // Slack being unreachable cannot be announced through Slack: not an alarm.
+  assert.equal(classifyInfraError(new Error("slack chat.postMessage failed: HTTP 522 (non-JSON response body)")), null);
+
+  resetInfraAlertMemoryForTests();
+  const posts: string[] = [];
+  const deps = { postNote: async (t: string) => void posts.push(t), kvClaim: async () => true };
+  assert.equal(await reportInfraError(deps, "turn runner", bare, 20000), "upstream_network");
+  const first = posts[0]!.split("\n")[0]!;
+  assert.doesNotMatch(first, /Meta|NO está procesando/);
+  assert.match(first, /el bot sigue activo/);
 });

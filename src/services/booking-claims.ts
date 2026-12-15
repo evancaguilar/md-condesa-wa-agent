@@ -72,6 +72,114 @@ export function claimsBooking(text: string): boolean {
   return CLAIMS_BOOKED.test(text) || promisesBooking(text);
 }
 
+// ---- "your class is moved" claims (2026-12-01) ------------------------------
+
+/**
+ * A statement that the lead's class now sits on a day/time: "Tu clase ya quedó
+ * el miércoles 2 a las 7 am", "ya quedó para el miércoles", "te la cambié al
+ * miércoles", "quedó reagendada", "quedamos el miércoles". Matched per
+ * sentence; questions and conditional offers are excluded by the caller.
+ */
+const MOVED_CLAIM_RE = new RegExp(
+  [
+    String.raw`\b(?:tu|su|la)\s+clase\s+(?:de\s+prueba\s+)?(?:ya\s+)?(?:qued[oó]|queda|est[aá])\s+(?:agendad[oa]\s+|reservad[oa]\s+|lista\s+|cambiada\s+|movida\s+)?(?:para\s+)?(?:el|hoy|ma[ñn]ana|este|esta|a\s+las)\b`,
+    String.raw`\bya\s+qued[oó]\s+(?:para\s+)?(?:el|hoy|ma[ñn]ana|a\s+las)\b`,
+    String.raw`\b(?:te|se|les)\s+la\s+(?:cambi[eé]|mov[ií]|pas[eé]|reagend[eé]|reprogram[eé]|recorr[ií])\b`,
+    String.raw`\b(?:la\s+|ya\s+la\s+)(?:cambi|pas|reagend|reprogram)(?:amos|[eé])\s+(?:para|al|a)\b`,
+    String.raw`\b(?:la\s+|ya\s+la\s+)(?:mov|recorr)(?:imos|[ií])\s+(?:para|al|a)\b`,
+    String.raw`\b(?:cambiad|movid|reagendad|reprogramad|recorrid)[oa]s?\s+(?:para|al|a)\b`,
+    String.raw`\bquedamos\s+(?:entonces\s+)?(?:el|para\s+el|hoy|ma[ñn]ana)\b`,
+  ].join("|"),
+  "i",
+);
+
+/** One sentence of a reply, and whether it asks (¿…? / …?). */
+function sentencesOf(text: string): { text: string; question: boolean }[] {
+  return (text.match(/[¿¡]?[^.;!?¿¡\n]+[.;!?]*/g) ?? [])
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+    .map((s) => ({ text: s, question: s.startsWith("¿") || s.endsWith("?") }));
+}
+
+/** Where a sentence states a class (moved / booked / promised), or -1. */
+function claimIndex(s: string): number {
+  const moved = MOVED_CLAIM_RE.exec(s);
+  if (moved) return moved.index;
+  if (ASKS_TO_BOOK.test(s)) return -1;
+  const booked = CLAIMS_BOOKED.exec(s);
+  if (booked) return booked.index;
+  return promisesBooking(s) ? 0 : -1;
+}
+
+/**
+ * Pure. The part of each sentence that STATES the lead's class: from the claim
+ * up to a conditional offer that follows it ("…; si prefieres, el miércoles
+ * también hay" is an offer, not the claim). Questions and claims behind a
+ * conditional ("si quieres la cambiamos al miércoles") are not claims.
+ */
+export function classClaimSentences(text: string): string[] {
+  const out: string[] = [];
+  for (const s of sentencesOf(text)) {
+    if (s.question) continue;
+    const i = claimIndex(s.text);
+    if (i < 0 || CONDITIONAL_CUE.test(s.text.slice(0, i))) continue;
+    const rest = s.text.slice(i);
+    const cue = new RegExp(CONDITIONAL_CUE.source, "i").exec(rest.slice(1));
+    out.push((cue ? s.text.slice(0, i + 1 + cue.index) : s.text).trim());
+  }
+  return out;
+}
+
+export interface MovedClaim {
+  /** The sentence that states the class. */
+  sentence: string;
+  /** The date it names (CDMX YYYY-MM-DD) when that differs from the booking. */
+  date?: string;
+  /** The hour it names (HH:mm) when it differs from the booking. */
+  time?: string;
+}
+
+/**
+ * Pure. Does this reply STATE that the lead's class is booked / moved /
+ * reserved for a date or hour that is NOT the recorded booking? A restatement
+ * of the booking ("ya tienes tu clase mañana lunes a las 10 am") and a
+ * question about moving it ("¿te la cambio al miércoles?") return null.
+ *
+ * `findDates(text, today)` resolves the dates a sentence names (stated-date
+ * findDateRefs, injected so this module stays free of the brain's imports). A
+ * bare weekday equal to the booked weekday is the booking. An hour counts as
+ * different only when the sentence names no date other than the booked one
+ * and none of its hours is the booked hour.
+ */
+export function movedBookingClaim(
+  text: string,
+  booking: { trialDate?: string; trialTime?: string } | undefined,
+  todayYmd: string,
+  findDates: (text: string, todayYmd: string) => { kind: string; ymd: string; statedWeekday?: number }[],
+): MovedClaim | null {
+  if (!booking?.trialDate) return null;
+  const booked = booking.trialDate;
+  const bookedWd = weekdayOf(booked);
+  for (const sentence of classClaimSentences(text)) {
+    const refs = findDates(sentence, todayYmd).filter((r) => r.kind !== "week");
+    const other = refs.find(
+      (r) => r.ymd !== booked && !(r.kind === "weekday" && r.statedWeekday === bookedWd),
+    );
+    if (other) return { sentence, date: other.ymd };
+    if (!booking.trialTime) continue;
+    const times = parseAllTimes(sentence);
+    if (times.length > 0 && !times.includes(booking.trialTime)) return { sentence, time: times[0]! };
+  }
+  return null;
+}
+
+/** 0=Mon … 6=Sun for a YYYY-MM-DD (UTC-noon anchored). */
+function weekdayOf(ymd: string): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(ymd);
+  if (!m) return -1;
+  return (new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12)).getUTCDay() + 6) % 7;
+}
+
 // ---- shared booking-capture vocabulary -----------------------------------
 
 /**

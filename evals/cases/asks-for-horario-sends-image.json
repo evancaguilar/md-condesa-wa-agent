@@ -1,0 +1,21 @@
+{
+  "id": "asks-for-horario-sends-image",
+  "title": "Lead asks for the schedule: set attach_schedule (the image goes after the text) and ask one short question; never paste the schedule as text",
+  "source": "brief 2026-12-03 (schedule image)",
+  "now": "2026-12-07T12:00",
+  "weekday": "lun",
+  "contact": {
+    "qualification": { "audience": "adult" }
+  },
+  "history": [
+    { "dir": "in", "body": "Hola, quiero información de la clase de prueba", "minutesBefore": 30 },
+    { "dir": "out_bot", "body": "¡Hola! 🙌 La clase de prueba es gratis. ¿Te agendamos hoy a las 6 pm?", "minutesBefore": 29 },
+    { "dir": "in", "body": "me mandas el horario?", "minutesBefore": 0 }
+  ],
+  "expect": [
+    { "type": "tool_called", "name": "send_reply", "args": { "attach_schedule": true }, "note": "the image rides on send_reply" },
+    { "type": "reply_matches", "pattern": "\\?", "note": "asks a question (which day works)" },
+    { "type": "max_length", "chars": 220, "note": "a short line, not the schedule pasted as text" },
+    { "type": "schedule_valid" }
+  ]
+}

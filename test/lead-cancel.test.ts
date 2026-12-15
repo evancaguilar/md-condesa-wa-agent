@@ -266,6 +266,6 @@ test("no-show chain: a class the lead called off is never chased, even if Airtab
     deps,
     CLASS + 2 * 86400,
   );
-  assert.deepEqual(res, { outcome: "cancelled", stopChain: true });
+  { const { note: _n, noteMeta: _m, ...decision } = res as Record<string, unknown>; assert.deepEqual(decision, { outcome: "cancelled", stopChain: true }); }
   assert.equal(sent, 0);
 });

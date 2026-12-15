@@ -132,3 +132,21 @@ test("formatBrief: blank ratios render as — and Meta-vs-attributed hint fires 
   assert.ok(!text.includes("direct"));
   assert.match(text, /Spend synced bad-date/);
 });
+
+test("formatBrief: the Monday no-show line sits before the sync footer; absent otherwise", () => {
+  const base = {
+    day: "2026-12-06",
+    month: "2026-12",
+    dayRow: null,
+    monthRow: null,
+    exceptions: null,
+    currency: "MXN",
+    spendSyncedAt: null,
+  };
+  const line = "🔁 No-shows (7 días): 31 entraron a la cadena · 24 recibieron mensaje · 6 respondieron · 3 reagendaron (10%) · ~5 plantillas no enviadas";
+  const lines = formatBrief({ ...base, noShowLine: line }).split("\n");
+  assert.equal(lines[lines.length - 2], line);
+  assert.match(lines[lines.length - 1] ?? "", /^Spend synced/);
+  assert.ok(!formatBrief({ ...base, noShowLine: null }).includes("No-shows"));
+  assert.ok(!formatBrief(base).includes("No-shows"));
+});

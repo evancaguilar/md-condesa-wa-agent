@@ -10,6 +10,7 @@ import {
   campaignRecords,
   chunk,
   duplicateStudentCandidates,
+  exceptionCounts,
   leadAdLinkPatch,
   leadLinkPatch,
   linkLeadsSweep,
@@ -350,4 +351,32 @@ test("linkLeadsSweep: late-ad pass fails soft on a transient error, loud on base
     caught = err;
   }
   assert.ok(caught instanceof MetricsSchemaError, String(caught));
+});
+
+// ---- exceptions: seminar / course income needs no linked student ----
+
+test("exceptionCounts: payments without student skip Sobrante and the seminar/course concepts", async () => {
+  const calls = stubFetch(() => ({ status: 200, body: { records: [] } }));
+  await exceptionCounts(ENV, "2026-12-01T06:00:00.000Z", M);
+  const formulas = calls.map((c) => {
+    const u = new URL(c.url);
+    return String(u.searchParams.get("filterByFormula") ?? (c.body as { filterByFormula?: string }).filterByFormula ?? "");
+  });
+  const noStudent = formulas.find((f) => f.includes("{Alumnos} = ''")) ?? "";
+  assert.ok(noStudent, "payments-without-student query sent");
+  assert.ok(noStudent.includes("{Concepto} != 'Sobrante'"));
+  assert.ok(noStudent.includes("{Concepto} != 'Seminario/Master class'"));
+  assert.ok(noStudent.includes("{Concepto} != 'Curso'"));
+  // Payments without a concept are still counted (unchanged query).
+  assert.ok(formulas.some((f) => f.includes("{Concepto} = ''")));
+});
+
+test("exceptionCounts: without conceptsWithoutStudent only Sobrante is exempt", async () => {
+  const calls = stubFetch(() => ({ status: 200, body: { records: [] } }));
+  const m = { ...M, movements: { ...M.movements, conceptsWithoutStudent: undefined } };
+  await exceptionCounts(ENV, "2026-12-01T06:00:00.000Z", m);
+  const f = calls
+    .map((c) => String(new URL(c.url).searchParams.get("filterByFormula") ?? (c.body as { filterByFormula?: string }).filterByFormula ?? ""))
+    .find((x) => x.includes("{Alumnos} = ''"));
+  assert.ok(f && f.includes("{Concepto} != 'Sobrante'") && !f.includes("Seminario"));
 });

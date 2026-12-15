@@ -7,7 +7,9 @@
 // the same overlay loader + real usage accrual as production.
 
 import { copySchema, copyStep, startCursor, tableCounts, type CopyCursor } from "../services/d1-copy.js";
-import { followupWriter, runBrainTurn } from "../pipeline/inbound.js";
+import { buildBrainContext, followupWriter, runBrainTurn } from "../pipeline/inbound.js";
+import { handleAiDraft } from "./ai-draft.js";
+import { writeStaffDraft } from "../brain/staff-draft.js";
 import { parsePreviewBody, runAiFollowupPreview } from "../services/ai-followup-preview.js";
 import { staleReplyFor } from "../cron/redrive.js";
 import {
@@ -151,10 +153,13 @@ import {
 } from "../db/queries-admin.js";
 import { parseApprovalHistoryParams } from "../db/approvals-history.js";
 import { ensureIndexes } from "../db/indexes.js";
+import { clampDays, loadNoShowChainSummary } from "../services/no-show-results-db.js";
 import { parseCatchupBody, parseCatchupCancelBody } from "../services/nudge-catchup.js";
 import { cancelNudgeCatchup, runNudgeCatchup } from "../services/nudge-catchup-db.js";
 import { parseBackfillBody, runDeclineBackfill } from "../services/decline-backfill.js";
 import { clearDecline, declinedPhones, getDeclineMarker, getDeclineMarkers } from "../services/decline-stop.js";
+import { chatStop } from "../pipeline/handoff.js";
+import { clearHandoff, getHandoffMarker } from "../services/handoff-hold.js";
 import { migrationState, runMigrationStep, type MigrationInput } from "../services/wa-migrate.js";
 import {
   displayTemplateSend,
@@ -240,6 +245,8 @@ import { fetchMediaResponse } from "../services/media.js";
 import { flagOptOutInAirtable } from "../services/lead-sync.js";
 import { parseRule, ruleSummaryEs } from "../services/airtable-rules.js";
 import { assembleOverlay, estimateTokens } from "../brain/overlay.js";
+import { readKbMeta, setSectionMeta } from "../services/kb-meta.js";
+import { applyMetaInput, decorateSections } from "../services/kb-meta-core.js";
 import {
   adTextForMatch,
   firstReplyFor,
@@ -268,9 +275,18 @@ import {
   getUnansweredForPanel,
   markUnansweredDone,
 } from "../services/unanswered-db.js";
+import {
+  addPins,
+  mergePinned,
+  parsePins,
+  removePin,
+  UNANSWERED_PINS_KEY,
+  type PinFacts,
+} from "../services/unanswered-pins.js";
 import { runKbChat, applyProposal, accrueChatUsage } from "../services/kb-editor.js";
 import { parseBookingFromText } from "../services/booking-guard.js";
 import { auditStaffSend } from "../services/slot-audit.js";
+import { presendGate } from "../services/presend-check.js";
 import { registerBooking } from "../services/booking-core.js";
 import { callAnthropic, unescapeNewlines } from "../brain/claude.js";
 import { buildSystem } from "../brain/prompt.js";
@@ -285,6 +301,11 @@ import {
 } from "../services/auto-send.js";
 import { KB } from "../kb.js";
 import { listOpsLog, OPS_KINDS, OPS_LEVELS, OPS_LOG_RETENTION_DAYS, parseOpsLogParams } from "../services/ops-log.js";
+import { bookingLeadTimeReport } from "../services/booking-lead-report.js";
+import { parseLeadDays } from "../services/booking-lead-time.js";
+import { isReleaseSwitch, loadSwitchStates, RELEASE_SWITCHES, switchNote } from "../services/switches.js";
+import { backfillInterest, interestForPhone, listInterest, setInterestManual } from "../services/lead-interest-db.js";
+import { isInterestLevel, offerOptions } from "../services/lead-interest.js";
 
 // Overlay hard cap (estimated tokens). A resulting overlay above this is rejected
 // so the second cached system block stays small.
@@ -372,6 +393,9 @@ function overlayTokensWith(sections: KbSection[], next: KbSection): number {
 
 function approvalJson(r: ApprovalResult): Response {
   if (r.ok) return json({ ok: true });
+  // review_needed: the pre-send check's notes ride along for the panel's
+  // «Corregir / Enviar de todos modos» box (services/presend-check.ts).
+  if (r.reason === "review_needed") return json({ ok: false, reason: r.reason, notes: r.notes });
   return json({ ok: false, reason: r.reason });
 }
 
@@ -787,6 +811,14 @@ export async function handleAdminApi(
       return handleMetricsRelink(req, env);
     }
     if (path === "/admin/api/metrics/brief" && method === "POST") return handleMetricsBrief(env, ports);
+    // No-show rebook chain: does it work? (services/no-show-results*.ts) ?days=N (default 30, max 90).
+    if (path === "/admin/api/metrics/no-show-chain" && method === "GET") {
+      await ensureIndexes(env.DB);
+      return json(await loadNoShowChainSummary(env, { days: clampDays(url.searchParams.get("days")), now: nowSec() }));
+    }
+    if (path === "/admin/api/metrics/booking-lead-time" && method === "GET") {
+      return json(await bookingLeadTimeReport(env.DB, parseLeadDays(url.searchParams.get("days")), nowSec()));
+    }
     return json({ error: "not_found" }, 404);
   }
 
@@ -840,6 +872,57 @@ export async function handleAdminApi(
       return json(res, res.error ? 502 : 200);
     }
     return json({ error: "not_found" }, 404);
+  }
+
+  // ---- release kill switches (owner-only; services/switches.ts) ----
+  // GET = the state of each; POST {key, on} flips one (whitelisted keys only).
+  if (path === "/admin/api/switches") {
+    if (session.role !== "owner") return json({ error: "forbidden" }, 403);
+    if (method === "GET") return json({ switches: await loadSwitchStates(env.DB) });
+    if (method === "POST") {
+      const body = await readJson<{ key?: unknown; on?: unknown }>(req);
+      if (!isReleaseSwitch(body.key) || typeof body.on !== "boolean") return json({ error: "bad_request" }, 400);
+      const sw = RELEASE_SWITCHES.find((x) => x.key === body.key)!;
+      await kvSet(env.DB, sw.key, body.on ? "1" : "0");
+      ctx.waitUntil(
+        ports.slack
+          .postNote(switchNote(sw, body.on, session.displayName || session.user), { kind: "panel", level: body.on ? "info" : "warn" })
+          .catch(() => {}),
+      );
+      return json({ ok: true, switches: await loadSwitchStates(env.DB) });
+    }
+    return json({ error: "method_not_allowed" }, 405);
+  }
+
+  // ---- interest level per offer (services/lead-interest.ts) ----
+  // GET ?offer=<key>&level=<bajo|medio|alto|pago>&limit= → counts per offer
+  // and, with `offer`, that offer's leads (newest first). Read-only.
+  if (path === "/admin/api/interest" && method === "GET") {
+    const level = url.searchParams.get("level");
+    const limit = Number(url.searchParams.get("limit"));
+    return json(
+      await listInterest(env.DB, {
+        offerKey: url.searchParams.get("offer"),
+        level: isInterestLevel(level) ? level : null,
+        ...(Number.isFinite(limit) && limit > 0 ? { limit } : {}),
+      }),
+    );
+  }
+  // POST {campaignId, after?, limit?, dryRun?, tagCrm?} → grade the stored
+  // chats of one campaign, a page at a time (owner). dryRun defaults to TRUE:
+  // nothing is written unless the body says dryRun:false. Never sends.
+  if (path === "/admin/api/interest/backfill" && method === "POST") {
+    if (session.role !== "owner") return json({ error: "forbidden" }, 403);
+    const body = await readJson<{ campaignId?: unknown; after?: unknown; limit?: unknown; dryRun?: unknown; tagCrm?: unknown }>(req);
+    if (typeof body.campaignId !== "number" || !Number.isInteger(body.campaignId)) return json({ error: "bad_request" }, 400);
+    const res = await backfillInterest(env, {
+      campaignId: body.campaignId,
+      after: typeof body.after === "string" ? body.after : null,
+      ...(typeof body.limit === "number" ? { limit: body.limit } : {}),
+      dryRun: body.dryRun !== false,
+      tagCrm: body.tagCrm === true,
+    });
+    return json(res, res.ok ? 200 : res.error === "campaign_not_found" ? 404 : 409);
   }
 
   // ---- bot ops log (owner-only; services/ops-log.ts, tab "Logs") ----
@@ -957,8 +1040,25 @@ export async function handleAdminApi(
   if (path === "/admin/api/media/remux-check" && method === "POST") {
     return handleMediaRemuxCheck(req, session);
   }
+  // «✨ IA» (routes/ai-draft.ts, brain/staff-draft.ts): owner and staff ask the
+  // AI to write the next message. Returns text only — never sends, queues,
+  // books or changes the chat. 30 drafts per user per hour.
+  const aiDraftMatch = path.match(/^\/admin\/api\/conversations\/([^/]+)\/ai-draft$/);
+  if (aiDraftMatch && method === "POST") {
+    const loadOverlay = makeOverlayLoader(env.DB);
+    return handleAiDraft(req, env, decodeURIComponent(aiDraftMatch[1]!), session.user, {
+      buildCtx: (e, p, n) => buildBrainContext(e, p, n),
+      write: async (c, instruction) =>
+        writeStaffDraft(
+          { fetchImpl: fetch, apiKey: env.ANTHROPIC_API_KEY, kb: KB, overlay: await loadOverlay(), accrue: (u) => accrueChatUsage(env, u) },
+          c,
+          instruction,
+        ),
+      now: nowSec,
+    });
+  }
   const convoMatch = path.match(
-    /^\/admin\/api\/conversations\/([^/]+)(\/(pause|resume|status|reset|send|assign|read|unread|send-media|send-video|send-later|cancel-trial|booking\/parse|booking|reactivate))?$/,
+    /^\/admin\/api\/conversations\/([^/]+)(\/(pause|resume|status|reset|send|assign|interest|read|unread|send-media|send-video|send-later|cancel-trial|booking\/parse|booking|reactivate))?$/,
   );
   if (convoMatch) {
     const phone = decodeURIComponent(convoMatch[1]!);
@@ -989,6 +1089,20 @@ export async function handleAdminApi(
     }
     if (sub === "assign" && method === "POST") {
       return handleAssign(req, env, phone);
+    }
+    // Manual interest level (services/lead-interest-db.ts): owner and staff.
+    // {offerKey, level: bajo|medio|alto|pago|"auto"}. Writes one D1 row and
+    // moves the lead's tag in the CRM; never sends anything.
+    if (sub === "interest" && method === "POST") {
+      const body = await readJson<{ offerKey?: unknown; level?: unknown }>(req);
+      const r = await setInterestManual(
+        env,
+        phone,
+        { offerKey: body.offerKey, level: body.level, by: session.displayName || session.user },
+        nowSec(),
+      );
+      if (r.ok) return json(r);
+      return json({ error: r.error }, r.error === "not_found" ? 404 : r.error === "migration_pending" ? 409 : 400);
     }
     if (sub === "reactivate" && method === "POST") {
       return handleReactivateFollowup(env, phone, ports, session);
@@ -1066,7 +1180,48 @@ export async function handleAdminApi(
   if (path === "/admin/api/unanswered" && method === "GET") {
     const now = nowSec();
     const c = await getUnansweredForPanel(env.DB, now);
-    return json({ items: c.items, computedAt: c.at, now });
+    // Manual pins (services/unanswered-pins.ts): three point reads per pin,
+    // none when there are no pins. Fails soft to the rule-based list.
+    let items = c.items;
+    try {
+      const pins = parsePins(await kvGet(env.DB, UNANSWERED_PINS_KEY), now);
+      if (pins.length) {
+        const facts: PinFacts[] = await Promise.all(
+          pins.map(async (pin) => {
+            const contact = await getContact(env.DB, pin.phone);
+            const lastInbound = await env.DB.prepare(
+              `SELECT wamid, body, ts FROM messages INDEXED BY idx_messages_phone_ts
+               WHERE phone = ?1 AND direction = 'in' ORDER BY ts DESC LIMIT 1`,
+            )
+              .bind(pin.phone)
+              .first<{ wamid: string; body: string | null; ts: number }>();
+            return {
+              pin,
+              name: contact?.name ?? null,
+              status: contact?.status ?? null,
+              lastInbound: lastInbound ?? null,
+              humanReplyAfter: await humanReplyAfter(env.DB, pin.phone, pin.at),
+            };
+          }),
+        );
+        items = mergePinned(c.items, facts);
+      }
+    } catch (e) {
+      console.error("unanswered pins failed", e);
+    }
+    return json({ items, computedAt: c.at, now });
+  }
+  // Owner: force chats into «Esperando respuesta» with a note.
+  if (path === "/admin/api/unanswered/pin" && method === "POST") {
+    if (session.role !== "owner") return json({ error: "forbidden" }, 403);
+    const body = await readJson<{ phones?: unknown; note?: unknown }>(req);
+    const phones = Array.isArray(body.phones) ? body.phones.filter((p): p is string => typeof p === "string") : [];
+    const note = typeof body.note === "string" ? body.note : "";
+    if (!phones.length) return json({ ok: false, reason: "bad_request" }, 400);
+    const now = nowSec();
+    const next = addPins(parsePins(await kvGet(env.DB, UNANSWERED_PINS_KEY), now), phones, note, session.user, now);
+    await kvSet(env.DB, UNANSWERED_PINS_KEY, JSON.stringify(next));
+    return json({ ok: true, pins: next.length });
   }
   if (path === "/admin/api/unanswered/done" && method === "POST") {
     const body = await readJson<{ phone?: unknown; wamid?: unknown }>(req);
@@ -1076,6 +1231,13 @@ export async function handleAdminApi(
       return json({ ok: false, reason: "bad_request" }, 400);
     }
     await markUnansweredDone(env.DB, phone, wamid, session.user, nowSec());
+    // A pinned chat: «Ya lo atendí» also drops the pin.
+    {
+      const pins = parsePins(await kvGet(env.DB, UNANSWERED_PINS_KEY), nowSec());
+      if (pins.some((p) => p.phone === phone)) {
+        await kvSet(env.DB, UNANSWERED_PINS_KEY, JSON.stringify(removePin(pins, phone)));
+      }
+    }
     ctx.waitUntil(
       ports.slack
         .postNote(
@@ -1093,10 +1255,21 @@ export async function handleAdminApi(
     let result: ApprovalResult;
     // allowExpired: the «Sin responder» cards reuse Aprobar/Editar while the
     // lead's 24 h window is still open (services/owed-approvals.ts).
-    if (action === "approve") result = await approveAndSend(env, id, { allowExpired: true });
-    else if (action === "edit") {
-      const body = await readJson<{ text?: string }>(req);
-      result = await editAndSend(env, id, body.text ?? "", { allowExpired: true });
+    // presend: the pre-send check of the person's text (services/presend-check.ts);
+    // `force` = «Enviar de todos modos» after the notes were shown.
+    const by = session.displayName || session.user;
+    if (action === "approve") {
+      const body = await readJson<{ force?: boolean }>(req);
+      result = await approveAndSend(env, id, {
+        allowExpired: true,
+        presend: { by, path: "panel_approve", force: body.force === true },
+      });
+    } else if (action === "edit") {
+      const body = await readJson<{ text?: string; force?: boolean }>(req);
+      result = await editAndSend(env, id, body.text ?? "", {
+        allowExpired: true,
+        presend: { by, path: "panel_edit", force: body.force === true },
+      });
     } else result = await discardApproval(env, id);
     if (result.ok) {
       // Attribution: who resolved it from the panel (Slack card stays generic).
@@ -1420,12 +1593,13 @@ async function handleStaffSend(
   phone: string,
   session: Session,
 ): Promise<Response> {
-  const body = await readJson<{ text?: string; token?: string }>(req);
+  const body = await readJson<{ text?: string; token?: string; force?: boolean }>(req);
   const token = (body.token ?? "").trim();
   // 'later:' is the scheduled-send claim namespace — an immediate send using it
   // would burn a scheduled row's at-most-once key into a fake 'sent'.
   if (!token || token.length > 128 || token.startsWith("later:"))
     return json({ error: "token_required" }, 400);
+  const by = session.displayName || session.user;
   const result = await sendStaffText(
     env,
     phone,
@@ -1438,6 +1612,8 @@ async function handleStaffSend(
       postNote: (_e, text) => ports.slack.postNote(text, { kind: "panel" }),
       // Booking-capture card + non-blocking schedule check (services/slot-audit).
       auditSend: (e, p, t, by) => auditStaffSend(e, p, t, "staff", by),
+      // Pre-send check (schedule + promo); `force` = «Enviar de todos modos».
+      presend: (t) => presendGate(env, phone, t, { by, path: "panel_send", force: body.force === true }),
     },
   );
   if (!result.ok && (result.reason === "empty" || result.reason === "too_long")) {
@@ -1461,7 +1637,7 @@ async function handleSendLater(
   phone: string,
   session: Session,
 ): Promise<Response> {
-  const body = await readJson<{ text?: string; dueAt?: number; token?: string }>(req);
+  const body = await readJson<{ text?: string; dueAt?: number; token?: string; force?: boolean }>(req);
   const text = (body.text ?? "").trim();
   if (!text) return json({ error: "empty" }, 400);
   if (text.length > STAFF_TEXT_MAX) return json({ error: "too_long" }, 400);
@@ -1482,6 +1658,17 @@ async function handleSendLater(
   // only be silently swallowed at fire time — reject it while a human is here.
   if (contact.status === "opted_out") return json({ error: "opted_out" }, 409);
   const clamped = shiftOutOfQuiet(dueAt);
+  // Pre-send check (services/presend-check.ts), judged at the moment it will
+  // go out ("hoy a las 7 pm" in a message for tomorrow means tomorrow).
+  {
+    const check = await presendGate(env, phone, text, {
+      by: session.displayName || session.user,
+      path: "panel_send_later",
+      force: body.force === true,
+      nowSec: clamped,
+    });
+    if (!check.ok) return json({ ok: false, reason: "review_needed", notes: check.notes });
+  }
   // INSERT OR IGNORE on UNIQUE(phone, kind, airtable_record_id): a double submit
   // carrying the same client token is a no-op, never a second queued message.
   await scheduleFollowup(env.DB, {
@@ -1977,12 +2164,13 @@ async function handleConversationDetail(
   const sinceRaw = Number(url.searchParams.get("since"));
   const since =
     Number.isFinite(sinceRaw) && sinceRaw > 0 ? Math.floor(sinceRaw) : undefined;
-  const [contact, messages, pendingRows, laterRows, declined] = await Promise.all([
+  const [contact, messages, pendingRows, laterRows, declined, handoffMarker] = await Promise.all([
     getContact(env.DB, phone),
     recentMessages(env.DB, phone, 100, since),
     getPendingApprovals(env.DB, phone),
     listStaffLater(env.DB, phone, nowSec() - SCHEDULED_CANCELLED_TTL),
     getDeclineMarker(env.DB, phone),
+    getHandoffMarker(env.DB, phone),
   ]);
   if (!contact) return json({ error: "not_found" }, 404);
   // Same escalation flag the Aprobar list carries, so the in-chat pending
@@ -2027,9 +2215,28 @@ async function handleConversationDetail(
     scheduled,
     campaignName,
     declined,
+    // Hand-off hold (pipeline/handoff.ts) for the banner + «Reactivar»: the
+    // same verdict the drip uses — marker OR what the thread itself says. Full
+    // loads only (the incremental poll carries too few messages to judge; the
+    // SPA keeps the last value).
+    ...(since === undefined ? { handoff: handoffForPanel(handoffMarker, messages) } : {}),
     ...(trialRows ? { trialRows } : {}),
+    // Interest level per offer (chips in the header). Full loads only; one
+    // primary-key-prefix read, [] before the migration.
+    ...(since === undefined ? await interestForPanel(env, phone, contact.campaign_id, campaignName) : {}),
     now: nowSec(),
   });
+}
+
+/** The lead's interest rows + the offers a person may set a level for (the «🔥 Interés…» select). */
+async function interestForPanel(
+  env: Env,
+  phone: string,
+  campaignId: number | null,
+  campaignName: string | null,
+): Promise<{ interest: Awaited<ReturnType<typeof interestForPhone>>; interestOffers: ReturnType<typeof offerOptions> }> {
+  const interest = await interestForPhone(env.DB, phone);
+  return { interest, interestOffers: offerOptions({ campaignId, campaignName, now: nowSec() }, interest) };
 }
 
 async function armedTrialRows(
@@ -2128,6 +2335,19 @@ async function handleStatus(
   return json({ ok: true });
 }
 
+/** The hard chat stop in force for this thread, shaped for the panel banner; null = none. */
+function handoffForPanel(
+  marker: Awaited<ReturnType<typeof getHandoffMarker>>,
+  messages: readonly { direction: string; body: string | null; ts: number }[],
+): { ts: number; reason: string; text: string } | null {
+  const stop = chatStop({
+    marker,
+    recent: messages.map((m) => ({ direction: m.direction, body: m.body, ts: m.ts })),
+    now: nowSec(),
+  });
+  return stop?.level === "hard" ? { ts: stop.ts, reason: stop.reason, text: stop.text } : null;
+}
+
 /** Lift the declined stop + the ops note. True when one was set. */
 async function clearDeclineFromPanel(env: Env, phone: string, ports: Ports, session: Session): Promise<boolean> {
   if (!(await clearDecline(env.DB, phone))) return false;
@@ -2144,13 +2364,36 @@ async function clearDeclineFromPanel(env: Env, phone: string, ports: Ports, sess
 
 /**
  * POST /admin/api/conversations/:phone/reactivate — panel «Reactivar
- * seguimiento» (owner and staff): clears kv `declined:<phone>` and posts the
+ * seguimiento» (owner and staff): clears kv `declined:<phone>` and the
+ * hand-off hold (kv `handoff:<phone>`), and posts the
  * same ops note as the Estado «Lead» reset. Cancelled rows stay cancelled; the
  * drip re-arms on the lead's next reply / booking like after any reset.
  */
 async function handleReactivateFollowup(env: Env, phone: string, ports: Ports, session: Session): Promise<Response> {
   const cleared = await clearDeclineFromPanel(env, phone, ports, session);
-  return json({ ok: true, cleared });
+  // The hand-off hold too (pipeline/handoff.ts), whether it comes from the
+  // marker or from the thread (a promise still in it): `force` stamps the lift
+  // so nothing said before now holds the drip. Only when one is in force.
+  let handoffCleared = false;
+  try {
+    const recent = await recentMessages(env.DB, phone, 30, nowSec() - 7 * 86400);
+    if (handoffForPanel(await getHandoffMarker(env.DB, phone), recent)) {
+      handoffCleared = await clearHandoff(env.DB, phone, { force: true });
+    }
+  } catch (err) {
+    console.error("handoff reset failed", phone, err);
+  }
+  if (handoffCleared && !cleared) {
+    try {
+      await ports.slack.postNote(`🔓 ${phone}: ${session.user} reactivó el seguimiento automático (estaba en manos del equipo).`, {
+        kind: "followup",
+        meta: { phone, handoffCleared: true, by: session.user },
+      });
+    } catch (err) {
+      console.error("handoff reset note failed", err);
+    }
+  }
+  return json({ ok: true, cleared: cleared || handoffCleared });
 }
 
 // ---- approvals ----
@@ -2274,19 +2517,23 @@ async function handleApprovalsHistory(env: Env, url: URL): Promise<Response> {
 // ---- KB ----
 
 async function handleKbGet(env: Env): Promise<Response> {
-  const sections = await listKbSections(env.DB);
+  const [sections, meta] = await Promise.all([listKbSections(env.DB), readKbMeta(env.DB)]);
   return json({
     base: { version: kbBaseVersion(), text: KB },
-    sections,
+    // + endsOn / promo / expired / expiryLabel / stale (services/kb-meta-core.ts)
+    sections: decorateSections(sections, meta, nowSec()),
     overlayTokens: estimateTokens(assembleOverlay(sections)),
   });
 }
 
 async function handleKbCreate(req: Request, env: Env): Promise<Response> {
-  const body = await readJson<{ title?: string; content?: string; sort?: number }>(req);
+  const body = await readJson<{ title?: string; content?: string; sort?: number; endsOn?: unknown; promo?: unknown }>(req);
   const title = (body.title ?? "").trim();
   const content = body.content ?? "";
   if (!title) return json({ error: "title_required" }, 400);
+  // End date / promo audience (kv meta map): validated before anything is written.
+  const metaIn = applyMetaInput(undefined, { endsOn: body.endsOn, promo: body.promo }, { nowSec: nowSec(), enabling: true });
+  if (!metaIn.ok) return json({ error: metaIn.error }, 400);
 
   const sections = await listKbSections(env.DB);
   // Cap check against a synthetic new section (id -1 never collides).
@@ -2308,16 +2555,27 @@ async function handleKbCreate(req: Request, env: Env): Promise<Response> {
     content,
     sort: body.sort,
   });
+  const metaChanged = metaIn.meta.endsOn !== undefined || metaIn.meta.promo !== undefined;
+  if (metaChanged) await setSectionMeta(env.DB, section.id, metaIn.meta);
   await insertKbRevision(env.DB, {
     sectionId: section.id,
     action: "create",
     title: section.title,
     content: section.content,
     prevContent: null,
+    reason: metaChanged ? metaReason(metaIn.meta) : null,
     source: "manual",
   });
   const after = await listKbSections(env.DB);
-  return json({ section, overlayTokens: estimateTokens(assembleOverlay(after)) });
+  return json({
+    section: decorateSections([section], { [String(section.id)]: metaIn.meta }, nowSec())[0],
+    overlayTokens: estimateTokens(assembleOverlay(after)),
+  });
+}
+
+/** Revision note for an end-date / promo change ("Vence el 2026-11-30 · promo: attended"). */
+function metaReason(m: { endsOn?: string; promo?: string }): string {
+  return `Vence el ${m.endsOn ?? "—"} · promo: ${m.promo ?? "no"}`;
 }
 
 async function handleKbUpdate(req: Request, env: Env, id: number): Promise<Response> {
@@ -2329,6 +2587,8 @@ async function handleKbUpdate(req: Request, env: Env, id: number): Promise<Respo
     content?: string;
     sort?: number;
     enabled?: number | boolean;
+    endsOn?: unknown;
+    promo?: unknown;
   }>(req);
 
   const enabled =
@@ -2337,6 +2597,14 @@ async function handleKbUpdate(req: Request, env: Env, id: number): Promise<Respo
       : body.enabled === true || body.enabled === 1
         ? 1
         : 0;
+
+  // End date / promo audience. Switching ON a section whose end date already
+  // passed is refused (ends_on_past) — set a new date or clear it first.
+  const metaMap = await readKbMeta(env.DB);
+  const prevMeta = metaMap[String(id)];
+  const metaTouched = body.endsOn !== undefined || body.promo !== undefined;
+  const metaIn = applyMetaInput(prevMeta, { endsOn: body.endsOn, promo: body.promo }, { nowSec: nowSec(), enabling: enabled === 1 });
+  if (!metaIn.ok) return json({ error: metaIn.error }, 400);
 
   // Cap check against the projected post-update section.
   const sections = await listKbSections(env.DB);
@@ -2358,6 +2626,7 @@ async function handleKbUpdate(req: Request, env: Env, id: number): Promise<Respo
     enabled,
   });
   if (!section) return json({ error: "not_found" }, 404);
+  if (metaTouched) await setSectionMeta(env.DB, id, metaIn.meta);
 
   await insertKbRevision(env.DB, {
     sectionId: id,
@@ -2365,16 +2634,21 @@ async function handleKbUpdate(req: Request, env: Env, id: number): Promise<Respo
     title: section.title,
     content: section.content,
     prevContent: prev.content,
+    reason: metaTouched ? metaReason(metaIn.meta) : null,
     source: "manual",
   });
   const after = await listKbSections(env.DB);
-  return json({ section, overlayTokens: estimateTokens(assembleOverlay(after)) });
+  return json({
+    section: decorateSections([section], { [String(id)]: metaIn.meta }, nowSec())[0],
+    overlayTokens: estimateTokens(assembleOverlay(after)),
+  });
 }
 
 async function handleKbDelete(env: Env, id: number): Promise<Response> {
   const prev = await getKbSection(env.DB, id);
   if (!prev) return json({ error: "not_found" }, 404);
   await deleteKbSection(env.DB, id);
+  await setSectionMeta(env.DB, id, null).catch(() => {});
   await insertKbRevision(env.DB, {
     sectionId: id,
     action: "delete",
@@ -3183,6 +3457,8 @@ async function handleSandbox(req: Request, env: Env): Promise<Response> {
     accrueUsage: (day, inTok, cachedTok, outTok, cost) =>
       accrueUsage(env.DB, day, inTok, cachedTok, outTok, cost),
     loadOverlay: makeOverlayLoader(env.DB),
+    // The sandbox answers like the live bot: the claims check runs (no log sink).
+    claimsCheckSwitches: async () => ({ claims: true, constraints: true }),
   });
 
   const result = await brain.respond(convoCtx);
@@ -3199,6 +3475,8 @@ function brainResultJson(result: BrainResult): Record<string, unknown> {
         language: result.language,
         confidence: result.confidence,
         sureness: result.sureness ?? null,
+        // Shown only: the sandbox never sends anything, media included.
+        ...(result.attachSchedule ? { attachSchedule: true } : {}),
       };
     case "draft":
       return {
@@ -3208,6 +3486,7 @@ function brainResultJson(result: BrainResult): Record<string, unknown> {
         confidence: result.confidence,
         sureness: result.sureness ?? null,
         reason: result.reason,
+        ...(result.attachSchedule ? { attachSchedule: true } : {}),
       };
     case "escalate":
       return {

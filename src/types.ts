@@ -1,6 +1,8 @@
 // Shared contract for all workstreams (A–E). B/C/D implement against the
 // port interfaces at the bottom; do not add runtime logic here.
 
+import type { CoursePaidMarker } from "./services/course.js";
+
 /**
  * Minimal Workers AI binding surface. The pinned @cloudflare/workers-types does
  * not ship an `Ai` type, so we declare just the `run` method the media/whisper
@@ -89,6 +91,10 @@ export interface Env {
   RETO_LOGIN_URL?: string;
   /** Secret shared with md-condesa-site (Pages secret of the same name). */
   RETO_BOT_SECRET?: string;
+  /** Bearer secret of POST /api/course/paid (the course page's paid signal,
+   *  routes/course-paid.ts; same-name Pages secret on md-condesa-site). Unset ⇒
+   *  that route answers 503 to every call. */
+  COURSE_PAID_SECRET?: string;
   /** Pre-trial questionnaire (docs/cuestionario.md). HMAC key for the
    *  `?t=` tokens in mdcondesa.com/cuestionario/ links. Secret. Unset ⇒ the
    *  /api/cuestionario routes answer 503 and nothing is ever sent. */
@@ -135,6 +141,9 @@ export interface Qualification {
   /** Weekday keys (lun|mar|mie|jue|vie|sab|dom) the lead said work / don't. */
   preferred_days?: string[];
   declined_days?: string[];
+  /** Where the lead lives, as THEY said it (services/residency.ts): the free
+   *  trial day is for Mexico City residents; a visitor books a paid drop-in. */
+  residency?: "resident" | "visitor";
 }
 
 /** Age/program band a lead books into. "adults" also covers unknown ages. */
@@ -142,10 +151,15 @@ export type ProgramBand = "baby" | "mini" | "kids" | "teens" | "adults";
 
 /** Facts the model reports in send_reply (merged into Qualification). */
 export interface QualUpdate {
+  /** send_reply.class_for: who the class is for, as the lead said it. "adult"
+   *  clears the child-only facts (program-signal.mergeQualUpdate). */
+  audience?: Audience;
   child_name?: string;
   child_age_months?: number;
   preferred_days?: string[];
   declined_days?: string[];
+  /** send_reply.lives_in_cdmx / book_trial.lives_in_cdmx. */
+  residency?: "resident" | "visitor";
 }
 
 /** Row of the `contacts` table. Epoch fields are seconds. */
@@ -341,6 +355,13 @@ export type FollowupKind =
   | "nudge_d4"
   | "nudge_d5"
   | "nudge_d7"
+  /** Paid-course follow-ups (src/services/course.ts, cron/course-followups.ts):
+   *  the day after the lead's last message, and the eve of the early-price
+   *  deadline. Free-form only — a closed window cancels, never a template. */
+  | "course_same_day"
+  | "course_next_day"
+  | "course_early_price"
+  | "course_last_call"
   /** Owner-approved template blast row (src/services/blast.ts BlastPayload in
    *  note; airtable_record_id = 'blast:<runId>' so UNIQUE(phone,kind,record)
    *  dedupes per run). Drained by src/cron/blasts.ts, NOT by runDueFollowups. */
@@ -446,6 +467,75 @@ export interface ConvoContext {
    * cached system blocks, tools and thinking config stay byte-identical.
    */
   bookingRetryInstruction?: string;
+  /**
+   * Lead stage (attended a trial and not enrolled?) + the live promo sections
+   * with their audience, loaded per turn (services/lead-stage.ts
+   * loadOfferContext). Drives the per-turn promo / "already came" lines
+   * (brain/prompt.ts offerLines). Absent ⇒ no such lines.
+   */
+  offer?: import("./services/promo-eligibility.js").OfferContext;
+  /**
+   * Set ONLY by respond()'s claims-check corrective call (brain/schedule-claims.ts):
+   * the reply stated classes the grid contradicts. `<revision_horarios>` rides
+   * at the end of the per-turn context; system blocks, tools and thinking stay
+   * byte-identical.
+   */
+  claimsCheckInstruction?: string;
+  /**
+   * Kill switches of the "what we believe follows the chat" package
+   * (services/chat-truth.ts, kv `profile_follows_chat` / `price_reask_line` /
+   * `moved_booking_retry`; missing key = ON, "0" = off). Loaded once per turn
+   * in buildBrainContext. Absent ⇒ every switch ON.
+   */
+  chatTruth?: ChatTruthSwitches;
+  /**
+   * Kill switches of the slot-offer flow (services/reply-switches.ts, kv
+   * `ctx_slots_fit_lead` / `schedule_image_enabled`; missing = ON, "0" = off).
+   * Loaded once per turn in buildBrainContext. Absent ⇒ both ON.
+   */
+  replySwitches?: ReplySwitches;
+  /**
+   * Residency gate (services/residency.ts, kv `residency_gate`; missing = ON,
+   * "0" = off): the free trial is for Mexico City residents. false ⇒ no
+   * residency line in <context> and book_trial never asks. Absent ⇒ ON.
+   */
+  residencyGate?: boolean;
+  /** Paid-course block (services/course.ts, kv `course_followups`; missing = ON):
+   *  a parent from a course campaign is told to sell the course, never a free
+   *  trial or adult class unless they ask. false ⇒ no block. */
+  courseGate?: boolean;
+  /** The site's paid signal for this phone (services/course.ts, kv
+   *  `course_paid:<key>:<phone>`; [] / absent when the `course_paid_signal`
+   *  switch is off). Non-empty ⇒ the <curso> block says the family already
+   *  paid: logistics only, never sell or ask for a payment again. */
+  coursePaid?: readonly CoursePaidMarker[];
+  /** Free day for course leads (services/course.ts, kv `course_free_day`;
+   *  missing kv = ON, set by inbound.ts buildBrainContext). ABSENT here = OFF:
+   *  a context built elsewhere keeps the pre-free-day behavior. */
+  courseFreeDay?: boolean;
+  /** "Trial first" for course leads while the free day is bookable
+   *  (services/course.ts courseTrialFirstMode, kv `course_trial_first`; missing
+   *  kv = ON, set by inbound.ts buildBrainContext). ABSENT here = OFF. Only has
+   *  effect with courseFreeDay on. */
+  courseTrialFirst?: boolean;
+}
+
+/** See ConvoContext.replySwitches. */
+export interface ReplySwitches {
+  /** The <context> hour list is filtered by what the lead said + a "next 3" line. */
+  slotsFitLead: boolean;
+  /** send_reply.attach_schedule sends the schedule image after the text. */
+  scheduleImage: boolean;
+}
+
+/** See ConvoContext.chatTruth. */
+export interface ChatTruthSwitches {
+  /** send_reply.class_for + the adult backstop + declined-day revival persist. */
+  profile: boolean;
+  /** The second-price-ask <context> line. */
+  priceReask: boolean;
+  /** "Your class is moved" claims vs the recorded booking: guard + one retry. */
+  movedBooking: boolean;
 }
 
 /** Input to AirtablePort.bookTrial (also emitted inside a 'book' BrainResult). */
@@ -471,6 +561,14 @@ export interface BookTrialInput {
   program?: ProgramBand;
   /** Child age in months when known (persisted into qualification at booking). */
   childAgeMonths?: number;
+  /** The lead does NOT live in Mexico City: a paid drop-in, not a free trial
+   *  (services/residency.ts). Tags the Airtable row and the Slack FYI. */
+  visitor?: boolean;
+  /** The lead confirmed they live in Mexico City (persisted into qualification). */
+  resident?: boolean;
+  /** A course-track lead's free day (services/course.ts): the course's name.
+   *  The Slack FYI tells the front desk to offer the course after class. */
+  course?: string;
 }
 
 /**
@@ -534,6 +632,8 @@ export type BrainResult =
       leadDeclined?: true;
       /** send_reply.lead_interested: renewed interest after an objection → may re-open it. */
       leadInterested?: true;
+      /** send_reply.attach_schedule: send the schedule image right after the text (services/schedule-image.ts). */
+      attachSchedule?: true;
     }
   | {
       action: "draft";
@@ -552,6 +652,8 @@ export type BrainResult =
       qualUpdate?: QualUpdate;
       leadDeclined?: true;
       leadInterested?: true;
+      /** See the send member. */
+      attachSchedule?: true;
     }
   | { action: "escalate"; reason: string; summary: string }
   | ({

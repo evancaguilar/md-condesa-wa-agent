@@ -755,15 +755,15 @@ test("API error → draft apology with reason api_error", async () => {
   }
 });
 
-test("computeCost applies intro pricing across token classes", () => {
+test("computeCost applies claude-opus-5-5 pricing across token classes", () => {
   const cost = computeCost({
     input_tokens: 1_000_000,
     output_tokens: 1_000_000,
     cache_read_input_tokens: 1_000_000,
     cache_creation_input_tokens: 1_000_000,
   });
-  // $2 input + $10 output + $0.20 cache read + $4 1h cache write = $16.20
-  assert.ok(Math.abs(cost - 16.2) < 1e-9, `cost was ${cost}`);
+  // $4 input + $20 output + $0.20 cache read + $8 1h cache write = $32.20
+  assert.ok(Math.abs(cost - 32.2) < 1e-9, `cost was ${cost}`);
 });
 
 // ---- awaiting_reply mapping (read-the-room holding-line guard) ----
@@ -1141,4 +1141,15 @@ test("ensureUserFirst leaves a user-first history untouched and seeds an empty o
   const ok: ApiMessage[] = [{ role: "user", content: "hola" }, { role: "assistant", content: "¡Hola!" }];
   assert.deepEqual(ensureUserFirst(ok.slice()), ok);
   assert.deepEqual(ensureUserFirst([]), [{ role: "user", content: "Hola" }]);
+});
+
+test("slot guard: 'después de las 8:30 pm' is a boundary, not a Boxing hour (replay 2026-12-03)", () => {
+  const r = guardUnverifiedSlotClaim(
+    sendRes("Después de las 8:30 pm tenemos Boxing mañana martes a las 9 pm 🥊 ¿Te late?"),
+    { nowCdmx: "2026-12-07T15:40" },
+  );
+  assert.equal(r.action, "send");
+  // a real impossible hour is still caught
+  const bad = guardUnverifiedSlotClaim(sendRes("Tenemos Boxing mañana martes a las 8:30 pm 🥊"), { nowCdmx: "2026-12-07T15:40" });
+  assert.equal(bad.action, "draft");
 });

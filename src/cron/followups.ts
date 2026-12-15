@@ -34,7 +34,9 @@ import {
   kvClaimIfAbsentOrOlder,
   recentMessages,
   cancelReminderRowsForRecord,
+  scheduleOrReviveFollowup,
 } from "../db/queries.js";
+import { noShowHeldKey } from "./no-show-evidence.js";
 import {
   bookingRecordedKey,
   bookingRecordedValue,
@@ -100,11 +102,15 @@ import {
   type TrialResult,
 } from "../services/airtable.js";
 import { SILENT, policySkipNote, type LeadEngagement } from "./nudge-policy.js";
+import { gateStopKey, gateStopNoteText, type FollowupStopReason } from "./followup-gate.js";
+import { armCourseForPhone, processCourseFollowup, type CourseTemplateTick } from "./course-followups.js";
 import { engagementByPhone } from "../db/nudge-engagement.js";
 import {
   processNudge,
   processExtendedNudge,
   lookupEngagement,
+  loadFollowupState,
+  hasPendingApproval,
   gateNudge,
   endsWithQuestion,
   openQuestionGuardSeconds,
@@ -128,6 +134,7 @@ import {
   encodeCardNote,
   encodeChainNote,
   NO_SHOW_CHAIN_KINDS,
+  noShowStepsForResult,
   POST_TRIAL_CARD_KIND,
   processPostTrial,
   POST_TRIAL_ALL_KINDS,
@@ -473,10 +480,29 @@ interface TickCtx {
   engagement: (phone: string) => Promise<LeadEngagement>;
   /** Policy skips this tick, "<class> <kind>" → n (one aggregated ops note). */
   policySkips: Map<string, number>;
+  /** Follow-up gate stops this tick, "<reason> <kind>" → n (same ops note). */
+  gateStops?: Map<string, number>;
   /** Send-ceiling hits this tick, "<día|semana> <kind>" → n (one aggregated ops note). */
   ceilingHits?: Map<string, number>;
   /** AI follow-ups this tick: the per-tick budget + outcome counts (one aggregated ops note). */
   ai?: AiFollowupTick;
+  /** Course templates this tick: the per-tick cap + one catalog read (cron/course-followups.ts). */
+  courseTemplates?: CourseTemplateTick;
+}
+
+/** Course follow-up stops ride the gate's per-tick counter (gateStopNoteText
+ *  labels the course_* reasons). */
+function countCourseStop(tick: TickCtx, reason: string, kind: string): void {
+  tick.gateStops ??= new Map();
+  const key = `${reason} ${kind}`;
+  tick.gateStops.set(key, (tick.gateStops.get(key) ?? 0) + 1);
+}
+
+/** Count one follow-up gate stop for the tick's aggregated ops note. */
+function countGateStop(tick: TickCtx, reason: FollowupStopReason, kind: string): void {
+  tick.gateStops ??= new Map();
+  const key = gateStopKey(reason, kind);
+  tick.gateStops.set(key, (tick.gateStops.get(key) ?? 0) + 1);
 }
 
 /**
@@ -518,8 +544,10 @@ export async function runDueFollowups(
   const tick: TickCtx = {
     engagement: tickEngagement(env, due),
     policySkips: new Map(),
+    gateStops: new Map(),
     ceilingHits: new Map(),
     ai: newAiFollowupTick(),
+    courseTemplates: { sent: 0 },
   };
   for (const f of due) {
     // Claim BEFORE any send: an overlapping tick that read the same row loses
@@ -535,11 +563,18 @@ export async function runDueFollowups(
       await releaseFollowupClaim(env.DB, f.id);
     }
   }
-  // At most ONE ops_log line per tick for the engagement-policy skips.
-  const note = policySkipNote(tick.policySkips);
+  // At most ONE ops_log line per tick for the engagement-policy skips and the
+  // follow-up gate's stops (cron/followup-gate.ts).
+  const gateStops = tick.gateStops ?? new Map<string, number>();
+  const note = [policySkipNote(tick.policySkips), gateStopNoteText(gateStops)].filter(Boolean).join("\n") || null;
   if (note) {
     try {
-      await deps.slack.postNote(note, { kind: "followup", meta: Object.fromEntries(tick.policySkips) });
+      await deps.slack.postNote(note, {
+        kind: "followup",
+        // A stop is the gate working, not a failure (the leading 🛑 would be read as "error").
+        level: "info",
+        meta: { ...Object.fromEntries(tick.policySkips), ...(gateStops.size ? { gate: Object.fromEntries(gateStops) } : {}) },
+      });
     } catch (err) {
       console.warn(`[followups] policy-skip note failed: ${String(err)}`);
     }
@@ -730,6 +765,7 @@ async function processOne(
     case "nudge_1h":
     case "nudge_6h":
     case "nudge_8h": {
+      let courseLead = false;
       // Quiet-hour re-check: if cron drift fired this inside 21:30–08:00, push to
       // the next 08:00 rather than sending an unsolicited message.
       if (isQuietHour(nowSec())) {
@@ -748,6 +784,10 @@ async function processOne(
         ...(deps.aiFollowup ? { writeFollowup: deps.aiFollowup } : {}),
         ...(tick ? { engagement: tick.engagement } : {}),
         ...(tick?.ai ? { aiTick: tick.ai } : {}),
+        onStop: (r: FollowupStopReason) => {
+          if (tick) countGateStop(tick, r, f.kind);
+          if (r === "course_lead") courseLead = true;
+        },
         onBuyIntent: async (_e, phone) => {
           await taskNote(deps.slack, 
             `<!here> 💳 ${phone} dijo que quiere pagar/inscribirse (o que ya pagó). Se canceló el seguimiento automático — atiéndelo un humano.`,
@@ -762,6 +802,9 @@ async function processOne(
       } else {
         await markFollowup(env.DB, f.id, status);
       }
+      // A paid-course parent (services/course.ts) whose free-trial row was just
+      // stopped: move them to the course's own follow-ups.
+      if (courseLead) await armCourseForPhone(env, f.phone);
       return;
     }
 
@@ -770,6 +813,7 @@ async function processOne(
     case "nudge_d4":
     case "nudge_d5":
     case "nudge_d7": {
+      let courseLead = false;
       // Extended drip. Quiet re-check first, then free-form-first / template-
       // fallback. A missing/unapproved template → skip + one throttled Slack note.
       if (isQuietHour(nowSec())) {
@@ -784,7 +828,16 @@ async function processOne(
         isWindowClosed: (err) => err instanceof WindowClosedError,
         campaignName: async (e, id) => (await getCampaign(e.DB, id))?.name ?? null,
         ...(tick ? { engagement: tick.engagement } : {}),
+        onStop: (r: FollowupStopReason) => {
+          if (tick) countGateStop(tick, r, f.kind);
+          if (r === "course_lead") courseLead = true;
+        },
       });
+      if (courseLead) {
+        await markFollowup(env.DB, f.id, "cancelled");
+        await armCourseForPhone(env, f.phone);
+        return;
+      }
       if (res.outcome === "policy_skip") {
         // nudgePolicy: this step is not in the lead's class any more. Closed
         // quietly (later allowed steps keep their rows); counted for the one
@@ -812,6 +865,39 @@ async function processOne(
       } else {
         await markFollowup(env.DB, f.id, res.outcome);
       }
+      return;
+    }
+
+    case "course_same_day":
+    case "course_next_day":
+    case "course_early_price":
+    case "course_last_call": {
+      // Paid-course follow-ups (services/course.ts, ./course-followups.ts):
+      // free-form first, an APPROVED course template when the window is closed
+      // (never same_day), every drip stop applies, quiet hours and the open-
+      // question / staff-reply guards as for the drip.
+      if (isQuietHour(nowSec())) {
+        await rescheduleRow(env, f, next8am(nowSec()));
+        return;
+      }
+      if (await deferForOpenQuestion(env, f)) return;
+      const res = await processCourseFollowup(env, f.phone, f.kind, {
+        sendText,
+        isWindowClosed: (err) => err instanceof WindowClosedError,
+        sendTemplate,
+        ...(tick ? { templateTick: (tick.courseTemplates ??= { sent: 0 }) } : {}),
+        loadState: loadFollowupState,
+        pendingApproval: hasPendingApproval,
+        onBuyIntent: async (_e, phone) => {
+          await taskNote(
+            deps.slack,
+            `<!here> 💳 ${phone} (Curso de Invierno) dijo que quiere inscribirse o pagar. Se canceló el seguimiento automático — atiéndelo un humano.`,
+          );
+        },
+        ...(tick ? { onStop: (r: string) => countCourseStop(tick, r, f.kind) } : {}),
+      });
+      if (typeof res === "object") await rescheduleRow(env, f, res.retryAt);
+      else await markFollowup(env.DB, f.id, res);
       return;
     }
 
@@ -862,7 +948,7 @@ async function processOne(
       }
       if (res.outcome === "cancelled" && res.note) {
         // Skipped because a human holds the conversation — never silently.
-        await deps.slack.postNote(res.note, { kind: "post_trial", meta: { phone: f.phone, followupKind: f.kind } });
+        await deps.slack.postNote(res.note, { kind: "post_trial", meta: { phone: f.phone, followupKind: f.kind, ...(res.noteMeta ?? {}) } });
       }
       if (res.outcome === "cancelled" && res.stopChain) {
         // They enrolled / wrote in / booked again: drop the rest of the chain
@@ -2111,14 +2197,27 @@ async function reactToResult(
     // phone + trial date: rows the booking already armed are left as they
     // are (INSERT OR IGNORE). Nothing is sent from here — every touch goes
     // out from its row, after re-reading the record (post-trial.ts).
-    for (const step of computeNoShowSequence(trialEpoch, nowSec())) {
-      await scheduleFollowup(env.DB, {
+    //
+    // A chain HELD for lack of a mark (cron/no-show-evidence.ts: the lead had
+    // confirmed / staff or the lead wrote after class, Resultado empty) left
+    // its rows 'cancelled', which INSERT OR IGNORE would never touch — the real
+    // no-show would get nothing. Held ⇒ revive the rows, and when the front
+    // desk marked so late that both reschedule touches (hoy, d2) are behind
+    // us, put the d2 touch ("te seguimos guardando tu día de prueba") on the
+    // next tick so the no-show is delayed, never lost.
+    const held = (await kvGet(env.DB, noShowHeldKey(phone, trialEpoch))) !== null;
+    const now = nowSec();
+    const steps = noShowStepsForResult(trialEpoch, now, held);
+    for (const step of steps) {
+      const input = {
         phone,
         kind: step.kind,
         dueAt: step.dueAt,
         airtableRecordId: chainKey("ns", trialEpoch),
         note: encodeChainNote({ rec: recordId, trial: trialEpoch }),
-      });
+      };
+      if (held) await scheduleOrReviveFollowup(env.DB, input);
+      else await scheduleFollowup(env.DB, input);
     }
   } else {
     // enrolled

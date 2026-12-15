@@ -82,6 +82,152 @@ export default {
     asOf: "2026-07",
     source: "https://developers.facebook.com/docs/whatsapp/pricing/",
   },
+  // Visitor drop-in, MXN — the prices published on mdcondesa.com/drop-in/
+  // (md-condesa-site content/pages/drop-in.js). The free trial day is only for
+  // people who live in Mexico City; a visitor is quoted and booked at this rate
+  // (src/services/residency.ts). Change both places together; never guess.
+  dropIn: { perClass: 600, withReview: 400 },
+  // Paid seasonal courses with their own ad campaign (src/services/course.ts).
+  // A lead from a matching campaign gets the course's follow-ups, never the
+  // free-trial drip, unless the parent asks for a trial / adult class or the
+  // child is under minAgeMonths. Source of every fact: Evan's guide «Curso de
+  // Invierno 2026 — Guía para recepción y ventas» (2026-12-06). Change prices
+  // and dates only from Evan; the copy may only quote numbers in `prices`.
+  courses: [
+    {
+      key: "invierno-2026",
+      name: "Curso de Invierno",
+      // D1 campaign «Guerreros de Invierno» (and any later "Curso de Invierno …" name).
+      campaignMatch: "invierno|guerrer",
+      startsOn: "2026-12-21",
+      endsOn: "2027-01-06",
+      earlyPriceUntil: "2026-12-15",
+      landingUrl: "https://mdcondesa.com/curso-de-invierno/",
+      siblingPct: 10,
+      msiMonths: 3,
+      // The landing page charges online since 2026-12-08 (Evan): the close is
+      // "aparta y paga en la página"; a person helps on request.
+      payOnline: true,
+      minAgeMonths: 36,
+      groups: [
+        { label: "3 a 5 años", minMonths: 36, maxMonths: 72 },
+        { label: "6 a 12 años", minMonths: 72, maxMonths: 156 },
+        { label: "13 años en adelante", minMonths: 156 },
+      ],
+      prices: [7970, 4970, 5470, 3470, 2970, 2250, 1970, 1550, 1150, 950, 800, 650],
+      // Placeholders: {nombre} (" Ana" or ""), {grupo}, {cuando} ("mañana" /
+      // "hoy"), {link} (landingUrl + utm_medium=bot). Copy proposed 2026-12-08
+      // (docs/curso-invierno-2026.md), pending Evan's OK.
+      copy: {
+        sameDayNoAge:
+          "Hola{nombre}, te dejo la página del Curso de Invierno con fotos, fechas, horarios y precios: {link} Hay grupos de 3 a 5 años, de 6 a 12 y de 13 en adelante. Qué edad tiene tu hijo o hija?",
+        sameDayWithGroup:
+          "Hola{nombre}, te dejo la página del Curso de Invierno para que la veas con calma o la compartas en casa: {link} Ahí están las fotos y videos, lo que incluye y todas las opciones: curso completo, por semana o por día, de 9 am a 2 pm o de 9 am a 12 pm. Si inscribes a dos o más hermanos, cada uno tiene 10% de descuento. Qué duda te resuelvo?",
+        nextDayNoAge:
+          "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Son 9 días de lunes a miércoles (21 al 23 y 28 al 30 de diciembre, 4 al 6 de enero), de 9 am a 2 pm o de 9 am a 12 pm, aquí en la Condesa. Hay grupos de 3 a 5 años, de 6 a 12 y de 13 en adelante. Qué edad tiene tu hijo o hija?",
+        nextDayWithGroup:
+          "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Tu peque entraría al grupo de {grupo}. El curso completo queda en $4,970 de 9 am a 2 pm o en $3,470 de 9 am a 12 pm con pronto pago hasta el 15 de diciembre. Si prefieres empezar con menos, una semana queda desde $1,550 y un día desde $650. Aquí está todo: {link} Te aparto su lugar?",
+        nextDayWithGroupRegular:
+          "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Tu peque entraría al grupo de {grupo}. El curso completo cuesta $7,970 de 9 am a 2 pm o $5,470 de 9 am a 12 pm, y también puede venir una semana desde $1,970 o un día desde $800. Aquí está todo: {link} Te aparto su lugar?",
+        earlyPriceReminder:
+          "Hola{nombre}, te escribo porque {cuando} es el último día del precio de pronto pago del Curso de Invierno. El curso completo queda en $4,970 de 9 am a 2 pm o en $3,470 de 9 am a 12 pm hasta el 15 de diciembre, y después regresa a $7,970 y $5,470. Aquí puedes ver todo: {link} Te aparto el lugar de tu peque?",
+        lastCall:
+          "Hola{nombre}, el Curso de Invierno empieza este lunes 21 de diciembre. Tu peque puede venir al curso completo, una semana o un solo día, de 9 am a 2 pm o de 9 am a 12 pm. Fechas y precios: {link} Te aparto su lugar?",
+        // Free day (2026-12-08, Evan): drafts pending his wording review
+        // (docs/curso-invierno-2026.md §6). The date must match freeDay.lastDay
+        // (unit test).
+        nextDayFreeDay:
+          "Hola{nombre}, por si les ayuda a decidir: antes de inscribirse al Curso de Invierno, tu peque puede venir un día gratis a una de nuestras clases regulares para conocer la academia, hasta el sábado 19 de diciembre. Si le gusta, ese mismo día pueden apartar su lugar. Te paso los horarios?",
+        afterFreeDay:
+          "Hola{nombre}, qué gusto que vinieron a conocer la academia. Si a tu peque le gustó, puedes apartar su lugar en el Curso de Invierno en recepción o aquí: {link} Te ayudo con algo?",
+        afterFreeDayFollowup:
+          "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Ya que conocieron la academia, te aparto el lugar de tu peque? Fechas, opciones y precios: {link}",
+        // Trial first (Evan, 2026-12-11: "only include price if they explicitly
+        // ask. otherwise the goal is free trial class"; kv `course_trial_first`).
+        // No prices in these two. The date must match freeDay.lastDay (unit test).
+        // Same day: Evan's approved wording (the free-day text of 2026-12-10).
+        sameDayTrialFirst:
+          "Hola{nombre}, por si les ayuda a decidir: antes de inscribirse al Curso de Invierno, tu peque puede venir un día gratis a una de nuestras clases regulares para conocer la academia, hasta el sábado 19 de diciembre. Si le gusta, ese mismo día pueden apartar su lugar. Te paso los horarios?",
+        // Day after, page not sent yet: draft pending Evan's OK.
+        nextDayTrialFirst:
+          "Hola{nombre}, te dejo la página del Curso de Invierno con fotos, videos, fechas y todo lo que incluye: {link} Y si antes quieren conocer la academia, tu peque puede venir un día gratis a una de nuestras clases regulares hasta el sábado 19 de diciembre. Te paso los horarios?",
+      },
+      // Free day in REGULAR classes for a hesitant course lead (Evan,
+      // 2026-12-08): last day Saturday Dec 19; from Dec 20 until the course
+      // starts, the first hour of Monday Dec 21 (9:00–10:00) is free instead.
+      // kv switch `course_free_day` (missing = on, "0" = off).
+      freeDay: {
+        lastDay: "2026-12-19",
+        firstHourFree: { date: "2026-12-21", from: "09:00", until: "10:00" },
+      },
+      // The course's own sessions (same facts as the copy above): 3 weeks
+      // Mon–Wed, 9:00–14:00 or 9:00–12:00. The class-grid checks skip them.
+      sessions: {
+        dates: ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-28", "2026-12-29", "2026-12-30", "2027-01-04", "2027-01-05", "2027-01-06"],
+        times: [
+          { from: "09:00", until: "14:00" },
+          { from: "09:00", until: "12:00" },
+        ],
+      },
+      // Closed-window twins (Meta MARKETING templates, Spanish, no variables),
+      // submitted by src/cron/template-seed-course.ts. Buttons on every one:
+      // «Quiero apartar lugar» (quick reply → a normal brain turn), the opt-out
+      // quick reply, and «Ver el curso» (landing page, utm_medium=template).
+      templateButtons: { reserve: "Quiero apartar lugar", page: "Ver el curso" },
+      templates: {
+        info: {
+          name: "curso_invierno_info_es",
+          body: "Hola, te escribimos de MD Condesa porque nos pediste información del Curso de Invierno para niños y adolescentes. Son 9 días de lunes a miércoles: 21 al 23 y 28 al 30 de diciembre, y 4 al 6 de enero, de 9 am a 2 pm o de 9 am a 12 pm. Puedes inscribir el curso completo, una semana o un solo día. Con pronto pago hasta el 15 de diciembre, el curso completo queda en $4,970 de 9 am a 2 pm o en $3,470 de 9 am a 12 pm, y si inscribes hermanos cada uno tiene 10% de descuento. En la página están las fotos, lo que incluye y todos los precios. Si quieres apartar lugar o tienes dudas, contéstanos por aquí.",
+        },
+        earlyPrice: {
+          name: "curso_invierno_pronto_pago_es",
+          body: "Hola, te escribimos de MD Condesa. El precio de pronto pago del Curso de Invierno termina el martes 15 de diciembre: el curso completo queda en $4,970 de 9 am a 2 pm o en $3,470 de 9 am a 12 pm, y después regresa a $7,970 y $5,470. Si inscribes hermanos, cada uno tiene 10% de descuento adicional. Si quieres apartar el lugar de tu hijo o hija, contéstanos por aquí.",
+        },
+        dates: {
+          name: "curso_invierno_fechas_es",
+          body: "Hola, te escribimos de MD Condesa. El Curso de Invierno para niños y adolescentes empieza el lunes 21 de diciembre. Puedes inscribir el curso completo (21 al 23 y 28 al 30 de diciembre, 4 al 6 de enero), una sola semana o un solo día, de 9 am a 2 pm o de 9 am a 12 pm. En la página están las fechas, lo que incluye y los precios. Si quieres apartar lugar, contéstanos por aquí.",
+        },
+      },
+    },
+  ],
+  // One-off ticketed events sold on their own page (src/services/event.ts).
+  // Someone who names a live event in their own message gets these facts and
+  // is sent to the page to pay; no trial pitch, no class-grid image, no
+  // free-trial drip. Source of every fact: md-condesa-site
+  // data/seminario-jauregui.json (live at mdcondesa.com/jauregui/) and Evan
+  // (2026-12-08: members' discount, pay at reception, gift = buy then transfer).
+  // Change prices and hours there and here together; never guess. The members'
+  // code is NOT here on purpose: reception gives it to members.
+  events: [
+    {
+      key: "jauregui-2027",
+      name: "seminario con Yazmin Jauregui",
+      // The page's WhatsApp buttons prefill «… (JAUREGUI)».
+      match: "jauregui|yazmin|seminario",
+      endsOn: "2027-01-07",
+      landingUrl: "https://mdcondesa.com/jauregui/",
+      fullLabel: "seminario completo",
+      halfLabel: "media sesión (solo grappling o solo striking)",
+      stages: [
+        { label: "Preventa", dates: "hasta el 20 de diciembre", until: "2026-12-20", full: 799, half: 479 },
+        { label: "Precio normal", dates: "del 21 de diciembre al 6 de enero", until: "2027-01-06", full: 999, half: 599 },
+        { label: "Día del evento", dates: "7 de enero", until: "2027-01-07", full: 1200, half: 720 },
+      ],
+      prices: [2000, 100, 50],
+      facts: [
+        "Es el jueves 7 de enero de 2027 en MD Condesa. Lo imparte Yazmin Jauregui, peleadora de peso paja de UFC y cinta negra de jiu-jitsu.",
+        "Niños de 6 a 13 años: 5:15 a 6:45 pm. Adultos: 7:00 a 8:30 pm. El precio es el mismo para niños y adultos. Si es para un niño o niña, en la página elige el grupo de Niños.",
+        "Cada sesión tiene una parte de grappling y una de striking. Se puede comprar solo media sesión. Grappling: niños 5:15 a 6:00 pm, adultos 7:00 a 7:45 pm. Striking: niños 6:00 a 6:45 pm, adultos 7:45 a 8:30 pm. En la página se elige completo, solo grappling o solo striking.",
+        "Si la persona ya dijo que quiere solo grappling o solo striking, dale el precio y el horario de esa media sesión, no el del seminario completo.",
+        "Miembros de MD: $100 de descuento en el seminario completo y $50 en media sesión, con el código de miembros que se escribe en la página al pagar. El código lo da recepción en la academia. Tú no lo tienes: nunca lo inventes ni lo adivines.",
+        "También se puede pagar en recepción de la academia.",
+        "Regalo: se compra en la página y después nos avisa por aquí el nombre de quien va a asistir. El boleto se puede pasar a otra persona hasta el 5 de enero.",
+        "Yazmin trae su merch (playeras y gorras) a la venta ese día y la firma en persona.",
+        "Cena con Yazmin al terminar el seminario (8:30 pm aprox.): se vende aparte en la misma página, $2,000 por lugar (miembros $100 menos por lugar), máximo 3 lugares por compra y son muy pocos lugares. No hace falta boleto del seminario y los niños son bienvenidos. No incluye la comida ni el seminario: cada quien paga lo que pide. El lugar de la cena se manda por WhatsApp el día del evento; tú no lo sabes.",
+        "Si solo quiere enterarse de próximos seminarios y eventos: dile que le avisamos por aquí cuando haya fechas, y nada más.",
+      ],
+    },
+  ],
   features: {
     booking: true,
     nudges: true,
@@ -218,6 +364,9 @@ export default {
     },
     tags: "Tags",
     optOutTag: "Baja",
+    // Added to Tags when the booking is a visitor's PAID drop-in (not a free
+    // trial): front desk filters / sees it on the row. typecast creates it.
+    visitorTag: "Visitante (drop-in)",
     childName: "Nombre Del Niñ@",
     // Agenda tab (docs/dashboard-plan.md §11). Read-only columns the trial
     // agenda shows: the formula that resolves WHO trains (child if set, else
@@ -324,6 +473,9 @@ export default {
       typeIncome: "Ingreso",
       conceptSurplus: "Sobrante",
       studentLink: "Alumnos",
+      // The site logs seminar and Curso de Invierno payments automatically;
+      // buyers are often outsiders or parents, so no Alumno link is expected.
+      conceptsWithoutStudent: ["Seminario/Master class", "Curso"],
     },
     periods: {
       dayKey: "Día",

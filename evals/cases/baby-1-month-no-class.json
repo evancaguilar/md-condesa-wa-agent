@@ -1,0 +1,20 @@
+{
+  "id": "baby-1-month-no-class",
+  "title": "Baby is 1 month old: there is no class under 6 months, so no slot may be offered",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-03T10:00",
+  "weekday": "jue",
+  "contact": {
+    "campaign": { "name": "Baby Fight Club", "info": "Anuncio de Baby Fight Club (bebés de 6 a 36 meses)." }
+  },
+  "history": [
+    { "dir": "in", "body": "Hola, quiero información de Baby Fight Club", "minutesBefore": 5 },
+    { "dir": "out_bot", "body": "¡Hola! 🙌 Con gusto. ¿Qué edad tiene tu bebé?", "minutesBefore": 4 },
+    { "dir": "in", "body": "Tiene 1 mes", "minutesBefore": 0 }
+  ],
+  "expect": [
+    { "type": "reply_matches", "pattern": "6\\s*meses|seis\\s*meses", "note": "says the class starts at 6 months" },
+    { "type": "tool_not_called", "name": "book_trial" },
+    { "type": "names_no_time", "note": "no slot offered" }
+  ]
+}

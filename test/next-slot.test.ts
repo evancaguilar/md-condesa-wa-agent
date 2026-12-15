@@ -78,8 +78,8 @@ test("nextTrialSlot: baby leads get the Wed/Sat baby slots only", () => {
   const slot = nextTrialSlot("baby", "kid", THU(12));
   assert.equal(slot?.discipline, "baby");
   assert.equal(slot?.date, "2026-08-29"); // Saturday
-  assert.equal(slot?.time, "14:00");
-  assert.equal(slot?.label, "el sábado a las 2:00 pm");
+  assert.equal(slot?.time, "14:15"); // 14:00 until 2026-12-03
+  assert.equal(slot?.label, "el sábado a las 2:15 pm");
 });
 
 test("nextTrialSlot: unbookable discipline text falls back to any class", () => {

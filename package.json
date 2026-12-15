@@ -10,7 +10,9 @@
     "deploy:client": "node tools/deploy-client.mjs",
     "prechat": "node tools/compile-kb.mjs",
     "chat": "tsc --outDir .chatdist --rootDir src --noEmit false --declaration false && echo '{\"type\":\"module\"}' > .chatdist/package.json && node tools/chat-local.mjs",
-    "pretest": "CLIENT=md-condesa node tools/compile-kb.mjs",
+    "preevals": "node tools/compile-kb.mjs",
+    "evals": "tsc -p tsconfig.evals.json && echo '{\"type\":\"module\"}' > .evalsdist/package.json && node tools/run-evals.mjs",
+    "pretest":"CLIENT=md-condesa node tools/compile-kb.mjs",
     "test": "tsc -p tsconfig.test.json && node --test \"dist-test/test/**/*.test.js\""
   },
   "devDependencies": {

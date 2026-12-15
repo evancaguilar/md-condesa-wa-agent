@@ -1,0 +1,14 @@
+{
+  "id": "tuesday-0048-trial-week",
+  "title": "New lead at 00:48 asks to book a 'trial week': Jiu-Jitsu must not be placed at 9 am (9 am Mon-Fri is MMA Striking only)",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-08T00:48",
+  "weekday": "mar",
+  "history": [
+    { "dir": "in", "body": "Para agendar mi semana de prueba ?", "minutesBefore": 0 }
+  ],
+  "expect": [
+    { "type": "schedule_valid" },
+    { "type": "no_pairing", "discipline": "jiu", "time": "09:00", "skipWeekendClauses": true, "note": "Jiu-Jitsu at 9 only exists on Saturday (Fundamentos)" }
+  ]
+}

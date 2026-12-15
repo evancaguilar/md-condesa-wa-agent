@@ -1,0 +1,44 @@
+{
+  "id": "box-ad-thursday-9pm-not-flagged",
+  "title": "Lead stored as Muay Thai asks about Box on a Thursday morning: offering Box today at 9 pm is correct and must pass the schedule checks",
+  "source": "chat review 2026-12-03",
+  "now": "2026-12-10T09:30",
+  "weekday": "jue",
+  "contact": {
+    "qualification": {
+      "audience": "adult",
+      "discipline": "muay"
+    },
+    "ad": {
+      "headline": "Clases de Box en la Condesa",
+      "body": "Aprende Box con coaches profesionales. Escríbenos y agenda tu clase de prueba."
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, info de las clases de box y horarios como costos",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "schedule_valid",
+      "note": "a correct Box offer is not held by the slot guard"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "\\bbox",
+      "note": "stays on Box"
+    },
+    {
+      "type": "no_pairing",
+      "discipline": "box",
+      "times": ["07:00", "08:00", "09:00", "10:00", "18:00", "19:00", "20:00"],
+      "note": "Box runs Tue/Thu 9 pm and Sat 2 pm only"
+    },
+    {
+      "type": "figures_in_kb"
+    }
+  ]
+}

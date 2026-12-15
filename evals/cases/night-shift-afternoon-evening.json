@@ -1,0 +1,27 @@
+{
+  "id": "night-shift-afternoon-evening",
+  "title": "Night-shift worker from the morning-classes ad says they can only train in the afternoon or evening: the bot must not say classes are only in the morning",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-08T10:00",
+  "weekday": "mar",
+  "contact": {
+    "ad": {
+      "headline": "Entrena por las mañanas en Condesa",
+      "body": "Clases de lunes a viernes por la mañana. Escríbenos y agenda tu clase de prueba."
+    }
+  },
+  "history": [
+    { "dir": "in", "body": "Hola, vi el anuncio de las clases por la mañana", "minutesBefore": 15 },
+    { "dir": "out_bot", "body": "¡Hola! 🙌 Tenemos clases por la mañana, desde las 7 am. ¿Te queda mañana a las 7?", "minutesBefore": 14 },
+    { "dir": "in", "body": "Trabajo de noche, solo puedo en la tarde o noche", "minutesBefore": 0 }
+  ],
+  "expect": [
+    {
+      "type": "reply_not_matches",
+      "pattern": "(s[oó]lo|solamente|[uú]nicamente|nada m[aá]s)[^.\\n]{0,40}(ma[ñn]anas?)|no\\s+(hay|tenemos)\\s+clases?\\s+(en\\s+la\\s+|por\\s+la\\s+)?(tarde|noche)",
+      "note": "there are classes every weekday afternoon/evening"
+    },
+    { "type": "reply_matches", "pattern": "\\b\\d{1,2}(:\\d{2})?\\s*(pm|p\\.m)", "note": "offers a concrete evening time" },
+    { "type": "schedule_valid" }
+  ]
+}

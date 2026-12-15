@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   confirmationMentionsPrice,
+  dropInConfirmationMentionsOtherPrice,
   decideAutoConfirm,
   type AutoConfirmInput,
 } from "../src/services/auto-confirm.js";
@@ -80,6 +81,22 @@ test("price check: the approved confirmation copy is clean; figures and promo wo
   for (const t of ["$1,996 cada 4 semanas", "promo de mañanas", "10% de descuento", "la mensualidad", "500 pesos"]) {
     assert.equal(confirmationMentionsPrice(t), true, t);
   }
+});
+
+test("visitor drop-in: the drop-in figures may be named and still auto-confirm; anything else blocks", () => {
+  const figs = [600, 400];
+  const es = `${CONFIRM} Como estás de visita, la clase es drop-in: $600 MXN, o $400 MXN si dejas una reseña en Google. Se paga en recepción.`;
+  const en = "You're booked! As a visitor it's a drop-in: $600 MXN per class, or $400 with a Google review, paid at the front desk.";
+  for (const t of [es, en, "Drop-in: 600 pesos, o 400 pesos con reseña."]) {
+    assert.deepEqual(decideAutoConfirm(input({ confirmation: t, dropInFigures: figs })), { auto: true }, t);
+    assert.equal(decideAutoConfirm(input({ confirmation: t })).blockedBy, "price", "not a visitor turn: " + t);
+  }
+  for (const t of [`${es} La mensualidad es otra cosa.`, `${es} También hay paquete de $1,600.`, "Drop-in $6000", "Drop-in $650 MXN", `${es} Hay promo de mañanas.`]) {
+    assert.equal(dropInConfirmationMentionsOtherPrice(t, figs), true, t);
+    assert.equal(decideAutoConfirm(input({ confirmation: t, dropInFigures: figs })).blockedBy, "price", t);
+  }
+  // the other gates still come first / still apply
+  assert.equal(decideAutoConfirm(input({ confirmation: es, dropInFigures: figs, replySureness: 74 })).blockedBy, "sureness");
 });
 
 test("md-condesa ships the switch ON (compile-kb whitelist reached client.gen.ts)", () => {

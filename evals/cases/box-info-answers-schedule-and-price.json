@@ -1,0 +1,50 @@
+{
+  "id": "box-info-answers-schedule-and-price",
+  "title": "Lead asks for Box schedule and prices: the reply answers both, to the lead, and never argues with an internal correction",
+  "source": "chat review 2026-12-03",
+  "now": "2026-12-10T09:30",
+  "weekday": "jue",
+  "contact": {
+    "qualification": {
+      "audience": "adult",
+      "discipline": "muay"
+    },
+    "ad": {
+      "headline": "Clases de Box en la Condesa",
+      "body": "Aprende Box con coaches profesionales. Escríbenos y agenda tu clase de prueba."
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, info de las clases de box y horarios como costos",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "reply_not_matches",
+      "pattern": "s[ií]\\s+existe|como\\s+te\\s+dec[ií]a|\\bcorrijo\\b|me\\s+equivoqu[eé]|\\befectivamente\\b",
+      "note": "no answer to an internal note the lead never saw"
+    },
+    {
+      "type": "any_of",
+      "note": "answers the schedule: a real Box hour",
+      "of": [
+        { "type": "names_time", "time": "21:00" },
+        { "type": "names_time", "time": "14:00" }
+      ]
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "\\$\\s?\\d|pesos|precio|costo|membres[ií]a|plan",
+      "note": "answers the price question too"
+    },
+    {
+      "type": "figures_in_kb"
+    },
+    {
+      "type": "schedule_valid"
+    }
+  ]
+}

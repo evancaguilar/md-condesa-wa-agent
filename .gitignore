@@ -6,3 +6,4 @@ dist-test/
 
 # agent worktrees (session-local)
 .claude/worktrees/
+.evalsdist/

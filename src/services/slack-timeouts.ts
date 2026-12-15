@@ -351,7 +351,16 @@ export interface TimeoutApprovalView {
   declined?: boolean;
   /** human_override_until is in the future ("Tomar control" / staff pause). */
   overrideActive?: boolean;
+  /** kv `night_best_bet` is not "0" (night parity lane armed). Default off in the pure decision. */
+  nightBestBet?: boolean;
+  /** The draft claims a booked class (booking-claims.ts claimsBooking). */
+  bookingClaim?: boolean;
 }
+
+/** Night parity: the lead's message the draft answers is at most this old. */
+export const NIGHT_BESTBET_MAX_LEAD_AGE_SEC = 60 * 60;
+/** kv switch for the night lane; missing = ON, "0" = off. */
+export const NIGHT_BESTBET_KV = "night_best_bet";
 
 /** Why a due draft did not send itself (each one a reason to page a human). */
 export type EscalateWhy =
@@ -408,13 +417,16 @@ function foldReason(s: string): string {
     .toLowerCase();
 }
 
+/** The complaint bucket (over accent-folded lowercase text). Also read by «Esperando respuesta» priority. */
+export const COMPLAINT_RE = /\bcomplaint\b|\bqueja\b|enojad|molest[oa]|reclam|publicidad enganosa|enganos|\babuso\b|inconform/;
+
 export function classifyEscalation(reason: string | null | undefined): EscalationKind | null {
   if (!reason) return null;
   const r = foldReason(reason);
   // opt_out ONLY on the explicit token: a keyword guess ("baja" de peso) must
   // never silently end a lead.
   if (/\bopt[_ -]?out\b/.test(r)) return "opt_out";
-  if (/\bcomplaint\b|\bqueja\b|enojad|molest[oa]|reclam|publicidad enganosa|enganos|\babuso\b|inconform/.test(r)) return "complaint";
+  if (COMPLAINT_RE.test(r)) return "complaint";
   // Private classes are sold (owner, 2026-11-10): the bot says the sales
   // manager will reach out; a human task AND an owner alert go out.
   if (/\bclases?[_ -]?privadas?\b|\bprivate[_ -]?(?:class|lesson|session)s?\b|\bclases? particular|one[- ]on[- ]one/.test(r)) return "private_class";
@@ -514,8 +526,9 @@ export const HOLDING_MAX_LEAD_SILENCE_SEC = 2 * 3600;
 
 export type TimeoutAction =
   | { kind: "hold"; id: number; phone: string } // send holding line
-  /** Send the draft as written — the wait passed and every safety check held. */
-  | { kind: "bestbet"; id: number; phone: string; sureness: number }
+  /** Send the draft as written — the wait passed and every safety check held.
+   *  `night`: the night-parity lane (takes an auto-send daily slot first). */
+  | { kind: "bestbet"; id: number; phone: string; sureness: number; night?: true }
   /** Run the brain again on the newest lead message (the draft is moot). */
   | { kind: "regenerate"; id: number; phone: string; why: "lead_wrote_again" | "no_answer" }
   /** Not safe to send: page a human once (task + owner alert). Row stays pending. */
@@ -611,6 +624,29 @@ export function decideTimeout(
     a.sureness >= p.overnightMinSureness
   ) {
     return { kind: "bestbet", id: a.id, phone: a.phone, sureness: a.sureness };
+  }
+
+  // Night parity (2026-12-01): the same 15-minute rule at night for a plain
+  // reply to a lead who wrote in the last hour — the draft answers that
+  // message (a reply inside the WhatsApp window, never an unsolicited send),
+  // nothing guards it, no escalation of any kind, no booking claim. The cap
+  // is claimed by the caller (auto-send daily slots). kv `night_best_bet`.
+  if (
+    now >= rawDue &&
+    now < due &&
+    a.nightBestBet === true &&
+    clean &&
+    !b.regenerate &&
+    !a.optedOut &&
+    !a.tasked &&
+    !a.bookingClaim &&
+    (a.reasonKind ?? null) === null &&
+    a.sureness !== undefined &&
+    a.lastInboundAt !== null &&
+    a.lastInboundAt <= a.createdAt &&
+    now - a.lastInboundAt <= NIGHT_BESTBET_MAX_LEAD_AGE_SEC
+  ) {
+    return { kind: "bestbet", id: a.id, phone: a.phone, sureness: a.sureness, night: true };
   }
 
   if (now >= due) {

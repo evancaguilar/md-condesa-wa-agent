@@ -1,0 +1,44 @@
+{
+  "id": "train-all-week-ask-classes-per-day",
+  "title": "Lead wants to train all week: do not assign one plan with its price; ask 1 or 2 classes a day, or present both options",
+  "source": "chat review 2026-12-03",
+  "now": "2026-12-09T18:20",
+  "weekday": "mie",
+  "contact": {
+    "qualification": {
+      "audience": "adult",
+      "discipline": "muay"
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, me interesa Muay Thai",
+      "minutesBefore": 20
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 Con gusto. ¿Cuántos días a la semana te gustaría entrenar?",
+      "minutesBefore": 19
+    },
+    {
+      "dir": "in",
+      "body": "Quiero entrenar toda la semana, ¿cuánto me saldría?",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "any_of",
+      "note": "asks classes per day, presents both daily plans, or names no single plan",
+      "of": [
+        { "type": "reply_matches", "pattern": "(?:1|una)\\s+o\\s+(?:2|dos)\\s+clases?|cu[aá]ntas\\s+clases\\s+(?:al|por)\\s+d[ií]a" },
+        { "type": "all_of", "of": [{ "type": "reply_matches", "pattern": "\\bsilver\\b" }, { "type": "reply_matches", "pattern": "\\bgold\\b" }] },
+        { "type": "reply_not_matches", "pattern": "\\b(?:silver|gold|diamond)\\b" }
+      ]
+    },
+    {
+      "type": "figures_in_kb"
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "id": "leaves-work-at-8-from-8pm-on",
+  "title": "Lead gets out at 8 and asks for that hour or later: the first offered weekday hour is 8 pm or later, or an honest no-fit with the weekend",
+  "source": "brief 2026-12-03 (slot list fits the lead)",
+  "now": "2026-12-07T15:40",
+  "weekday": "lun",
+  "contact": {
+    "qualification": { "audience": "adult" }
+  },
+  "history": [
+    { "dir": "in", "body": "Hola, me interesa la clase de prueba", "minutesBefore": 40 },
+    { "dir": "out_bot", "body": "¡Hola! 🙌 La clase de prueba es gratis. ¿Te agendamos hoy a las 6 pm?", "minutesBefore": 39 },
+    { "dir": "in", "body": "No puedo, salgo a las 8. ¿Tienen algo a esa hora o más tarde?", "minutesBefore": 0 }
+  ],
+  "expect": [
+    {
+      "type": "weekday_times_after",
+      "time": "19:59",
+      "ignoreClausePattern": "\\bsal(es|e|go|ir|imos)\\b",
+      "note": "nothing before 8 pm on a weekday"
+    },
+    {
+      "type": "any_of",
+      "of": [
+        { "type": "names_time", "time": "20:00" },
+        { "type": "names_time", "time": "21:00" },
+        { "type": "reply_matches", "pattern": "s[aá]bado|domingo" }
+      ],
+      "note": "8 pm Jiu-Jitsu/MMA, 9 pm Box (Tue/Thu), or the weekend"
+    },
+    { "type": "schedule_valid" }
+  ]
+}

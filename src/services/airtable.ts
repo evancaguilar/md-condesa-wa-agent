@@ -54,6 +54,9 @@ export interface BookingRecord {
    *  adult vs parent wording from them. */
   cuestionarioVersion?: unknown;
   childName?: unknown;
+  /** `Programa` (leadsMap().audience) raw cell — the no-show / post-trial
+   *  chains read the booked class's program from it (cron/no-show-evidence.ts). */
+  audience?: unknown;
 }
 
 /** Default name of the Airtable trial-outcome field (env-overridable). */
@@ -356,6 +359,11 @@ export async function bookTrial(
   }
   if (isEmpty(cur?.[m.source])) fields[m.source] = sourceValueFor(phone, m);
   if (input.ad && isEmpty(cur?.[m.ad])) fields[m.ad] = input.ad;
+  // A visitor's paid drop-in (services/residency.ts): tag the row so the front
+  // desk charges it. multipleSelects replaces the array — union with current.
+  if (input.visitor && m.visitorTag) {
+    fields[m.tags] = [...new Set([...toStringArray(cur?.[m.tags]), m.visitorTag])];
+  }
 
   const res = await upsertLead(env, phone, fields, fields, current);
   return res.id;
@@ -950,6 +958,7 @@ function toBookingRecord(r: AirtableRecord, resultField: string): BookingRecord 
     cuestionarioEnviado: f[F_SENT] ?? null,
     cuestionarioVersion: f[F_VERSION] ?? null,
     childName: f[m.childName] ?? null,
+    audience: f[m.audience] ?? null,
   };
 }
 

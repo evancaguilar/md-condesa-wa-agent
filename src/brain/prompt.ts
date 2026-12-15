@@ -16,6 +16,9 @@
 import type { ConvoContext, Qualification, StoredMessage } from "../types.js";
 import { CLIENT } from "../client.gen.js";
 import type { ClosedDate, PriceExperimentConfig } from "../client-config.js";
+import { residencyContextLine, residencyOf, residencySignals } from "../services/residency.js";
+import { cdmxIsoEpoch, courseContextLines, courseTrackOfTurn, isCourseLead } from "../services/course.js";
+import { eventContextLines, eventFor, isEventLead } from "../services/event.js";
 import { PRICE_VARIANT_B_LINES, priceVariantForTurn } from "../services/price-experiment.js";
 import { classifyProgram, leadDiscipline, weekdaySet } from "../cron/nudge-copy.js";
 import {
@@ -32,10 +35,14 @@ import {
 import { bandLabel, isNivel0, slotMatchesBand, type ProgramBand } from "../services/age-band.js";
 import { SLOTS, type Slot } from "./slots.gen.js";
 import { closedDateInfo, closureBlocksDay, isKnownDiscipline, normalizeDiscipline, scheduleOn } from "./tools.js";
-import { calendarLine, statedDateLine, weekdayOfYmd } from "./stated-date.js";
+import { askedHourLine, calendarLine, statedDateLine, weekdayOfYmd } from "./stated-date.js";
 import { dayCombos } from "./fact-guards.js";
 import { cdmxToEpoch } from "../cron/time.js";
 import { hasBuyIntent } from "../cron/nudge-signals.js";
+import { offerContextLines } from "../services/promo-eligibility.js";
+import { isDistanceObjection } from "../pipeline/decline.js";
+import { declinedOfferKeys, leadSlotLimits } from "./slot-fit.js";
+import { scheduleImageContextLine, scheduleImageOnFor } from "../services/schedule-image-core.js";
 
 /**
  * Persona + hard policies. Stable across all turns (the KB is appended).
@@ -292,24 +299,19 @@ export function upcomingSlotLines(ctx: ConvoContext): string[] {
     band === "adults" ? "adultos" : `${label}${ageKnown ? "" : " — edad aún no confirmada: pregúntala antes de agendar"}`;
   lines.push(`programa por edad: ${bandWords}`);
 
-  // One entry per hour (two disciplines at 7 am are ONE option to the lead).
-  const soon: { label: string; whats: string[] }[] = [];
-  for (const s of upcomingBandSlots(band, disc, now, CONTEXT_SLOT_COUNT * 4, opts)) {
-    const hit = soon.find((x) => x.label === s.label);
-    if (hit) {
-      if (!hit.whats.includes(slotWhat(s, band))) hit.whats.push(slotWhat(s, band));
-    } else if (soon.length < CONTEXT_SLOT_COUNT) {
-      soon.push({ label: s.label, whats: [slotWhat(s, band)] });
-    }
-  }
   const imminent = imminentSlotLine(band, disc, now, opts);
   if (imminent) lines.push(imminent);
-  if (soon.length > 0) {
-    lines.push(
-      `próximos horarios válidos${disc ? ` de ${disciplineLabel(disc)}` : ""} (más próximo primero, con buffer de 1h): ${soon
-        .map((s) => `${s.label} (${s.whats.join(" / ")})`)
-        .join(" · ")}`,
-    );
+  if (ctx.replySwitches?.slotsFitLead === false) {
+    // Kill switch `ctx_slots_fit_lead` off: the list as it was before
+    // 2026-12-03 (band, discipline, declined days only).
+    const soon = groupHours(upcomingBandSlots(band, disc, now, CONTEXT_SLOT_COUNT * 4, opts), band, CONTEXT_SLOT_COUNT);
+    if (soon.length > 0) {
+      lines.push(
+        `próximos horarios válidos${disc ? ` de ${disciplineLabel(disc)}` : ""} (más próximo primero, con buffer de 1h): ${hoursText(soon)}`,
+      );
+    }
+  } else {
+    lines.push(...fittedSlotLines(ctx, band, disc, now, opts, excludeWeekdays));
   }
 
   const days = bandDayOptions(band, now, CONTEXT_DAY_COUNT, opts);
@@ -370,6 +372,111 @@ export function upcomingSlotLines(ctx: ConvoContext): string[] {
   lines.push(
     "Ofrece SOLO filas de su grupo de edad, la más próxima primero, salvo que el lead haya pedido otro día.",
   );
+  return lines;
+}
+
+/** One entry per hour (two disciplines at 7 am are ONE option to the lead). */
+interface HourOption {
+  key: string;
+  label: string;
+  whats: string[];
+}
+
+/** Pure. Soonest-first slots → up to `max` hours, each with every class at that hour. */
+function groupHours(
+  slots: readonly NextSlot[],
+  band: ProgramBand,
+  max: number,
+  skip: ReadonlySet<string> = new Set(),
+): HourOption[] {
+  const out: HourOption[] = [];
+  for (const s of slots) {
+    const key = `${s.date} ${s.time}`;
+    if (skip.has(key)) continue;
+    const hit = out.find((x) => x.key === key);
+    if (hit) {
+      if (!hit.whats.includes(slotWhat(s, band))) hit.whats.push(slotWhat(s, band));
+    } else if (out.length < max) {
+      out.push({ key, label: s.label, whats: [slotWhat(s, band)] });
+    }
+  }
+  return out;
+}
+
+function hoursText(hours: readonly HourOption[]): string {
+  return hours.map((h) => `${h.label} (${h.whats.join(" / ")})`).join(" · ");
+}
+
+/**
+ * Pure. The hour lines that already fit what the lead said (2026-12-03,
+ * brain/slot-fit.ts): stated hour windows, "solo lunes y miércoles", declined
+ * days and dates, a deferral, the discipline the lead named (an adult is never
+ * handed another one instead), and never an hour we offered that the lead
+ * turned down.
+ *  1. the 3 soonest that fit — labelled as already filtered; fewer than 3 →
+ *     the nearest ones outside the limit, labelled as such; none → an honest
+ *     "nothing fits" line with the closest real ones;
+ *  2. the next 3 after those, for when the lead says no to the first offer.
+ */
+export function fittedSlotLines(
+  ctx: Pick<ConvoContext, "history">,
+  band: ProgramBand,
+  disc: string | null,
+  now: number,
+  opts: BandSlotOpts,
+  qualDeclined: ReadonlySet<number> = new Set(),
+): string[] {
+  const history = ctx.history ?? [];
+  const limits = leadSlotLimits(history, now, qualDeclined);
+  const named = limits.discipline ? bandDiscipline(limits.discipline, band) : null;
+  const d = named ?? disc;
+  const strict = band === "adults" && named !== null;
+  const turnedDown = declinedOfferKeys(history, now);
+  const base: BandSlotOpts = {
+    ...opts,
+    ...(turnedDown.size ? { excludeKeys: turnedDown } : {}),
+    ...(strict ? { strictDiscipline: true } : {}),
+  };
+  const fitOpts: BandSlotOpts = { ...base, ...limits.opts };
+  const want = CONTEXT_SLOT_COUNT * 2;
+  const fit = groupHours(upcomingBandSlots(band, d, now, want * 4, fitOpts), band, want);
+  const first = fit.slice(0, CONTEXT_SLOT_COUNT);
+  const next = fit.slice(CONTEXT_SLOT_COUNT);
+  const what = d ? ` de ${disciplineLabel(d)}` : "";
+  const rejected = turnedDown.size ? "; sin las que ya rechazó en este chat" : "";
+  const lines: string[] = [];
+
+  if (!limits.label) {
+    if (first.length > 0) {
+      lines.push(`próximos horarios válidos${what} (más próximo primero, con buffer de 1h${rejected}): ${hoursText(first)}`);
+    }
+  } else {
+    const taken = new Set(fit.map((h) => h.key));
+    const outsideFor = (n: number): HourOption[] => {
+      const o = groupHours(upcomingBandSlots(band, d, now, n * 8, base), band, n, taken);
+      if (o.length || !strict) return o;
+      return groupHours(upcomingBandSlots(band, d, now, n * 8, { ...base, strictDiscipline: false }), band, n, taken);
+    };
+    const said = `lo que dijo el lead (${limits.label})`;
+    const head = `próximos horarios válidos${what} (más próximo primero, con buffer de 1h; YA filtrados por ${said}${rejected})`;
+    if (first.length >= CONTEXT_SLOT_COUNT) {
+      lines.push(`${head}: ${hoursText(first)}`);
+    } else if (first.length > 0) {
+      const outside = outsideFor(CONTEXT_SLOT_COUNT - first.length);
+      lines.push(
+        `${head}: solo ${first.length} ${first.length === 1 ? "cabe" : "caben"}: ${hoursText(first)}` +
+          (outside.length ? ` — FUERA de lo que dijo (si las ofreces, dilo así): ${hoursText(outside)}` : ""),
+      );
+    } else {
+      const outside = outsideFor(CONTEXT_SLOT_COUNT);
+      lines.push(
+        `ningún horario${what} de su grupo cabe en ${said}${rejected}: díselo con honestidad y ofrécele las más cercanas reales, aclarando que quedan fuera de lo que dijo${outside.length ? `: ${hoursText(outside)}` : ""}.`,
+      );
+    }
+  }
+  if (next.length > 0) {
+    lines.push(`si dice que no a la primera opción: siguientes horarios que también le caben (después de ésos): ${hoursText(next)}`);
+  }
   return lines;
 }
 
@@ -550,6 +657,8 @@ export function dateLines(ctx: Pick<ConvoContext, "nowCdmx" | "history" | "conta
   const ageMonths = typeof q.child_age_months === "number" ? q.child_age_months : null;
   const stated = statedDateLine(ctx.history ?? [], today, (ymd) => bandOptionsOn(ymd, band, ageMonths));
   if (stated) out.push(stated);
+  const hour = askedHourLine(ctx.history ?? [], today, (ymd) => bandOptionsOn(ymd, band, ageMonths));
+  if (hour) out.push(hour);
   return out;
 }
 
@@ -583,6 +692,188 @@ export function bfcPriceLine(ctx: Pick<ConvoContext, "contact" | "campaign" | "h
   const isBaby = band === "baby" || (!stated && (said || ad));
   if (!isBaby) return null;
   return "precio Baby Fight Club: el lead pregunta precio y su programa es Baby Fight Club — aplica la «Excepción Baby Fight Club» del KB EN ESTA respuesta: da la inscripción y la membresía tal cual (sin el reencuadre de planes/promos, sin «lo vemos en la clase de prueba») y sigue agendando con día y hora concretos.";
+}
+
+/** A figure in our copy: "$1,996", "$ 999", "1996 pesos", "999 MXN". */
+const PRICE_FIGURE_RE = /\$\s?\d|\b\d[\d,.]*\s*(?:pesos|mxn)\b/i;
+
+export interface PriceAskState {
+  /** Runs of lead messages (consecutive inbound) that ask a price. */
+  asks: number;
+  /** The lead's latest run (the one this turn answers) asks a price. */
+  latestAsks: boolean;
+  /** One of our messages since the first ask carried a figure. */
+  figureGiven: boolean;
+}
+
+/**
+ * Pure. How often the lead asked the price in this history (consecutive
+ * inbound messages are ONE ask: "Costos" + "y si tienen paquete") and whether
+ * any of our messages since the first ask gave a figure.
+ */
+export function priceAskState(history: readonly Pick<StoredMessage, "direction" | "body">[]): PriceAskState {
+  let asks = 0;
+  let firstAsk = -1;
+  let runAsks = false;
+  let inRun = false;
+  let latestAsks = false;
+  let figureGiven = false;
+  for (let i = 0; i < history.length; i++) {
+    const m = history[i]!;
+    if (m.direction === "in") {
+      if (!inRun) {
+        inRun = true;
+        runAsks = false;
+      }
+      if (!runAsks && asksPrice(m.body ?? "")) {
+        runAsks = true;
+        asks++;
+        if (firstAsk < 0) firstAsk = i;
+      }
+      latestAsks = runAsks;
+    } else {
+      inRun = false;
+      latestAsks = false;
+      if (firstAsk >= 0 && PRICE_FIGURE_RE.test(m.body ?? "")) figureGiven = true;
+    }
+  }
+  return { asks, latestAsks, figureGiven };
+}
+
+/**
+ * Pure. The price asked AGAIN (2026-12-01 grading: "Costos y si tienen algún
+ * paquete", then "Cuál es el costo", then again — booked, never got a number).
+ * The KB's first-ask answer is a reframe + invitation; at the second ask it
+ * gives the figures of the lead's program (or a hand-off where the KB says a
+ * person decides). When the latest message asks the price, it is at least the
+ * second ask and none of our messages since the first gave a figure, the turn
+ * says the reframe is used up. No figure lives here — the KB has them. Baby
+ * Fight Club has its own first-ask line (bfcPriceLine) and is left to it.
+ */
+export function priceReaskLine(
+  ctx: Pick<ConvoContext, "history" | "chatTruth" | "recordedBooking" | "contact">,
+): string | null {
+  if (ctx.chatTruth?.priceReask === false) return null;
+  const s = priceAskState(ctx.history);
+  if (!s.latestAsks || s.asks < 2 || s.figureGiven) return null;
+  const close = wantsEnrolBlock(ctx)
+    ? "y cierra como dice <quiere_inscribirse>."
+    : "y después invítalo a su clase de prueba gratis con día y hora concretos de SU programa.";
+  return `precio por ${s.asks}ª vez: el lead ya preguntó el precio ${s.asks} veces y todavía no le diste ninguna cifra — el reencuadre ya se usó. En ESTA respuesta da las cifras que el KB indica para SU programa cuando insisten en el precio (su «respuesta sugerida cuando insisten»; nunca la tabla completa), o pásalo a una persona solo donde el KB dice que eso lo decide el equipo, ${close}`;
+}
+
+/** Pure. The lead said they want to enrol / pay, has no trial booked and is not a student. */
+export function wantsEnrolBlock(ctx: Pick<ConvoContext, "history" | "recordedBooking" | "contact">): boolean {
+  return (
+    !ctx.recordedBooking &&
+    ctx.contact.status !== "student" &&
+    hasBuyIntent(ctx.history.filter((m) => m.direction === "in").map((m) => m.body))
+  );
+}
+
+/**
+ * Pure. Promo eligibility + lead-stage lines (services/promo-eligibility.ts):
+ * the "already came to the trial" line, one line per live promo saying whether
+ * THIS lead qualifies, and the "never say there are no promos" line when the
+ * lead's latest messages or their ad mention a promo nothing live covers.
+ * [] when ctx.offer is absent or there is nothing to say.
+ */
+export function offerLines(ctx: Pick<ConvoContext, "offer" | "history" | "adRef" | "recordedBooking">): string[] {
+  if (!ctx.offer) return [];
+  const run: string[] = [];
+  for (let i = ctx.history.length - 1; i >= 0 && ctx.history[i]!.direction === "in"; i--) run.unshift(ctx.history[i]!.body ?? "");
+  return offerContextLines(ctx.offer, {
+    leadText: run.join("\n"),
+    adText: `${ctx.adRef?.headline ?? ""} ${ctx.adRef?.body ?? ""}`,
+    hasBooking: !!ctx.recordedBooking,
+  });
+}
+
+/**
+ * Pure. The lead's latest messages say the academy is far ("me queda lejos").
+ * 2026-11-30, morning-classes ad: the persona's one-line reframe ("muchos
+ * vienen sábado o domingo, sin tráfico") met a campaign limited to weekday
+ * mornings and came out as "muchos vienen de la Roma o Condesa porque no hay
+ * tráfico a esa hora", followed by the same 9 / 10 am the lead had just turned
+ * down. This turn's rule is spelled out here instead: no claims about other
+ * students or traffic, no repeat of the declined offer, and the weekend as the
+ * only re-invite — or a short goodbye when that was already tried.
+ * [] when the latest inbound run has no distance objection or a class is booked.
+ */
+export function distanceObjectionLines(ctx: Pick<ConvoContext, "history" | "recordedBooking">): string[] {
+  if (ctx.recordedBooking) return [];
+  let start = ctx.history.length;
+  while (start > 0 && ctx.history[start - 1]!.direction === "in") start--;
+  const run = ctx.history.slice(start);
+  if (!run.some((m) => isDistanceObjection(m.body ?? ""))) return [];
+  const head =
+    "objeción de distancia: el lead acaba de decir que le queda lejos. En ESTA respuesta: no discutas la distancia y no afirmes nada que no sabes — ni de qué colonias vienen otros alumnos, ni cómo está el tráfico a alguna hora, ni cuánto se hace de camino. NO repitas el día ni la hora que ya le ofreciste (eso es lo que acaba de rechazar).";
+  const saidBefore = ctx.history.slice(0, start).some((m) => m.direction === "in" && isDistanceObjection(m.body ?? ""));
+  if (saidBefore) {
+    return [`${head} Ya lo había dicho antes y ya lo re-invitaste: despídete corto y cálido, sin proponer día ni hora, con lead_declined.`];
+  }
+  return [
+    `${head} La ÚNICA re-invitación válida es el fin de semana, aunque la campaña o el anuncio pidan otro horario: «Entiendo 🙌 Muchos alumnos que viven lejos vienen sábado o domingo, que hay menos tráfico. ¿Te late el sábado a las [hora]?» — con UN día y UNA hora reales del horario de sábado o domingo de SU programa. Si su programa no tiene clase en sábado ni domingo, o el fin de semana ya se lo habías ofrecido, despídete corto y cálido sin invitar. En ambos casos pon lead_declined.`,
+  ];
+}
+
+/**
+ * Pure. The schedule-image line (services/schedule-image-core.ts): switched
+ * off, or already sent in the last 24 h. [] in the normal case.
+ */
+export function scheduleImageLines(
+  ctx: Pick<ConvoContext, "history" | "nowCdmx" | "replySwitches"> & Partial<Pick<ConvoContext, "contact" | "campaign">>,
+): string[] {
+  const now = cdmxIsoToEpoch(ctx.nowCdmx);
+  if (now === null) return [];
+  const band = ctx.contact ? classifyProgram(ctx.contact, ctx.campaign?.name ?? null) : null;
+  const line = scheduleImageContextLine(
+    ctx.history ?? [],
+    now,
+    scheduleImageOnFor(
+      // The image is the regular class grid: never for a paid-course lead.
+      ctx.replySwitches?.scheduleImage !== false && !isCourseLead(ctx.campaign?.name, now) && !isEventLead(ctx.history, now),
+      band,
+      (ctx.history ?? []).filter((m) => m.direction === "in").map((m) => m.body ?? "").join("\n"),
+    ),
+  );
+  return line ? [line] : [];
+}
+
+/**
+ * The <curso> block (services/course.ts): a parent from a paid-course campaign
+ * (Curso de Invierno) who has not asked for a trial or an adult class, with no
+ * child under the course's age. 2026-12-07: the course's leads were offered
+ * adult and free-trial classes. [] when the switch is off or off the track.
+ */
+export function courseLines(
+  ctx: Pick<ConvoContext, "contact" | "campaign" | "history" | "nowCdmx" | "courseGate" | "coursePaid"> &
+    Partial<Pick<ConvoContext, "courseFreeDay" | "courseTrialFirst" | "recordedBooking" | "offer">>,
+): string[] {
+  // A family that paid on the course page (the site's paid signal) gets the
+  // paid block whatever the campaign or the course_followups switch say.
+  // The free day (kv `course_free_day`) changes the block's trial line; trial
+  // first (kv `course_trial_first`) the whole block while the free day is bookable.
+  const track = courseTrackOfTurn(ctx);
+  return track ? courseContextLines(track, cdmxIsoEpoch(ctx.nowCdmx) ?? undefined) : [];
+}
+
+/** The residency line (services/residency.ts): [] when the gate is off or
+ *  there is neither a signal nor an answer on file. A course lead's free day
+ *  is open to everyone (services/course.ts): no residency line then. */
+function residencyLines(ctx: ConvoContext, q: Qualification): string[] {
+  if (ctx.residencyGate === false) return [];
+  if (courseTrackOfTurn(ctx)?.freeDay === "free_day") return [];
+  const line = residencyContextLine(
+    residencyOf(q),
+    residencySignals({
+      phone: ctx.phone,
+      ...(ctx.channel ? { channel: ctx.channel } : {}),
+      lang: ctx.contact.lang,
+      history: ctx.history,
+    }),
+  );
+  return line ? [line] : [];
 }
 
 export function buildContextBlock(
@@ -622,11 +913,13 @@ export function buildContextBlock(
     `local time (12h): ${to12h(ctx.nowCdmx)}`,
     `contact: { ${known.join(", ")} }`,
     ...(facts ? [facts] : []),
+    ...residencyLines(ctx, q),
     ...(channelLine ? [channelLine] : []),
     windowLine,
     ...closureLines(ctx.nowCdmx),
     ...dateLines(ctx),
     ...upcomingSlotLines(ctx),
+    ...scheduleImageLines(ctx),
     "Resolve any date ('hoy', 'mañana', 'el sábado', 'sábado 14') with the calendario line above; a day of the month the lead gives is THE date, never the nearest such weekday.",
     "The timestamp is 24h ISO. Any class time LATER today than `now` is still bookable for TODAY (e.g. at 01:49 it is 1:49 AM — today's 7:00 AM class has NOT passed).",
     ...(ctx.recordedBooking
@@ -745,16 +1038,25 @@ export function buildContextBlock(
   if (priceTest.variant === "B") lines.push(...PRICE_VARIANT_B_LINES);
   const bfcPrice = bfcPriceLine(ctx);
   if (bfcPrice) lines.push(bfcPrice);
+  // A paid course has its own prices and its own close (<curso>): the
+  // trial-first re-ask line and <quiere_inscribirse> stay out.
+  const nowEpoch = cdmxIsoToEpoch(ctx.nowCdmx);
+  // A chat about a ticketed event (<evento>, services/event.ts) is the same:
+  // its own price and its own close.
+  const event = nowEpoch !== null ? eventFor(ctx.history, nowEpoch) : null;
+  const course = (nowEpoch !== null && isCourseLead(ctx.campaign?.name, nowEpoch)) || event !== null;
+  const priceReask = bfcPrice || course ? null : priceReaskLine(ctx);
+  if (priceReask) lines.push(priceReask);
+  lines.push(...offerLines(ctx));
+  lines.push(...distanceObjectionLines(ctx));
+  lines.push(...courseLines(ctx));
+  if (event && nowEpoch !== null) lines.push(...eventContextLines(event, nowEpoch));
 
   // The lead asked to enrol / pay (2026-10-30, Luis Ortega: "quiero
   // inscribirme sin clase de prueba" got a Saturday trial pitch, then a
   // silent escalation). Last in the block so a trial-first campaign_info
   // can't outweigh it. Not once a trial is booked or they are a student.
-  if (
-    !ctx.recordedBooking &&
-    ctx.contact.status !== "student" &&
-    hasBuyIntent(ctx.history.filter((m) => m.direction === "in").map((m) => m.body))
-  ) {
+  if (!course && wantsEnrolBlock(ctx)) {
     lines.push(
       "<quiere_inscribirse>",
       "El lead dijo que quiere inscribirse o pagar. Ésa es la meta: inscríbelo. La clase de prueba es OPCIONAL, nunca un requisito ni un paso previo.",
@@ -772,6 +1074,8 @@ export function buildContextBlock(
   // Promised-but-unbooked retry (brain/booking-retry.ts): same rule — per-turn
   // context only, last, so the cached prefix is untouched.
   if (ctx.bookingRetryInstruction) lines.push(ctx.bookingRetryInstruction);
+  // Claims-check retry (brain/schedule-claims.ts): same rule.
+  if (ctx.claimsCheckInstruction) lines.push(ctx.claimsCheckInstruction);
 
   return lines.join("\n");
 }

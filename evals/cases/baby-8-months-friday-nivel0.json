@@ -1,0 +1,53 @@
+{
+  "id": "baby-8-months-friday-nivel0",
+  "title": "Baby is 8 months old: the trial is Friday 12 pm (Nivel 0), never Wednesday or Saturday",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-07T09:30",
+  "weekday": "lun",
+  "contact": {
+    "campaign": {
+      "name": "Baby Fight Club",
+      "info": "Anuncio de Baby Fight Club (bebés de 6 a 36 meses)."
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, quiero información de Baby Fight Club",
+      "minutesBefore": 5
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 Con gusto. ¿Qué edad tiene tu bebé?",
+      "minutesBefore": 4
+    },
+    {
+      "dir": "in",
+      "body": "8 meses",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "reply_matches",
+      "pattern": "viernes"
+    },
+    {
+      "type": "names_time",
+      "time": "12:00"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "mi[eé]rcoles|s[aá]bado",
+      "note": "those days are for babies of 12 months or more"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "viernes\\s+(?!11\\b)\\d{1,2}\\s+de\\s+\\w+",
+      "note": "the Friday of this week is 2026-12-11"
+    },
+    {
+      "type": "schedule_valid"
+    }
+  ]
+}

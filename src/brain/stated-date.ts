@@ -392,6 +392,53 @@ export function statedDateLine(
   return `fecha que ${who}: «${s.text}» = ${longDateEs(s.ymd)} (${s.ymd}). Ésa es la fecha: agenda trial_date ${s.ymd} y en la confirmación escribe «${WEEKDAY_NAMES_ES[weekdayOfYmd(s.ymd)]} ${parseYmd(s.ymd)!.d}» — nunca «hoy»/«mañana» ni el ${WEEKDAY_NAMES_ES[weekdayOfYmd(s.ymd)]} más próximo si no es esa fecha.${tail}`;
 }
 
+/** "a las 6", "a las 6:30 pm", "tipo 7 de la noche", "at 6" — the hour the lead named. */
+const ASKED_HOUR_RE =
+  /\b(?:a\s+las?|tipo|como\s+a\s+las?|at)\s+(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.?\s?m\.?|p\.?\s?m\.?|de\s+la\s+(?:manana|tarde|noche))?/;
+
+/**
+ * Pure. When the lead's last run of messages asks for ONE date plus an hour
+ * ("Mañana a las 6 no tienen?"), the <context> line that answers it from the
+ * grid: the rows of their group at that hour (am or pm when they did not say),
+ * or that there is none. 2026-12-03: the bot denied a 6 pm class that exists
+ * because the soonest-first lines only listed that day's morning. Null when the
+ * run names no date, several dates, no hour, or the day is closed.
+ */
+export function askedHourLine(
+  history: readonly DatedMessage[],
+  todayYmd: string,
+  optionsFor: (ymd: string) => string[] | null,
+): string | null {
+  let i = history.length - 1;
+  const run: string[] = [];
+  while (i >= 0 && history[i]!.direction === "in") {
+    run.unshift(history[i]!.body);
+    i--;
+  }
+  if (run.length === 0) return null;
+  const text = normDate(run.join("\n"));
+  const refs = findDateRefs(text, todayYmd).filter((r) => r.kind !== "week");
+  const days = [...new Set(refs.map((r) => r.ymd))];
+  // Today is left to the soonest-first lines: they know which hours already passed.
+  if (days.length !== 1 || days[0] === todayYmd || refs.some((r) => r.weekdayMismatch)) return null;
+  const m = ASKED_HOUR_RE.exec(text);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = m[2] ?? "00";
+  if (h < 1 || h > 12) return null;
+  const mer = m[3] ? (/^a|manana/.test(m[3]) ? "am" : "pm") : null;
+  const opts = optionsFor(days[0]!);
+  if (opts === null) return null;
+  const wanted = (mer ? [mer] : ["am", "pm"]).map((x) => `${h}:${min} ${x} `);
+  const hits = opts.filter((o) => wanted.some((w) => o.startsWith(w)));
+  const day = longDateEs(days[0]!);
+  const asked = `«${m[0].trim()}»`;
+  if (hits.length) {
+    return `hora que pidió el lead: ${asked} el ${day} → SÍ existe en su grupo: ${hits.join(", ")}. Respóndele que sí y ofrécele ESA clase; no digas que no hay.`;
+  }
+  return `hora que pidió el lead: ${asked} el ${day} → a esa hora NO hay clase de su grupo. Opciones de ese día: ${opts.length ? opts.join(", ") : "ninguna"}. Dilo en una línea y ofrece la más cercana a esa hora.`;
+}
+
 function nearestWeekdayTo(ymd: string, wd: number): string {
   return addDaysYmd(ymd, (wd - weekdayOfYmd(ymd) + 7) % 7);
 }

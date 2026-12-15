@@ -1,6 +1,6 @@
 // Inbound pipeline. Gate order is EXACTLY as architecture.md §Inbound pipeline:
 // dedupe → kill switch → opt-out → reto login → campaign tagging → promo button → student → human override
-// → crisis → campaign first-reply → 8s debounce → brain → route reply.
+// → crisis → campaign first-reply → 8s debounce → acknowledgement gate → brain → route reply.
 // Brain/Slack/Airtable arrive as injected ports.
 
 import type {
@@ -41,6 +41,7 @@ import {
 } from "../db/queries.js";
 import { withTemplateText } from "../services/template-text.js";
 import { flagOptOutInAirtable, syncLead } from "../services/lead-sync.js";
+import { refreshLeadInterest } from "../services/lead-interest-db.js";
 import {
   appendCampaignAdId,
   cancelFollowupsByKinds,
@@ -105,6 +106,7 @@ import { applyDecline, clearDecline, getDeclineMarker } from "../services/declin
 import { isRetoLoginRequest, retoLoginConfigured } from "./reto-login.js";
 import { requestRetoLogin } from "../services/reto-login.js";
 import { hasBuyIntent } from "../cron/nudge-signals.js";
+import { skipAcknowledgementTurn } from "./ack-gate.js";
 import { compileSafetyPatterns, matchesSafety } from "./safety.js";
 import { sendText, WindowClosedError } from "../services/send.js";
 import { afterBookingConfirmed, personalizeBookingConfirmation } from "../services/cuestionario.js";
@@ -158,6 +160,8 @@ import {
   transcribe,
 } from "../services/media.js";
 import { lookupAdMeta } from "../services/ad-meta.js";
+import { noteCampaignMiss } from "../services/campaign-miss.js";
+import { loadOfferContext } from "../services/lead-stage.js";
 import { attributionFor, decorateBookingLinks } from "../services/booking-link.js";
 import {
   googleClickKey,
@@ -176,8 +180,25 @@ import {
   type FinalizeBookingInput,
 } from "../services/booking-core.js";
 import { armNudges, BOOKING_KINDS, cancelNudges } from "../cron/nudges.js";
-import { parseQualification } from "../cron/nudge-copy.js";
+import { loadCoursePaid } from "../cron/course-followups.js";
+import { asksPrivateClass, promiseOwnerAlertText, promiseTaskText, routeHandoffSource } from "./handoff.js";
+import { applyHandoff } from "../services/handoff-hold.js";
+import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
+import { BOOKING_LEAD_KIND, bookingLeadMessage, bookingLeadMeta } from "../services/booking-lead-time.js";
+import { writeOpsLog } from "../services/ops-log.js";
 import { mergeQualUpdate, programSignalUpdate } from "../services/program-signal.js";
+import { leadRunBodies, loadChatTruthSwitches, profileUpdateForTurn, reviveAskedDaysFor } from "../services/chat-truth.js";
+import { loadReplySwitches } from "../services/reply-switches.js";
+import {
+  attachScheduleFor,
+  scheduleImageOnFor,
+  scheduleImageApprovalKey,
+  sendScheduleImageAfterText,
+  withScheduleMarker,
+} from "../services/schedule-image.js";
+import { RESIDENCY_GATE_KEY, dropInPrices } from "../services/residency.js";
+import { COURSE_FOLLOWUPS_KEY, COURSE_FREE_DAY_KEY, COURSE_TRIAL_FIRST_KEY, isCourseLead } from "../services/course.js";
+import { isEventLead } from "../services/event.js";
 import { detectLanguage } from "../services/lang-detect.js";
 import { setQualification } from "../db/queries.js";
 import type { InboundReferral } from "../routes/webhook-parse.js";
@@ -498,11 +519,10 @@ export async function processInbound(
         );
       }
     }
+    const adTextNorm = [adTextForMatch(msg.referral), adMetaNorm].filter(Boolean).join(" ");
     const match = matchCampaignTiered({
       sourceId: msg.referral?.sourceId,
-      adTextNorm: [adTextForMatch(msg.referral), adMetaNorm]
-        .filter(Boolean)
-        .join(" "),
+      adTextNorm,
       bodyNorm: normalizeText(body),
       campaigns: activeCampaigns,
     });
@@ -517,7 +537,7 @@ export async function processInbound(
       await setContactCampaign(env.DB, msg.phone, match.id);
       // Auto-learn: best-effort, off the reply path; the ops_log note fires only
       // on a real append (once per new ad, not per message).
-      const learnId = adIdToLearn(match, msg.referral?.sourceId);
+      const learnId = adIdToLearn(match, msg.referral?.sourceId, { campaigns: activeCampaigns, adTextNorm });
       if (learnId !== null && matchedCampaign) {
         const campaignName = matchedCampaign.name;
         ctx.waitUntil(
@@ -539,6 +559,12 @@ export async function processInbound(
         );
       }
     }
+  }
+  // 3b'. An ad the bot has no campaign for: one owner note per ad per CDMX day
+  // (services/campaign-miss.ts). Off the reply path; nothing changes for the lead.
+  if (msg.referral && matchedCampaign === null) {
+    const referral = msg.referral;
+    ctx.waitUntil(noteCampaignMiss(env.DB, ports.slack, referral, Math.floor(Date.now() / 1000)));
   }
 
   let contact = await getContact(env.DB, msg.phone);
@@ -596,16 +622,19 @@ export async function processInbound(
   {
     const needsLeadCreate = contact.airtable_lead_id === null;
     const campaignJustMatched = matchedCampaign !== null;
-    if (needsLeadCreate || campaignJustMatched) {
-      ctx.waitUntil(
-        (async () => {
-          if (needsLeadCreate) await syncLead(env, msg.phone, "lead_created");
-          if (campaignJustMatched) {
-            await syncLead(env, msg.phone, "campaign_matched");
-          }
-        })(),
-      );
-    }
+    ctx.waitUntil(
+      (async () => {
+        if (needsLeadCreate) await syncLead(env, msg.phone, "lead_created");
+        if (campaignJustMatched) {
+          await syncLead(env, msg.phone, "campaign_matched");
+        }
+        // Interest level per offer (services/lead-interest.ts, kv switch
+        // `lead_interest`): graded from the lead's own messages by fixed
+        // rules, stored when it rises. In the SAME chain, after the sync, so
+        // its Tags write never races the rules engine's. Never throws.
+        await refreshLeadInterest(env, msg.phone, Math.floor(Date.now() / 1000));
+      })(),
+    );
   }
 
   // 3z. Promo button a human answers (promo-button.ts): no auto-reply, alert
@@ -863,7 +892,10 @@ export async function processInbound(
     // Age / day / hour / uncovered discipline already in the text ⇒ the brain
     // answers alone (joss_bfc_mini: "niña de 4 años" got the 12–36-month pitch;
     // welcome_resend: "Jueves 7:00am" got the Reto welcome again).
-    const skipCanned = shouldSkipCannedWelcome(body, matchedCampaign);
+    // One message only (Evan 2026-12-03): a first message that asks its own
+    // question gets the AI reply alone — never the canned welcome plus a
+    // second message. The bare prefill keeps the instant welcome.
+    const skipCanned = shouldSkipCannedWelcome(body, matchedCampaign) || realQuestion;
     // Booking links inside the welcome carry the lead's ad as utm params so
     // the site's form prefill credits it (see services/booking-link.ts).
     const canned =
@@ -1097,13 +1129,27 @@ export async function buildBrainContext(
   nowSec: number,
   o: { referral?: InboundMessage["referral"]; justSentWelcome?: string | undefined; turn?: BrainTurnOptions } = {},
 ): Promise<{ ctx: ConvoContext; history: StoredMessage[] } | null> {
-  const fresh = await getContact(env.DB, phone);
+  let fresh = await getContact(env.DB, phone);
   if (!fresh) return null;
   const history = await withTemplateText(
     env,
     await recentMessages(env.DB, phone, HISTORY_LIMIT, nowSec - HISTORY_WINDOW_SECONDS),
     fresh.name,
   );
+  // The stored profile follows the chat (services/chat-truth.ts): a declined
+  // day the lead now asks about stops being declined before the context is built.
+  const chatTruth = await loadChatTruthSwitches(env.DB);
+  if (chatTruth.profile) fresh = await reviveAskedDaysFor(env.DB, fresh, history);
+  // Residency gate kill switch (services/residency.ts): missing / unreadable = ON.
+  const residencyGate = ((await kvGet(env.DB, RESIDENCY_GATE_KEY).catch(() => null)) ?? "").trim() !== "0";
+  // Paid-course block kill switch (services/course.ts): missing / unreadable = ON.
+  const courseGate = ((await kvGet(env.DB, COURSE_FOLLOWUPS_KEY).catch(() => null)) ?? "").trim() !== "0";
+  // Free day for course leads (services/course.ts): missing / unreadable = ON.
+  const courseFreeDay = ((await kvGet(env.DB, COURSE_FREE_DAY_KEY).catch(() => null)) ?? "").trim() !== "0";
+  // Trial first for course leads (services/course.ts): missing / unreadable = ON (needs the free day on).
+  const courseTrialFirst = ((await kvGet(env.DB, COURSE_TRIAL_FIRST_KEY).catch(() => null)) ?? "").trim() !== "0";
+  // The course page's paid signal (cron/course-followups.ts): [] when off / none / unreadable.
+  const coursePaid = await loadCoursePaid(env, phone, nowSec);
   const windowOpen =
     (fresh.last_inbound_at ?? 0) > nowSec - WINDOW_SECONDS;
   const trainingWheels = await getTrainingWheels(env);
@@ -1164,6 +1210,11 @@ export async function buildBrainContext(
     console.error("[inbound] recordedBooking read failed", phone, err);
   }
 
+  // Lead stage + live promos for the per-turn offer lines (services/lead-stage.ts).
+  const offer = await loadOfferContext(env.DB, fresh, nowSec);
+  // Slot-offer switches (services/reply-switches.ts): one kv read, two rows.
+  const replySwitches = await loadReplySwitches(env.DB);
+
   const cdmx = cdmxNow();
   const brainCtx: ConvoContext = {
     phone,
@@ -1182,6 +1233,14 @@ export async function buildBrainContext(
     ...(o.turn?.reschedule ? { reschedule: true } : {}),
     ...(o.turn?.leadCancel ? { leadCancel: o.turn.leadCancel } : {}),
     ...(o.turn?.originAnswer ? { originAnswer: o.turn.originAnswer } : {}),
+    ...(offer ? { offer } : {}),
+    chatTruth,
+    replySwitches,
+    residencyGate,
+    courseGate,
+    courseFreeDay,
+    courseTrialFirst,
+    ...(coursePaid.length ? { coursePaid } : {}),
   };
 
   return { ctx: brainCtx, history };
@@ -1228,6 +1287,18 @@ export async function runBrainTurn(
   });
   if (!built) return;
   const { ctx: brainCtx, history } = built;
+
+  // 6b. Acknowledgement gate (pipeline/ack-gate.ts): a burst of pure "ok /
+  // gracias / Amén / 👍" after we already said goodbye once gets no brain turn
+  // and no reply. Not on welcome / hint / override-check turns. Uses the
+  // history just read (kill switch kv ack_gate_enabled read only on a skip).
+  if (
+    await skipAcknowledgementTurn(env.DB, { history, msg, nowSec, turn: { justSentWelcome, ...(opts ?? {}) } }, (p) =>
+      armNudges(env, p),
+    )
+  ) {
+    return;
+  }
 
   const result = await ports.brain.respond(brainCtx);
   // The 8s debounce is check-then-act: two inbound messages a few seconds
@@ -1339,6 +1410,9 @@ async function routeResult(
             : (lastIn?.body ?? ""),
         postNote: (t, meta) => ports.slack.postNote(t, { kind: "decline", meta }),
       });
+      // The stop the brain just set lowers the interest level now, not on the
+      // lead's next message (services/lead-interest.ts). Never throws.
+      await refreshLeadInterest(env, phone, Math.floor(Date.now() / 1000));
     }
   } else if ((result.action === "send" || result.action === "draft") && result.leadInterested) {
     const marker = await getDeclineMarker(env.DB, phone);
@@ -1349,6 +1423,43 @@ async function routeResult(
           meta: { phone, cleared: true },
         })
         .catch(() => {});
+    }
+  }
+
+  // Hand-off hold (pipeline/handoff.ts): the turn hands the lead to a human —
+  // escalate_to_human, a task-kind draft, or a reply whose TEXT promises that
+  // a person will contact them. Set BEFORE any delivery path (like the
+  // declined stop) so the armNudges that follows the send, here or on
+  // approval, arms nothing: no "todavía no has agendado" an hour after "te
+  // contacta nuestro equipo" (2026-11-30). A promise that came with no
+  // task-kind escalation (the model left escalation_reason empty) also gets
+  // its #wa-leads task here — once per hand-off — so it is never hollow.
+  const handoffSource = routeHandoffSource({
+    action: result.action,
+    escalationKind: escKind,
+    needsTask: escalationNeedsTask(escKind),
+    ...(result.action === "send" || result.action === "draft" ? { message: result.message } : {}),
+  });
+  if (handoffSource && ctx.contact.status !== "student") {
+    const promised = result.action === "send" || result.action === "draft" ? result.message : "";
+    const held = await applyHandoff(env.DB, phone, handoffSource, {
+      text: handoffSource === "promise" ? promised : (escReason ?? ""),
+      postNote: (t, meta) => ports.slack.postNote(t, { kind: "followup", meta }),
+    });
+    if (handoffSource === "promise" && held.fresh) {
+      const lastIn = [...history].reverse().find((m) => m.direction === "in");
+      try {
+        await taskNote(ports.slack, promiseTaskText(phone, promised, lastIn?.body ?? "", result.action === "draft"));
+        // Private classes also alert the owner (owner rule, 2026-11-10).
+        if (history.slice(-8).some((m) => m.direction === "in" && asksPrivateClass(m.body))) {
+          await alertNote(ports.slack, promiseOwnerAlertText(phone), {
+            kind: "approvals",
+            meta: { phone, escalation: "private_class", detected: "text" },
+          });
+        }
+      } catch (err) {
+        console.error("[routeResult] hand-off task failed", phone, err);
+      }
     }
   }
 
@@ -1459,6 +1570,16 @@ async function routeResult(
         skipLeadSync: i > 0,
       });
     }
+    // Booking lead time (services/booking-lead-time.ts): one ops_log row per
+    // booked person, read by /admin/api/metrics/booking-lead-time. Fail-soft.
+    {
+      const bookedAt = Math.floor(Date.now() / 1000);
+      const band = classifyProgram(ctx.contact, ctx.campaign?.name ?? null);
+      for (const booking of list) {
+        const meta = bookingLeadMeta({ ...booking, band }, history, bookedAt);
+        await writeOpsLog(env.DB, { level: "info", kind: BOOKING_LEAD_KIND, message: bookingLeadMessage(meta), meta: { ...meta } }, bookedAt);
+      }
+    }
     // ONE confirmation message (owner, 2026-10-16): the brain's text carries
     // the lead's signed /tu-primera-clase/?t= link (its generic link swapped,
     // or added) and the closing paragraph. Done BEFORE queueing, so the
@@ -1523,6 +1644,7 @@ async function routeResult(
           "high",
           history,
           true,
+          false,
           result.recordId,
         );
       } finally {
@@ -1560,18 +1682,39 @@ async function routeResult(
         console.error("[routeResult] lead name update failed", phone, err);
       }
     }
-    // send_reply child_name / child_age_years / preferred / declined days →
-    // qualification (merge; a missing age never erases a stated one).
-    if (result.qualUpdate) {
+    // send_reply class_for / child_name / child_age_years / preferred / declined
+    // days → qualification (merge; a missing age never erases a stated one),
+    // plus the adult backstop on the lead's own words (services/chat-truth.ts).
+    const qualUpdate = profileUpdateForTurn(result.qualUpdate, leadRunBodies(history), ctx.chatTruth?.profile !== false);
+    if (qualUpdate) {
       try {
         const fresh = await getContact(env.DB, phone);
-        const merged = mergeQualUpdate(parseQualification(fresh ?? ctx.contact), result.qualUpdate);
+        const merged = mergeQualUpdate(parseQualification(fresh ?? ctx.contact), qualUpdate);
         if (merged) await setQualification(env.DB, phone, JSON.stringify(merged));
       } catch (err) {
         console.error("[routeResult] qualification update failed", phone, err);
       }
     }
   }
+
+  // send_reply.attach_schedule (services/schedule-image.ts): the schedule
+  // image follows the text on every delivery path below — directly after a
+  // send, or via the approval's kv flag when a person (or the best-bet
+  // timeout) sends the draft. Not when the switch is off or the image already
+  // went out in the last 24 h (the send-time kv claim enforces that too).
+  const attachSchedule = attachScheduleFor(
+    result,
+    scheduleImageOnFor(
+      // The image is the regular class grid: never for a paid-course lead (services/course.ts).
+      ctx.replySwitches?.scheduleImage !== false &&
+        !isCourseLead(ctx.campaign?.name, Math.floor(Date.now() / 1000)) &&
+        !isEventLead(ctx.history, Math.floor(Date.now() / 1000)),
+      classifyProgram(ctx.contact, ctx.campaign?.name ?? null),
+      result.message,
+    ),
+    history,
+    Math.floor(Date.now() / 1000),
+  );
 
   // Override v2 turn: a staff reply paused the bot and nobody answered the
   // lead's next message for an hour. Direct send only when the model is ≥ 70 %
@@ -1583,7 +1726,7 @@ async function routeResult(
       guarded: result.action === "draft" && (result.reason?.includes("⚠️") ?? false),
     });
     if (route === "send") {
-      const delivered = await deliverOrDraft(env, ports, ctx, result.message, "high", history);
+      const delivered = await deliverOrDraft(env, ports, ctx, result.message, "high", history, false, attachSchedule);
       if (delivered) await supersedeStalePending(env, ports, phone);
       return;
     }
@@ -1598,6 +1741,7 @@ async function routeResult(
       result.awaitingReply ?? true,
       result.confidence,
       result.sureness,
+      attachSchedule,
     );
     return;
   }
@@ -1612,7 +1756,7 @@ async function routeResult(
     !opts?.forceReview;
 
   if (autoSend) {
-    const delivered = await deliverOrDraft(env, ports, ctx, result.message, "high", history);
+    const delivered = await deliverOrDraft(env, ports, ctx, result.message, "high", history, false, attachSchedule);
     // Same staleness rule as the book branch: a reply built from the full
     // conversation just went out, so any older pending card is obsolete.
     // (deliverOrDraft === false means it queued an approval itself, and
@@ -1652,6 +1796,8 @@ async function routeResult(
           result.message,
           "high",
           history,
+          false,
+          attachSchedule,
         );
         if (!delivered) {
           await releaseAutoSendSlot(env.DB, lane.day);
@@ -1711,6 +1857,7 @@ async function routeResult(
     opts?.forceReview ? false : (result.awaitingReply ?? true),
     result.confidence,
     opts?.forceReview ? undefined : result.sureness,
+    attachSchedule,
   );
 }
 
@@ -1737,6 +1884,8 @@ async function deliverOrDraft(
   confidence: "high" | "low",
   history: StoredMessage[],
   bookingOrigin = false,
+  /** send_reply.attach_schedule: the schedule image right after the text. */
+  attachSchedule = false,
   /** Booking's Leads record (features.trialQr: the QR it carries). */
   qrRecordId?: string | null,
 ): Promise<boolean> {
@@ -1760,11 +1909,16 @@ async function deliverOrDraft(
         bookingOrigin,
         true,
         confidence,
+        undefined,
+        attachSchedule,
       );
       return false;
     }
     throw err;
   }
+  // The text landed: the schedule image goes right after it (never throws;
+  // switch, 24 h limit and window are checked at send time).
+  if (attachSchedule) await sendScheduleImageAfterText(env, ctx.phone);
   // Bot reply landed with the lead. Arm (or re-arm) the nudge drip. armNudges is
   // internally conditional: it only arms status='lead' with no active booking,
   // no override, and under the rolling cap — so booking-confirmation sends and
@@ -1787,6 +1941,13 @@ async function autoConfirmFor(
   confirmation: string,
   opts?: BrainTurnOptions,
 ): Promise<{ auto: boolean; blockedBy?: string }> {
+  // A visitor's paid drop-in names its price on purpose (services/residency.ts).
+  const turnBookings = result.bookings?.length ? result.bookings : [result];
+  const dropIn = dropInPrices();
+  const dropInFigures =
+    dropIn && turnBookings.every((b) => b.visitor === true)
+      ? [dropIn.perClass, ...(dropIn.withReview ? [dropIn.withReview] : [])]
+      : null;
   const decision = decideAutoConfirm({
     featureOn: CLIENT.features.autoConfirmBookings === true,
     forceReview: !!opts?.forceReview,
@@ -1805,6 +1966,7 @@ async function autoConfirmFor(
       ...(typeof b.childAgeMonths === "number" ? { childAgeMonths: b.childAgeMonths } : {}),
     })),
     storedAgeMonths: parseQualification(ctx.contact).child_age_months ?? null,
+    ...(dropInFigures ? { dropInFigures } : {}),
   });
   if (!decision.auto) return decision;
   try {
@@ -2024,8 +2186,11 @@ async function queueApproval(
   confidence: "high" | "low" = "low",
   /** Model's 0–100 self-report; drives the card chip + the 1h best-bet timeout. */
   sureness?: number,
+  /** send_reply.attach_schedule: kv flag + a marker line the approver sees. */
+  attachSchedule = false,
 ): Promise<number> {
-  const contextText = approvalContextText(history);
+  const transcript = approvalContextText(history);
+  const contextText = attachSchedule ? withScheduleMarker(transcript) : transcript;
   const id = await createSupersedingApproval(
     env,
     ports,
@@ -2038,6 +2203,9 @@ async function queueApproval(
   // draft is approved/edited later. Kept off the stored context column, which is
   // rendered verbatim in Slack + the dashboard.
   if (bookingOrigin) await kvSet(env.DB, bookingApprovalKey(id), "1");
+  // Schedule-image marker (same side-channel): approve / edit / best-bet send
+  // the image after the text (services/approvals.ts runPostSendEffects).
+  if (attachSchedule) await kvSet(env.DB, scheduleImageApprovalKey(id), "1");
   // Not-waiting marker (kv, like bookingOrigin): timeout cron skips the holding
   // line for closings. Only written when false — missing key = waiting.
   if (!awaitingReply) await kvSet(env.DB, awaitingReplyKey(id), "0");

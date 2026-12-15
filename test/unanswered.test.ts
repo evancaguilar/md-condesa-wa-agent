@@ -229,7 +229,9 @@ test("selectUnanswered: 20-min wait, 7-day age, pending/handled/opted-out hidden
   const many = Array.from({ length: 70 }, (_, i) => facts({ phone: `52155000000${String(i).padStart(2, "0")}`, lastTs: NOW - H - i }));
   const out = selectUnanswered(many, o);
   assert.equal(out.length, 60);
-  assert.ok(out[0]!.lastTs >= out[1]!.lastTs);
+  // 2026-12-01: the cap keeps the freshest; shown longest wait first.
+  assert.ok(out[0]!.since <= out[1]!.since);
+  assert.ok(out.every((it) => it.lastTs >= NOW - H - 59));
 });
 
 // ---- time / cache / Slack text ----------------------------------------------
@@ -399,7 +401,8 @@ test("computeUnanswered: the three 2026-11-11 cases surface with their reason", 
   const items = await computeUnanswered(db, NOW);
   assert.deepEqual(
     items.map((i) => i.phone),
-    ["5215533333333", "5215511111111", "5215522222222"], // newest last message first
+    // 2026-12-01: class first (the student), then the longest wait.
+    ["5215533333333", "5215522222222", "5215511111111"],
   );
   const byPhone = new Map(items.map((i) => [i.phone, i]));
   assert.deepEqual(byPhone.get("5215511111111")!.reasons.map((r) => r.code), ["human_override"]);
@@ -496,11 +499,12 @@ test("runUnansweredReminder: one aggregated note, once per inbound, only in the 
   assert.ok(!/5215511111111/.test(posts[1]!));
   // A failed post leaves no marker (retried next tick).
   seed(raw, "5215544444444", [["in", NOW - 2 * H, "¿Hola?"]]);
+  // (the cron reuses its own list for 10 min: the new chat shows from the next computation)
   await assert.rejects(() =>
-    runUnansweredReminder(env, { ...deps, postTask: async () => { throw new Error("slack down"); } }, NOW + 40 * MIN),
+    runUnansweredReminder(env, { ...deps, postTask: async () => { throw new Error("slack down"); } }, NOW + 50 * MIN),
   );
   assert.equal(raw.prepare(`SELECT 1 FROM kv WHERE key = ?`).get(unansweredPingKey("5215544444444", "x")) ?? null, null);
-  assert.equal(await runUnansweredReminder(env, deps, NOW + 45 * MIN), 1);
+  assert.equal(await runUnansweredReminder(env, deps, NOW + 55 * MIN), 1);
 });
 
 test("panel cache is shared and reused by the cron", async () => {

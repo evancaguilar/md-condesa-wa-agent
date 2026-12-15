@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-24+264a49abcbde",
+  "version": "2026-12-15+71c7e0f8e5d8",
   "slots": [
     {
       "weekday": 0,
@@ -705,7 +705,7 @@
     },
     {
       "weekday": 5,
-      "time": "14:00",
+      "time": "14:15",
       "discipline": "baby",
       "audience": "adult",
       "group": "baby",
@@ -765,7 +765,7 @@
     },
     {
       "weekday": 5,
-      "time": "14:00",
+      "time": "14:15",
       "discipline": "baby",
       "audience": "kid",
       "group": "baby",

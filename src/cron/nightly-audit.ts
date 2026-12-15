@@ -9,22 +9,42 @@
 // into the same usage_log the budget report reads, at OPUS rates.
 
 import type { Env } from "../types.js";
-import { callAnthropic, type ApiMessage, type ApiUsage } from "../brain/claude.js";
+import { callAnthropic, type ApiMessage, type ApiResponse, type ApiUsage } from "../brain/claude.js";
 import type { SystemBlock } from "../brain/prompt.js";
 import { SLOTS } from "../brain/slots.gen.js";
-import { accrueUsage } from "../db/queries.js";
-import { listApprovalHistory, namesForPhones } from "../db/queries-admin.js";
+import { accrueUsage, kvGet, kvSet } from "../db/queries.js";
+import { listApprovalHistory, listKbSections } from "../db/queries-admin.js";
 import { cdmxDateStr } from "./time.js";
 import { CLIENT } from "../client.gen.js";
 import { priceTestActive } from "../services/price-experiment.js";
 import type { ClosedDate, PriceExperimentConfig } from "../client-config.js";
 import { dashboardUrl } from "../services/dashboard-link.js";
+import { assembleOverlay } from "../brain/overlay.js";
+import { declinedKey, DECLINED_KEY_PREFIX, parseDeclineMarker } from "../pipeline/decline.js";
+import { handoffKey, HANDOFF_KEY_PREFIX, handoffLive, parseHandoffMarker } from "../pipeline/handoff.js";
+import { addPins, parsePins, UNANSWERED_PINS_KEY } from "../services/unanswered-pins.js";
+import {
+  AUDIT_META_VERSION,
+  AUDIT_OUTPUT_FORMAT,
+  AUDIT_PIN_BY,
+  AUDIT_PINS_SWITCH_KEY,
+  approvalStats,
+  auditLogMeta,
+  countFindings,
+  criticosAverage,
+  parseAuditStructured,
+  renderAuditReport,
+  selectAuditPins,
+  structuredSummaryMessage,
+  type AuditNumbers,
+} from "./audit-findings.js";
 
 export const AUDIT_MODEL = "claude-opus-5-5";
 // Owner call 2026-10-26: Opus 5.5 at medium effort (was opus-5 high).
 const AUDIT_EFFORT = "medium" as const;
-/** Thinking spends from this too; the digest itself is ~1–2K tokens. */
-const AUDIT_MAX_TOKENS = 12000;
+/** Thinking spends from this too; the structured result is ~1–6K tokens
+ *  (≤40 findings). A cut-off JSON is unparseable → raw-text fallback. */
+const AUDIT_MAX_TOKENS = 16000;
 /** Compacted transcript budget (chars ≈ tokens×3.5). Oldest convos drop first. */
 const MAX_DATA_CHARS = 220_000;
 /** Slack message ceiling per postNote chunk. */
@@ -41,6 +61,18 @@ export interface AuditMessageRow {
   direction: string;
   body: string;
   ts: number;
+  /** messages.meta JSON (template name, staff `by`, follow-up flags…). */
+  meta?: string | null;
+}
+
+/** Per-chat facts for the transcript header (all optional / fail-soft). */
+export interface AuditChatFacts {
+  status: string | null;
+  campaign: string | null;
+  /** The decline stop (kv `declined:<phone>`) is set. */
+  declined: boolean;
+  /** The hand-off hold (kv `handoff:<phone>`) is in force. */
+  handoff: boolean;
 }
 
 export interface AuditApprovalRow {
@@ -140,16 +172,156 @@ export function nightlyAuditGiveUpNote(step: { attempts: number; lastError: stri
 
 // ---- pure: compaction ------------------------------------------------------
 
+const WEEKDAY_ES: Record<string, string> = {
+  Sun: "dom",
+  Mon: "lun",
+  Tue: "mar",
+  Wed: "mié",
+  Thu: "jue",
+  Fri: "vie",
+  Sat: "sáb",
+};
+
+/**
+ * Pure. "mar 01 00:48" in Mexico City time. A 24 h window spans two days, so
+ * HH:MM alone made Monday 00:48 and Tuesday 00:48 the same line (the auditor
+ * called a correct "hoy martes" wrong).
+ */
+export function cdmxStamp(ts: number): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Mexico_City",
+    weekday: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(ts * 1000));
+  const get = (t: string): string => parts.find((p) => p.type === t)?.value ?? "";
+  return `${WEEKDAY_ES[get("weekday")] ?? get("weekday")} ${get("day")} ${get("hour")}:${get("minute")}`;
+}
+
+const APPROVAL_SENT = new Set(["approved", "edited", "auto_sent"]);
+const ws = (s: string): string => s.replace(/\s+/g, " ").trim();
+
+function parseMeta(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Pure. Which outbound message each sent approval became (index into `rows`).
+ * An approval (approved / edited / auto_sent, resolved) matches an out_bot row
+ * of the same phone sent from 10 s before to 5 min after it was resolved —
+ * by text first (final_text, else the draft), else the nearest plain-text row
+ * within 90 s. Each row matches at most one approval. Unmatched rows are never
+ * guessed to be approvals.
+ */
+export function matchApprovalsToMessages(
+  rows: readonly AuditMessageRow[],
+  approvals: readonly AuditApprovalRow[],
+): Map<number, AuditApprovalRow> {
+  const out = new Map<number, AuditApprovalRow>();
+  const sent = approvals
+    .filter((a) => APPROVAL_SENT.has(a.status) && a.resolved_at !== null)
+    .slice()
+    .sort((x, y) => (x.resolved_at as number) - (y.resolved_at as number));
+  for (const a of sent) {
+    const at = a.resolved_at as number;
+    const text = ws(a.final_text ?? a.draft ?? "");
+    let best = -1;
+    let bestText = false;
+    let bestGap = Infinity;
+    rows.forEach((r, i) => {
+      if (out.has(i) || r.phone !== a.phone || r.direction !== "out_bot") return;
+      if (r.ts < at - 10 || r.ts > at + 300) return;
+      const same = !!text && ws(r.body) === text;
+      const gap = Math.abs(r.ts - at);
+      if (!same) {
+        const type = parseMeta(r.meta).type;
+        if (gap > 90 || (type !== undefined && type !== "text")) return;
+      }
+      if ((same && !bestText) || (same === bestText && gap < bestGap)) {
+        best = i;
+        bestText = same;
+        bestGap = gap;
+      }
+    });
+    if (best >= 0) out.set(best, a);
+  }
+  return out;
+}
+
+/** A bot message within this long after the lead wrote counts as a reply. */
+const REPLY_WINDOW_SEC = 15 * 60;
+
+/**
+ * Pure. Sender tag of every row (index-aligned; null for lead messages), as
+ * far as messages.meta and the approval rows allow: template name, staff
+ * user, follow-up flags, approved / edited / auto-sent drafts; otherwise a
+ * bot message answering a lead message (still unanswered, or ≤15 min old) is
+ * an automatic reply and anything else an automatic follow-up.
+ */
+export function outboundTags(
+  rows: readonly AuditMessageRow[],
+  approvals: readonly AuditApprovalRow[] = [],
+): (string | null)[] {
+  const matched = matchApprovalsToMessages(rows, approvals);
+  const lastIn = new Map<string, number>();
+  const owed = new Map<string, boolean>();
+  return rows.map((r, i) => {
+    if (r.direction === "in") {
+      lastIn.set(r.phone, r.ts);
+      owed.set(r.phone, true);
+      return null;
+    }
+    const pending = owed.get(r.phone) === true;
+    owed.set(r.phone, false);
+    const meta = parseMeta(r.meta);
+    if (r.direction === "out_human") return typeof meta.by === "string" && meta.by ? `equipo:${meta.by}` : "equipo";
+    if (r.direction === "out_human_echo") return "equipo·app WhatsApp";
+    if (meta.type === "template") return `plantilla:${typeof meta.name === "string" ? meta.name : "?"}`;
+    if (meta.holding) return "línea de espera";
+    if (meta.cuestionario !== undefined) return "cuestionario";
+    if (meta.aiFollowup) return "seguimiento IA";
+    if (meta.aiFollowupFallback !== undefined) return "seguimiento auto";
+    const a = matched.get(i);
+    if (a) return a.status === "edited" ? "IA editada" : a.status === "auto_sent" ? "IA auto (sin revisión)" : "IA aprobada";
+    const li = lastIn.get(r.phone);
+    if (pending || (li !== undefined && r.ts - li <= REPLY_WINDOW_SEC)) return "respuesta auto";
+    return "seguimiento auto";
+  });
+}
+
+/** Pure. Header suffix of a chat: status, campaign, hand-off / decline. */
+export function chatHeaderFacts(f: AuditChatFacts | undefined): string {
+  if (!f) return "";
+  const bits: string[] = [];
+  if (f.status) bits.push(f.status);
+  if (f.campaign) bits.push(`campaña: ${f.campaign}`);
+  if (f.handoff) bits.push("🤝 pasado a una persona");
+  if (f.declined) bits.push("🛑 pidió no seguir");
+  return bits.length ? ` — ${bits.join(" · ")}` : "";
+}
+
 /**
  * Collapse template blasts so the model reads each canned text ONCE. Any
  * outbound body ≥120 chars that repeats across the day keeps its first
  * occurrence and becomes `[= plantilla #k]` afterwards — robust to future
- * template changes, no hand-kept pattern list.
+ * template changes, no hand-kept pattern list. Every line carries weekday +
+ * day + CDMX time and (outbound) its sender tag; each chat header carries the
+ * chat's facts when `extra.chats` has them.
  */
 export function compactTranscripts(
   rows: AuditMessageRow[],
   names: Map<string, string | null>,
+  extra: { chats?: ReadonlyMap<string, AuditChatFacts>; approvals?: readonly AuditApprovalRow[] } = {},
 ): string {
+  const tags = outboundTags(rows, extra.approvals ?? []);
   const counts = new Map<string, number>();
   for (const r of rows) {
     if (r.direction !== "in" && r.body.length >= 120) {
@@ -160,20 +332,22 @@ export function compactTranscripts(
   const seen = new Map<string, boolean>();
   let nextTpl = 1;
 
-  const byPhone = new Map<string, AuditMessageRow[]>();
-  for (const r of rows) {
+  const byPhone = new Map<string, number[]>();
+  rows.forEach((r, i) => {
     const list = byPhone.get(r.phone) ?? [];
-    list.push(r);
+    list.push(i);
     byPhone.set(r.phone, list);
-  }
+  });
 
   const blocks: string[] = [];
-  for (const [phone, msgs] of byPhone) {
+  for (const [phone, idxs] of byPhone) {
     const name = names.get(phone);
-    const lines: string[] = [`## ${phone}${name ? ` (${name})` : ""}`];
-    for (const m of msgs) {
-      const hhmm = cdmxClock(m.ts);
-      const who = m.direction === "in" ? "LEAD" : m.direction === "out_human" ? "HUMANO" : "BOT";
+    const lines: string[] = [`## ${phone}${name ? ` (${name})` : ""}${chatHeaderFacts(extra.chats?.get(phone))}`];
+    for (const i of idxs) {
+      const m = rows[i]!;
+      const tag = tags[i];
+      const human = m.direction === "out_human" || m.direction === "out_human_echo";
+      const who = m.direction === "in" ? "LEAD" : `${human ? "HUMANO" : "BOT"}${tag ? `[${tag}]` : ""}`;
       let body = m.body;
       if (m.direction !== "in" && (counts.get(m.body) ?? 0) >= 2) {
         if (seen.has(m.body)) {
@@ -185,7 +359,7 @@ export function compactTranscripts(
           nextTpl++;
         }
       }
-      lines.push(`${hhmm} ${who}: ${body.replace(/\n+/g, " ⏎ ")}`);
+      lines.push(`${cdmxStamp(m.ts)} ${who}: ${body.replace(/\n+/g, " ⏎ ")}`);
     }
     blocks.push(lines.join("\n"));
   }
@@ -196,15 +370,6 @@ export function compactTranscripts(
     out = `[…conversaciones más antiguas omitidas por espacio…]\n\n` + blocks.join("\n\n");
   }
   return out;
-}
-
-function cdmxClock(ts: number): string {
-  return new Intl.DateTimeFormat("es-MX", {
-    timeZone: "America/Mexico_City",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(new Date(ts * 1000));
 }
 
 /** The real bookable grid, so "impossible hour" claims are judged vs truth. */
@@ -309,6 +474,8 @@ export function buildAuditSystem(
     experiments?: { priceFirstAsk?: PriceExperimentConfig } | null;
     today?: string;
     closedDates?: readonly ClosedDate[];
+    /** Live overlay notes (kb_sections, assembleOverlay) — what the bot sees on top of the KB. */
+    overlay?: string;
   } = {},
 ): SystemBlock[] {
   const experiments = opts.experiments !== undefined ? opts.experiments : CLIENT.experiments;
@@ -321,21 +488,45 @@ export function buildAuditSystem(
   return [
     {
       type: "text",
-      text: `Eres el auditor nocturno del agente de WhatsApp de MD Self Defense Academy Condesa (academia de artes marciales, CDMX). Cada madrugada revisas las conversaciones de las últimas 24 horas y publicas un reporte en el Slack del equipo.
+      text: `Eres el auditor nocturno del agente de WhatsApp de MD Self Defense Academy Condesa (academia de artes marciales, CDMX). Cada madrugada revisas las conversaciones de las últimas 24 horas y devuelves tus hallazgos como DATOS, en el formato JSON indicado. El código arma el reporte, cuenta y lo publica; no escribes prosa fuera del JSON.
 
-Tu ÚNICA salida es el reporte. Reglas:
-- Español, listo para Slack (sin markdown de encabezados #; usa emojis y guiones). Máximo ~2500 caracteres.
-- PRIMERA LÍNEA, siempre: "🧾 Resumen: " + UNA frase (máx ~200 caracteres) con lo más importante del día para el dueño. Es lo único que verá en Slack; el resto se lee en el panel.
-- Estructura después del resumen: 1) "📊 Números:" (leads nuevos, conversaciones activas, agendados detectados en las charlas, aprobaciones y su latencia mediana/máxima). 2) "🐛 Problemas:" cada uno con el TELÉFONO, una cita textual corta y por qué es un problema. 3) "💡 Sugerencias:" mejoras de conocimiento/copy (máx 3). Si el día estuvo limpio: "✅ Sin novedades" + los números.
-- NUNCA inventes: cita textual. Si dudas de un dato del negocio, márcalo "(verificar)".
-- Qué buscar, en orden de gravedad: leads con pregunta SIN respuesta del bot; respuestas con datos incorrectos (horarios/edades/precios que contradigan la parrilla o el KB); horarios propuestos que no existen en la parrilla; textos internos filtrados al lead (p.ej. "<sin_respuesta>", "no_tool_call"); mensajes duplicados o contradictorios al mismo lead; leads calientes que se enfriaron sin seguimiento; preguntas que el bot no supo responder (huecos de conocimiento); aprobaciones que esperaron >1h.
-- El bot agenda en el chat, manda nudges automáticos y plantillas: los mensajes marcados [plantilla #N] son copys automáticos, no juzgues su repetición entre leads distintos — SÍ es problema el mismo lead recibiendo lo mismo dos veces.
-- No propongas cambios de código; describe el síntoma y a quién le pasó.${expLines.length ? `\n- Experimentos en curso (decisiones deliberadas del dueño, no errores):\n${expLines.map((l) => `  ${l}`).join("\n")}` : ""}`,
+BARRA DE GRAVEDAD — todo hallazgo debe cumplirla; si un caso no la cumple, no lo reportes:
+- critico: información incorrecta que cambia una decisión o dinero (horario, fecha, precio, edad, promo, programa); un mensaje del cliente sobre dinero (pago, cobro, reembolso, cancelación) o una queja que quedó sin respuesta; un falso "no llegaste a tu clase".
+- proceso: demoras; seguimientos fuera de lugar (no cuadran con lo que la charla ya concluyó); preguntas ignoradas; ventas perdidas; escalamientos que nadie tomó; textos internos filtrados al lead (p.ej. "<sin_respuesta>", "no_tool_call").
+- cosmetico: repeticiones y ruido que no cambian la decisión del cliente.
+Una lista de hallazgos VACÍA es un resultado válido y bueno: no rellenes, no hay mínimo. Máximo 40.
+
+REGLAS DE LOS HALLAZGOS:
+- UN hallazgo por chat por problema. Nada de encabezados de grupo ni hallazgos generales ("varios leads…"): cada uno lleva su teléfono, exactamente como aparece en el encabezado "## …". El mismo chat aparece dos veces solo si son problemas realmente distintos.
+- cita: textual y corta (máx. 200 caracteres) del mensaje que muestra el problema. NUNCA inventes. explicacion: una frase.
+- responsable: bot (el bot lo escribió o decidió); equipo (personas: no contestaron, contestaron mal o tarde); config (un dato del KB, de las notas en vivo, de una campaña o plantilla está mal y el bot lo obedeció); ninguno.
+- categoria: la más específica. equipo_sin_responder = el chat espera a una persona (el bot lo pasó al equipo, o el cliente pidió algo que solo una persona resuelve) y nadie contestó. conflicto_kb = dos fuentes (KB, notas en vivo, parrilla) se contradicen.
+- como_salio, según la etiqueta de la línea que causa el problema: [plantilla:…] → plantilla; [seguimiento auto] / [seguimiento IA] / [línea de espera] / [cuestionario] → seguimiento_automatico; [respuesta auto] / [IA auto (sin revisión)] → respuesta_automatica; [IA aprobada] → ia_aprobada; [IA editada] → ia_editada; [equipo…] → equipo; el problema es que NO salió nada → sin_mensaje; no se puede saber → desconocido.
+- Las opiniones de clientes sobre clases, coaches, precios o instalaciones van en comentarios_clientes: son retroalimentación para el dueño, NUNCA un hallazgo.
+- sugerencias: máx. 3 mejoras concretas de conocimiento o de copy. No propongas cambios de código.
+- resumen: UNA frase (máx. 200 caracteres) con lo más importante del día para el dueño. agendados_detectados: clases de prueba agendadas que se ven en las charlas.
+- Antes de reportar un dato del negocio como incorrecto, compáralo con la parrilla, los días especiales, las NOTAS EN VIVO y el KB. Si después de eso sigues con duda, no es crítico.
+
+CÓMO LEER LA TRANSCRIPCIÓN:
+- Cada línea empieza con día de la semana, día del mes y hora CDMX ("mar 01 00:48"). Juzga "hoy", "mañana" y "el sábado" contra ESE día, no solo contra la hora.
+- LEAD = el cliente. BOT[…] y HUMANO[…] llevan la etiqueta de quién produjo el mensaje: [plantilla:nombre] plantilla de Meta; [seguimiento auto] mensaje automático no solicitado (nudge, recordatorio, cadena); [seguimiento IA] seguimiento escrito por IA y enviado solo; [línea de espera] aviso automático mientras una persona revisa; [cuestionario]; [respuesta auto] respuesta inmediata sin aprobación humana (IA o bienvenida automática de campaña); [IA aprobada] / [IA editada] borrador de IA que una persona aprobó / corrigió; [IA auto (sin revisión)] borrador que salió solo al vencer el tiempo de revisión; [equipo:usuario] mensaje del equipo desde el panel; [equipo·app WhatsApp] mensaje del equipo desde la app.
+- El encabezado de cada chat dice el estado del contacto (lead / student / opted_out), la campaña, si el chat se pasó a una persona (🤝) y si el cliente pidió no seguir (🛑).
+- [plantilla #N] / [= plantilla #N]: copy automático repetido; no juzgues su repetición entre leads distintos — SÍ es problema el mismo lead recibiendo lo mismo dos veces.
+
+NO SON PROBLEMAS (decisiones deliberadas del dueño; no los reportes):
+- A la primera pregunta de precio de Adultos, Kids, Teens o Mini Muay Thai el bot reencuadra (planes y promos + día de prueba) en lugar de dar cifras. Baby Fight Club es la excepción: ahí sí da el precio a la primera.
+- Que existan seguimientos automáticos. Solo repórtalos si contradicen lo que la charla ya concluyó (ya agendó, ya dijo que no, ya lo atiende una persona, ya es alumno) o si el mismo lead recibe lo mismo dos veces.
+- La línea de espera a alumnos mientras el equipo revisa.
+- Que el bot proponga día y hora concretos en la mayoría de sus mensajes.${expLines.length ? `\n- Experimentos en curso (decisiones deliberadas del dueño, no errores):\n${expLines.map((l) => `  ${l}`).join("\n")}` : ""}`,
       cache_control: { type: "ephemeral", ttl: "1h" },
     },
     {
       type: "text",
-      text: `PARRILLA REAL DE CLASES (única fuente de verdad de horarios):\n${renderSlotsForAudit()}${closureBlock}\n\nCONOCIMIENTO DEL NEGOCIO (para validar datos que dio el bot):\n${kb}`,
+      text: `PARRILLA REAL DE CLASES (única fuente de verdad de horarios):\n${renderSlotsForAudit()}${closureBlock}\n\nCONOCIMIENTO DEL NEGOCIO (para validar datos que dio el bot):\n${kb}${
+        opts.overlay?.trim()
+          ? `\n\nNOTAS EN VIVO DEL PANEL (el bot las recibe encima del KB; donde contradicen al KB, MANDAN las notas — una respuesta que sigue una nota NO es error aunque el KB diga otra cosa):\n${opts.overlay.trim()}`
+          : ""
+      }`,
       cache_control: { type: "ephemeral", ttl: "1h" },
     },
   ];
@@ -347,7 +538,7 @@ export function buildAuditUser(
   windowLabel: string,
 ): string {
   // Last line of defence: stored bodies can carry a lone surrogate too.
-  return wellFormed(`Ventana auditada: ${windowLabel}\n\n=== APROBACIONES DEL DÍA ===\n${approvals}\n\n=== CONVERSACIONES (hora CDMX) ===\n${transcripts || "(sin conversaciones en la ventana)"}`);
+  return wellFormed(`Ventana auditada: ${windowLabel}\n\n=== APROBACIONES DEL DÍA ===\n${approvals}\n\n=== CONVERSACIONES (día y hora CDMX) ===\n${transcripts || "(sin conversaciones en la ventana)"}`);
 }
 
 /**
@@ -410,8 +601,9 @@ export function chunkForSlack(text: string, max: number = SLACK_CHUNK): string[]
 // ---- IO --------------------------------------------------------------------
 
 export interface NightlyAuditDeps {
-  /** Full report → ops_log (kind "audit"). */
-  postNote(env: Env, text: string): Promise<void>;
+  /** Full report → ops_log (kind "audit"); `meta` carries the structured
+   *  result (the next nights' 7-night average reads it back). */
+  postNote(env: Env, text: string, meta?: Record<string, unknown>): Promise<void>;
   /** The one summary message → #evan-alerts. */
   postAlert(env: Env, text: string): Promise<void>;
   /** Compiled KB text — injected (src/kb.ts raw-imports kb.md, which node's
@@ -426,7 +618,7 @@ export async function runNightlyAudit(env: Env, deps: NightlyAuditDeps): Promise
   const since = now - 24 * 3600;
 
   const { results: msgs } = await env.DB.prepare(
-    `SELECT phone, direction, body, ts FROM messages WHERE ts >= ?1 AND ts <= ?2 ORDER BY phone, ts`,
+    `SELECT phone, direction, body, ts, meta FROM messages WHERE ts >= ?1 AND ts <= ?2 ORDER BY phone, ts`,
   )
     .bind(since, now)
     .all<AuditMessageRow>();
@@ -436,28 +628,49 @@ export async function runNightlyAudit(env: Env, deps: NightlyAuditDeps): Promise
   }
 
   const phones = [...new Set(msgs.map((m) => m.phone))];
-  const names = await namesForPhones(env.DB, phones);
+  const facts = await loadAuditChatFacts(env.DB, phones, now);
   const approvals = await listApprovalHistory(env.DB, {
     since,
     until: now,
     limit: 200,
     offset: 0,
   });
+  const overlay = await loadOverlayText(env.DB);
 
-  const transcripts = compactTranscripts(msgs, names);
+  const transcripts = compactTranscripts(msgs, facts.names, { chats: facts.chats, approvals });
   const windowLabel = `${cdmxDateStr(since)} → ${cdmxDateStr(now)} (últimas 24h)`;
   const user = buildAuditUser(transcripts, formatApprovals(approvals), windowLabel);
+  const system = buildAuditSystem(deps.kb, { overlay });
 
   const messages: ApiMessage[] = [{ role: "user", content: user }];
-  const resp = await callAnthropic(
-    deps.doFetch ?? fetch,
-    env.ANTHROPIC_API_KEY,
-    buildAuditSystem(deps.kb),
-    messages,
-    [], // no tools — one review call, text out
-    AUDIT_MAX_TOKENS,
-    { thinking: { type: "adaptive" }, effort: AUDIT_EFFORT, model: AUDIT_MODEL },
-  );
+  const call = (outputFormat?: unknown) =>
+    callAnthropic(
+      deps.doFetch ?? fetch,
+      env.ANTHROPIC_API_KEY,
+      system,
+      messages,
+      [], // no tools — one review call, data out
+      AUDIT_MAX_TOKENS,
+      {
+        thinking: { type: "adaptive" },
+        effort: AUDIT_EFFORT,
+        model: AUDIT_MODEL,
+        ...(outputFormat ? { outputFormat } : {}),
+      },
+    );
+  let resp: ApiResponse;
+  try {
+    resp = await call(AUDIT_OUTPUT_FORMAT);
+  } catch (err) {
+    // A 400 here can be the schema itself (structured outputs rejected): ask
+    // again without the format — the prompt still asks for the same JSON and
+    // the parser tolerates prose around it. Anything else (overload, network)
+    // rethrows ⇒ the dispatcher's retry.
+    if (!/HTTP 400/.test(String(err))) throw err;
+    console.warn("[nightly-audit] structured call rejected, retrying without format", String(err).slice(0, 300));
+    resp = await call();
+  }
+  await accrueAuditUsage(env.DB, now, resp);
 
   const digest = resp.content
     .filter((b): b is { type: "text"; text: string } => b.type === "text")
@@ -466,13 +679,48 @@ export async function runNightlyAudit(env: Env, deps: NightlyAuditDeps): Promise
     .trim();
 
   const header = `🌙 *Auditor nocturno* (${AUDIT_MODEL}, esfuerzo medio) — ${windowLabel}`;
+  const logsUrl = dashboardUrl(env, "logs/audit");
+  const structured = parseAuditStructured(digest);
+
+  if (!structured) {
+    // Fail soft: the night's raw text is still logged and summarised the old
+    // way (a night without a report is the worst outcome).
+    console.warn("[nightly-audit] structured result unparseable; raw fallback", resp.stop_reason);
+    await deps.postNote(
+      env,
+      `${header}\n\n⚠️ (formato estructurado no disponible: ${resp.stop_reason ?? "?"} — reporte en texto)\n${digest || "(el auditor no produjo reporte — revisar logs)"}`,
+    );
+    await deps.postAlert(env, auditSummaryMessage(digest, header, logsUrl));
+    return;
+  }
+
+  const today = cdmxDateStr(now);
+  const avg = criticosAverage(await loadAuditHistory(env.DB, now), today);
+  const numbers: AuditNumbers = {
+    leadsNuevos: [...facts.createdAt.values()].filter((t) => t >= since && t <= now).length,
+    conversaciones: phones.length,
+    agendados: structured.agendados,
+    ...approvalStats(approvals),
+  };
+
+  // Staff work, not a count: unanswered chats the team owns go into
+  // «Esperando respuesta» (kv pins; nothing is sent to anyone).
+  const pinned = await pinAuditFindings(env.DB, structured, msgs, facts.chats, now);
+
+  const report = renderAuditReport(structured, numbers, avg, pinned);
+  const meta = auditLogMeta(today, structured, countFindings(structured.hallazgos), pinned.length);
   // Full report to the ops_log first (one row, no Slack size limit), then the
   // one summary to #evan-alerts. A Slack failure throws ⇒ the dispatcher's
-  // retry runs the audit again (a duplicate log row is harmless).
-  await deps.postNote(env, `${header}\n\n${digest || "(el auditor no produjo reporte — revisar logs)"}`);
-  await deps.postAlert(env, auditSummaryMessage(digest, header, dashboardUrl(env, "logs/audit")));
+  // retry runs the audit again (a duplicate log row is harmless; the 7-night
+  // average keeps one value per date).
+  await deps.postNote(env, `${header}\n\n${report}`, meta);
+  await deps.postAlert(env, structuredSummaryMessage(header, structured, numbers, avg, logsUrl));
+}
 
-  // Accrue at OPUS pricing into the same usage_log the budget report reads.
+// ---- IO helpers (each fails soft) --------------------------------------------
+
+/** Accrue at OPUS pricing into the same usage_log the budget report reads. */
+async function accrueAuditUsage(db: D1Database, now: number, resp: ApiResponse): Promise<void> {
   try {
     const u: ApiUsage = resp.usage ?? {};
     const inTok = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
@@ -483,8 +731,163 @@ export async function runNightlyAudit(env: Env, deps: NightlyAuditDeps): Promise
       (u.cache_creation_input_tokens ?? 0) * PRICE_IN * 2 + // 1h cache write ≈ 2× base
       cached * PRICE_IN * 0.05 + // opus-5-5 cache read $0.20/MTok
       outTok * PRICE_OUT;
-    await accrueUsage(env.DB, cdmxDateStr(now), inTok, cached, outTok, cost);
+    await accrueUsage(db, cdmxDateStr(now), inTok, cached, outTok, cost);
   } catch (err) {
     console.error("[nightly-audit] usage accrual failed", err);
+  }
+}
+
+const FACTS_CHUNK = 50;
+const KV_CHUNK = 90;
+
+/**
+ * Names, status, campaign, creation time and the decline / hand-off markers of
+ * the audited phones. Cost: contacts PK IN-lists (≤50 per statement, one row
+ * per phone), one campaigns PK IN-list, kv PK IN-lists (2 keys per phone, ≤90
+ * per statement). Each part fails soft to "unknown".
+ */
+export async function loadAuditChatFacts(
+  db: D1Database,
+  phones: readonly string[],
+  now: number,
+): Promise<{
+  names: Map<string, string | null>;
+  chats: Map<string, AuditChatFacts>;
+  createdAt: Map<string, number>;
+}> {
+  const names = new Map<string, string | null>();
+  const createdAt = new Map<string, number>();
+  const rows = new Map<string, { status: string | null; campaign_id: number | null }>();
+  try {
+    for (let i = 0; i < phones.length; i += FACTS_CHUNK) {
+      const batch = phones.slice(i, i + FACTS_CHUNK);
+      const ph = batch.map((_, j) => `?${j + 1}`).join(", ");
+      const { results } = await db
+        .prepare(`SELECT phone, name, status, campaign_id, created_at FROM contacts WHERE phone IN (${ph})`)
+        .bind(...batch)
+        .all<{ phone: string; name: string | null; status: string | null; campaign_id: number | null; created_at: number | null }>();
+      for (const r of results ?? []) {
+        names.set(r.phone, r.name);
+        rows.set(r.phone, { status: r.status, campaign_id: r.campaign_id });
+        if (typeof r.created_at === "number") createdAt.set(r.phone, r.created_at);
+      }
+    }
+  } catch (err) {
+    console.warn("[nightly-audit] contacts read failed", String(err));
+  }
+
+  const campaigns = new Map<number, string>();
+  const ids = [...new Set([...rows.values()].map((r) => r.campaign_id).filter((x): x is number => typeof x === "number"))];
+  try {
+    for (let i = 0; i < ids.length; i += FACTS_CHUNK) {
+      const batch = ids.slice(i, i + FACTS_CHUNK);
+      const { results } = await db
+        .prepare(`SELECT id, name FROM campaigns WHERE id IN (${batch.map((_, j) => `?${j + 1}`).join(", ")})`)
+        .bind(...batch)
+        .all<{ id: number; name: string }>();
+      for (const r of results ?? []) campaigns.set(r.id, r.name);
+    }
+  } catch (err) {
+    console.warn("[nightly-audit] campaigns read failed", String(err));
+  }
+
+  const declined = new Set<string>();
+  const handoff = new Set<string>();
+  try {
+    const keys = phones.flatMap((p) => [declinedKey(p), handoffKey(p)]);
+    for (let i = 0; i < keys.length; i += KV_CHUNK) {
+      const batch = keys.slice(i, i + KV_CHUNK);
+      const { results } = await db
+        .prepare(`SELECT key, value FROM kv WHERE key IN (${batch.map((_, j) => `?${j + 1}`).join(", ")})`)
+        .bind(...batch)
+        .all<{ key: string; value: string }>();
+      for (const r of results ?? []) {
+        if (r.key.startsWith(DECLINED_KEY_PREFIX)) {
+          if (parseDeclineMarker(r.value)) declined.add(r.key.slice(DECLINED_KEY_PREFIX.length));
+        } else if (r.key.startsWith(HANDOFF_KEY_PREFIX)) {
+          if (handoffLive(parseHandoffMarker(r.value), now)) handoff.add(r.key.slice(HANDOFF_KEY_PREFIX.length));
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("[nightly-audit] marker read failed", String(err));
+  }
+
+  const chats = new Map<string, AuditChatFacts>();
+  for (const p of phones) {
+    const r = rows.get(p);
+    chats.set(p, {
+      status: r?.status ?? null,
+      campaign: r?.campaign_id != null ? (campaigns.get(r.campaign_id) ?? null) : null,
+      declined: declined.has(p),
+      handoff: handoff.has(p),
+    });
+  }
+  return { names, chats, createdAt };
+}
+
+/** The enabled overlay sections, as the brain sees them. "" on any error. */
+async function loadOverlayText(db: D1Database): Promise<string> {
+  try {
+    return assembleOverlay(await listKbSections(db));
+  } catch (err) {
+    console.warn("[nightly-audit] overlay read failed", String(err));
+    return "";
+  }
+}
+
+/**
+ * Previous structured audit rows' meta, newest first. Cost: idx_ops_log_kind_ts
+ * range over the last 8 days of kind "audit" (~2–4 rows a night), LIMIT 7.
+ */
+async function loadAuditHistory(db: D1Database, now: number): Promise<(string | null)[]> {
+  try {
+    const { results } = await db
+      .prepare(
+        `SELECT meta FROM ops_log WHERE kind = 'audit' AND ts >= ?1 AND ts < ?2 AND meta LIKE ?3 ORDER BY id DESC LIMIT 7`,
+      )
+      .bind(now - 8 * 86400, now, `%"auditV":${AUDIT_META_VERSION}%`)
+      .all<{ meta: string | null }>();
+    return (results ?? []).map((r) => r.meta);
+  } catch (err) {
+    console.warn("[nightly-audit] history read failed", String(err));
+    return [];
+  }
+}
+
+/**
+ * Pin the team's unanswered chats (selectAuditPins) into «Esperando
+ * respuesta». One kv read + one kv write. kv `audit_pins_enabled` = "0" turns
+ * it off. Returns the phones pinned; [] on any error.
+ */
+async function pinAuditFindings(
+  db: D1Database,
+  s: { hallazgos: Parameters<typeof selectAuditPins>[0] },
+  msgs: readonly AuditMessageRow[],
+  chats: ReadonlyMap<string, AuditChatFacts>,
+  now: number,
+): Promise<string[]> {
+  try {
+    if (!s.hallazgos.some((h) => h.responsable === "equipo" && h.categoria === "equipo_sin_responder")) return [];
+    if ((await kvGet(db, AUDIT_PINS_SWITCH_KEY)) === "0") return [];
+    const byPhone = new Map<string, AuditMessageRow[]>();
+    for (const m of msgs) {
+      const l = byPhone.get(m.phone) ?? [];
+      l.push(m);
+      byPhone.set(m.phone, l);
+    }
+    for (const l of byPhone.values()) l.sort((a, b) => a.ts - b.ts);
+    const pins = parsePins(await kvGet(db, UNANSWERED_PINS_KEY), now);
+    const status = new Map([...chats].map(([p, f]) => [p, f.status] as const));
+    const pick = selectAuditPins(s.hallazgos, byPhone, status, new Set(pins.map((p) => p.phone)));
+    if (!pick.length) return [];
+    let next = pins;
+    // addPins takes one note for a batch, so add one by one (newest first).
+    for (const p of pick.slice().reverse()) next = addPins(next, [p.phone], p.note, AUDIT_PIN_BY, now);
+    await kvSet(db, UNANSWERED_PINS_KEY, JSON.stringify(next));
+    return pick.map((p) => p.phone);
+  } catch (err) {
+    console.warn("[nightly-audit] pins failed", String(err));
+    return [];
   }
 }

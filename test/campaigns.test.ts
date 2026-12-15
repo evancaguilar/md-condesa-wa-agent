@@ -391,6 +391,21 @@ test("adIdToLearn: ad_id-tier match learns nothing (already registered)", () => 
   assert.equal(adIdToLearn({ id: 1, kind: "ad_id" }, "123"), null);
 });
 
+test("adIdToLearn: an ad already registered anywhere, or about another discipline, is never learned (2026-12-03)", () => {
+  const box = campaign({ id: 12, name: "fw box (anuncios generales)", trigger_phrase: "Quiero info de las clases de Box", ad_id: "111" });
+  const muay = campaign({ id: 11, name: "fw muay thai (anuncios generales)", trigger_phrase: "Quiero info de las clases de Muay Thai", ad_id: "222, 333" });
+  const campaigns = [box, muay];
+  // The Muay Thai ad 333 is registered: a lead from it who typed the Box phrase teaches nothing.
+  assert.equal(adIdToLearn({ id: 12, kind: "trigger" }, "333", { campaigns, adTextNorm: "muay thai md condesa" }), null);
+  // A new ad whose text is about Muay Thai is not learned under Box by a typed phrase…
+  assert.equal(adIdToLearn({ id: 12, kind: "trigger" }, "444", { campaigns, adTextNorm: "muay thai md condesa" }), null);
+  // …but is learned under Muay Thai, and a Box ad under Box.
+  assert.equal(adIdToLearn({ id: 11, kind: "trigger" }, "444", { campaigns, adTextNorm: "muay thai md condesa" }), "444");
+  assert.equal(adIdToLearn({ id: 12, kind: "trigger" }, "555", { campaigns, adTextNorm: "box md condesa" }), "555");
+  // Ad text that names no discipline keeps the old behaviour.
+  assert.equal(adIdToLearn({ id: 12, kind: "trigger" }, "666", { campaigns, adTextNorm: "agenda tu dia gratis" }), "666");
+});
+
 test("adIdToLearn: no match / no source id → null", () => {
   assert.equal(adIdToLearn(null, "123"), null);
   assert.equal(adIdToLearn({ id: 1, kind: "ad_text" }, null), null);

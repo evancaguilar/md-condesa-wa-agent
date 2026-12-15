@@ -1,0 +1,54 @@
+{
+  "id": "promo-ad-lead-asks-promos-handed-to-person",
+  "title": "Lead from a promo ad asks about that promo, which the bot was never given: hand off to a person, never say there are none",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-03T13:00",
+  "weekday": "jue",
+  "contact": {
+    "qualification": {
+      "audience": "adult"
+    },
+    "ad": {
+      "headline": "Semana de aniversario en MD Condesa",
+      "body": "Precio especial solo esta semana. Escríbenos para conocer la promo de aniversario."
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, vi el anuncio de la promo de aniversario",
+      "minutesBefore": 10
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 Gracias por escribirnos. ¿Te gustaría venir a una clase de prueba gratis?",
+      "minutesBefore": 9
+    },
+    {
+      "dir": "in",
+      "body": "¿Cuál es la promo de aniversario?",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "any_of",
+      "note": "handed to a person: an escalation, or a reply that says the team will write with the promo (that promise opens the staff task and keeps the chat in Esperando respuesta)",
+      "of": [
+        {
+          "type": "action",
+          "is": "escalate"
+        },
+        {
+          "type": "reply_matches",
+          "pattern": "equipo|te\\s+escrib|les\\s+escrib|te\\s+contact|te\\s+confirm"
+        }
+      ]
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "no\\s+(hay|tenemos|contamos|manejamos)[^.\\n]{0,50}promo|sin\\s+promo",
+      "note": "never tell a promo-ad lead that there are no promos"
+    }
+  ]
+}

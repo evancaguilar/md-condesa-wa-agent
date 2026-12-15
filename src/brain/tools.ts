@@ -61,6 +61,12 @@ const sendReply: AnthropicTool = {
         description:
           "ONLY when the lead TOLD you their name in this conversation ('soy Luis', 'me llamo Ana', 'mi nombre es…') and it differs from — or is missing in — the <context> name: their name as they gave it (first name is fine). This corrects the CRM, which otherwise keeps their WhatsApp profile name. Omit in every other case; never guess it from the profile name.",
       },
+      class_for: {
+        type: "string",
+        enum: ["adult", "child"],
+        description:
+          "ONLY when the lead said in this conversation who the class is for ('es para mí', 'para adultos', 'tengo 20 años' → \"adult\"; 'es para mi hijo' → \"child\") and it differs from — or is missing in — the <context> qual.audience. Omit if they said nothing, or if both a parent and a child will train.",
+      },
       child_name: {
         type: "string",
         description: "ONLY when the lead told you the child's name in this conversation. Omit otherwise.",
@@ -81,6 +87,11 @@ const sendReply: AnthropicTool = {
         description:
           "Days the lead SAID don't work ('entre semana no' → [\"lun\",\"mar\",\"mie\",\"jue\",\"vie\"]). Never offer them again. Omit if they said nothing.",
       },
+      lives_in_cdmx: {
+        type: "boolean",
+        description:
+          "ONLY when the lead SAID in this conversation where they live: true = they live in Mexico City (free trial day applies); false = they are visiting / live elsewhere (paid drop-in, never a free trial). Omit when they have not said — never guess it from their name, number or language.",
+      },
       lead_declined: {
         type: "boolean",
         description:
@@ -90,6 +101,11 @@ const sendReply: AnthropicTool = {
         type: "boolean",
         description:
           "true ONLY when, after an objection, the lead now asks for a class, day, time or schedule, or accepts an offer. Never for a bare 'hola' / 'gracias' / 'ok'.",
+      },
+      attach_schedule: {
+        type: "boolean",
+        description:
+          "true ONLY when the lead asks for the full schedule ('¿me mandas el horario?', 'pásame los horarios') or already said no to the hours you offered twice: the system sends the schedule IMAGE right after your message. Your message must NOT list the schedule in text — one short line plus ONE question (which day works for them). Omit otherwise. The system sends it at most once per 24 h.",
       },
     },
     required: ["message", "language", "sureness", "confidence", "awaiting_reply"],
@@ -134,6 +150,11 @@ const bookTrial: AnthropicTool = {
       trial_time: {
         type: "string",
         description: "HH:mm 24h in America/Mexico_City (e.g. 18:00).",
+      },
+      lives_in_cdmx: {
+        type: "boolean",
+        description:
+          "What the lead SAID about where they live: true = lives in Mexico City (free trial day); false = visiting (paid drop-in — followup_message must state the price). Omit when they have not said; if the <context> residencia line says SIN CONFIRMAR the executor refuses the booking until you ask.",
       },
       phone_confirmed: {
         type: "boolean",

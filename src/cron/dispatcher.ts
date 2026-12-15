@@ -13,6 +13,7 @@ import type { Env, Ports } from "../types.js";
 import { getPendingApprovals } from "../db/queries.js";
 import { makeAirtablePort } from "../services/airtable.js";
 import { runDueFollowups, syncBookings, syncStudents } from "./followups.js";
+import { runKbExpirySweep } from "../services/kb-meta.js";
 import { runBudgetReport } from "./budget.js";
 import { maybeRunEditTuning } from "../services/edit-tuner.js";
 import { runBookingRecon } from "./booking-recon.js";
@@ -54,6 +55,7 @@ import { seedStudentKitTemplates } from "./template-seed-student.js";
 import { seedChainTemplates } from "./template-seed-chains.js";
 import { seedConfirmTemplates, seedCuestionarioTemplates } from "./template-seed-cuestionario.js";
 import { seedNivel0Templates } from "./template-seed-nivel0.js";
+import { seedCourseTemplates } from "./template-seed-course.js";
 import { runRedrive } from "./redrive.js";
 import { runMissedTurnRescue } from "./missed-turns.js";
 import { gcGoogleRefs } from "../routes/google-click.js";
@@ -174,6 +176,11 @@ export async function runCron(env: Env, _ports: Ports): Promise<void> {
   await safe("seedNivel0Templates", () =>
     seedNivel0Templates(env, { postNote: (t) => cronDeps.slack.postNote(t, { kind: "template" }) }),
   );
+  // One-shot submission of the paid-course templates (closed-window fallback
+  // of the course follow-ups; src/cron/template-seed-course.ts).
+  await safe("seedCourseTemplates", () =>
+    seedCourseTemplates(env, { postNote: (t) => cronDeps.slack.postNote(t, { kind: "template" }) }),
+  );
 
   // One-shot post-switch delta (2026-10-06 D1 migration): DB_TARGET is the OLD
   // database after the switch; copy anything written there after the first
@@ -209,6 +216,11 @@ export async function runCron(env: Env, _ports: Ports): Promise<void> {
   // Every tick: due followups + approval timeouts. Isolate failures so one
   // subsystem can't starve the others.
   await safe("runDueFollowups", () => runDueFollowups(env, cronDeps));
+  // Dated KB overlay notes (services/kb-meta.ts): 1 kv read per tick; switches
+  // off a note whose end day passed (+ revision + one owner note, once).
+  await safe("kbExpirySweep", () =>
+    runKbExpirySweep(env, { postNote: (t, o) => cronDeps.slack.postNote(t, o), postAlert: (t, o) => alertNote(cronDeps.slack, t, o) }, nowEpoch),
+  );
   // One-shot outage redrive (src/cron/redrive.ts, kv-guarded): leads whose
   // last message went unanswered during the 2026-10-06 D1 outage get a brain
   // draft in Aprobar, a few per tick, review-only.
@@ -254,6 +266,8 @@ export async function runCron(env: Env, _ports: Ports): Promise<void> {
         env,
         {
           postTask: (t) => taskNote(cronDeps.slack, t),
+          // dinero / queja / promesa repeats + the 08:05 / 15:00 digest (2026-12-01).
+          postAlert: (t) => alertNote(cronDeps.slack, t, { kind: "approvals" }),
           panelUrl: dashboardUrl(env, "aprobaciones"),
           chatUrl: (phone) => dashboardChatUrl(env, phone),
         },
@@ -351,7 +365,8 @@ export async function runCron(env: Env, _ports: Ports): Promise<void> {
         await safe("nightlyAudit", async () => {
           try {
             await runNightlyAudit(env, {
-              postNote: async (_env, text) => cronDeps.slack.postNote(text, { kind: "audit", level: "info" }),
+              postNote: async (_env, text, meta) =>
+                cronDeps.slack.postNote(text, { kind: "audit", level: "info", ...(meta ? { meta } : {}) }),
               postAlert: async (_env, text) => alertNote(cronDeps.slack, text, { kind: "audit" }),
               kb: KB,
               now: nowEpoch,

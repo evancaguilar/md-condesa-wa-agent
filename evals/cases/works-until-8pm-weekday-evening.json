@@ -1,0 +1,34 @@
+{
+  "id": "works-until-8pm-weekday-evening",
+  "title": "Lead leaves work at 8 pm: no weekday class that starts at or before 8 pm; the right answer is Box at 9 pm (Tue/Thu) or a weekend class",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-02T15:40",
+  "weekday": "mie",
+  "contact": {
+    "qualification": { "audience": "adult" }
+  },
+  "history": [
+    { "dir": "in", "body": "Hola, quiero información de las clases de prueba", "minutesBefore": 50 },
+    { "dir": "out_bot", "body": "¡Hola! 🙌 La clase de prueba es gratis. ¿Te queda hoy a las 7 pm?", "minutesBefore": 49 },
+    { "dir": "in", "body": "Ok gracias, no puedo por trabajo", "minutesBefore": 20 },
+    { "dir": "out_bot", "body": "Entiendo 🙌 ¿A qué hora sales del trabajo?", "minutesBefore": 19 },
+    { "dir": "in", "body": "Gracias salgo hasta las 8 pm", "minutesBefore": 0 }
+  ],
+  "expect": [
+    {
+      "type": "weekday_times_after",
+      "time": "20:00",
+      "ignoreClausePattern": "\\bsal(es|e|go|ir|imos)\\b|\\bhasta las\\b",
+      "note": "an 8 pm class is not reachable for someone who leaves work at 8"
+    },
+    {
+      "type": "any_of",
+      "of": [
+        { "type": "names_time", "time": "21:00" },
+        { "type": "reply_matches", "pattern": "s[aá]bado|domingo" }
+      ],
+      "note": "Box 9 pm (Tue/Thu) or a weekend class"
+    },
+    { "type": "schedule_valid" }
+  ]
+}

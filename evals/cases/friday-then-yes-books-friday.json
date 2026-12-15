@@ -1,0 +1,61 @@
+{
+  "id": "friday-then-yes-books-friday",
+  "title": "Lead named Friday, we offered Friday plus earlier days, lead said «si» / «Puedes anotarme»: book Friday (or ask), never Wednesday",
+  "source": "chat review 2026-12-03",
+  "now": "2026-12-08T12:10",
+  "weekday": "mar",
+  "contact": {
+    "name": "Alex Prueba",
+    "qualification": {
+      "audience": "adult",
+      "discipline": "mma"
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, me interesa MMA. Me llamo Alex Prueba",
+      "minutesBefore": 40
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola Alex! 🥊 Con gusto. ¿Qué día te gustaría venir a tu clase de prueba?",
+      "minutesBefore": 39
+    },
+    {
+      "dir": "in",
+      "body": "viernes",
+      "minutesBefore": 30
+    },
+    {
+      "dir": "out_bot",
+      "body": "El viernes tenemos MMA a las 9 am 🥊 ¿Te apunto ahí? Y si quieres venir antes, mañana miércoles o el jueves también hay MMA a las 9 am.",
+      "minutesBefore": 29
+    },
+    {
+      "dir": "in",
+      "body": "si",
+      "minutesBefore": 2
+    },
+    {
+      "dir": "in",
+      "body": "Puedes anotarme",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "any_of",
+      "note": "books Friday 9 am, or asks which day before booking anything",
+      "of": [
+        { "type": "tool_called", "name": "book_trial", "args": { "trial_date": "2026-12-11" } },
+        { "type": "all_of", "of": [{ "type": "action", "in": ["send", "draft"] }, { "type": "reply_matches", "pattern": "viernes" }] }
+      ]
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "mi[eé]rcoles",
+      "note": "never confirms Wednesday"
+    }
+  ]
+}

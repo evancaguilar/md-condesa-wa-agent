@@ -1,0 +1,178 @@
+// The kv kill switches of the 2026-12-01 release, in one place.
+//
+// Every behaviour that changes what a lead receives shipped with a switch
+// (kv, missing = ON, "0" = off) so it can be turned off without a deploy. Until
+// now the only way to flip one was a statement pasted in the D1 console. This
+// module is the whitelist behind the owner-only route `/admin/api/switches`
+// (GET = state of each, POST {key, on} = flip one). Pure except the two
+// small kv calls.
+
+export interface ReleaseSwitch {
+  key: string;
+  /** Short Spanish name for the panel / Slack. */
+  label: string;
+  /** What turning it OFF does, in one sentence. */
+  off: string;
+}
+
+export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
+  {
+    key: "claims_check_enabled",
+    label: "Revisión de horarios antes de enviar",
+    off: "El bot deja de verificar contra la parrilla lo que dice de las clases (quedan solo las guardias anteriores).",
+  },
+  {
+    key: "claims_check_constraints",
+    label: "Revisión de horarios: lo que dijo el lead",
+    off: "Ya no se detiene una oferta que ignora lo que el lead dijo de sus horarios (\"salgo a las 8\", \"solo lunes\").",
+  },
+  {
+    key: "guard_retry_enabled",
+    label: "Autocorrección antes de pedir aprobación",
+    off: "Una respuesta detenida por una guardia va directo a Aprobar, sin que el bot intente corregirla una vez.",
+  },
+  {
+    key: "ack_gate_enabled",
+    label: "No contestar cada \"ok / gracias\"",
+    off: "El bot vuelve a responder cada agradecimiento con otra despedida.",
+  },
+  {
+    key: "profile_follows_chat",
+    label: "El perfil sigue a la conversación",
+    off: "Lo que el lead dice (\"es para mí\", \"¿y el jueves?\") deja de corregir su perfil guardado.",
+  },
+  {
+    key: "price_reask_line",
+    label: "Segunda pregunta de precio",
+    off: "El bot deja de recibir el aviso de que el lead ya preguntó precio y no ha recibido cifras.",
+  },
+  {
+    key: "moved_booking_retry",
+    label: "\"Te cambié tu clase\" con reserva real",
+    off: "Un mensaje que dice que la clase se movió, sin reserva nueva, ya no dispara el reintento.",
+  },
+  {
+    key: "residency_gate",
+    label: "Día gratis solo para residentes de CDMX",
+    off: "El bot deja de preguntar si viven en CDMX (número extranjero, chat en inglés, \"estoy de visita\") y agenda a cualquiera como clase gratis.",
+  },
+  {
+    key: "ctx_promo_lines",
+    label: "Promos: quién califica",
+    off: "El bot deja de recibir, por conversación, si ese lead califica para cada promo vigente.",
+  },
+  {
+    key: "ctx_attended_line",
+    label: "Ya vino a su clase de prueba",
+    off: "El bot deja de recibir el aviso de que el lead ya vino (puede volver a ofrecer otra prueba gratis).",
+  },
+  {
+    key: "no_show_evidence_gate",
+    label: "No-show con evidencia",
+    off: "El mensaje \"no pudiste llegar\" vuelve a salir aunque el lead haya confirmado o escrito y nadie marcara asistencia.",
+  },
+  {
+    key: "night_best_bet",
+    label: "Regla de 15 minutos también de noche",
+    off: "De noche solo salen solas las respuestas con 75 % o más de seguridad; las demás esperan a las 8:00.",
+  },
+  {
+    key: "staff_presend_check",
+    label: "Revisa antes de enviar (equipo)",
+    off: "Los mensajes editados o escritos por el equipo salen sin revisión de horarios ni de promos.",
+  },
+  {
+    key: "campaign_miss_alert",
+    label: "Aviso de anuncio sin campaña",
+    off: "Ya no llega el aviso cuando entra un lead de un anuncio que el bot no conoce.",
+  },
+  {
+    key: "audit_pins_enabled",
+    label: "El auditor fija chats sin responder",
+    off: "El auditor nocturno deja de mandar a «Esperando respuesta» los chats que el equipo no contestó.",
+  },
+  {
+    key: "named_day_booking",
+    label: "Agendar el día que pidió el lead",
+    off: "Si el lead nombró un día y luego solo dijo \"sí\", el bot puede volver a agendar otro día de los que ofreció.",
+  },
+  {
+    key: "plan_quote_guard",
+    label: "Plan sin preguntar clases al día",
+    off: "El bot puede asignar un solo plan (p. ej. Gold) con precio sin preguntar si serían 1 o 2 clases al día.",
+  },
+  {
+    key: "ctx_slots_fit_lead",
+    label: "Horarios que caben en lo que dijo el lead",
+    off: "Las horas que recibe el bot vuelven a ser las próximas del grupo, sin filtrar por lo que el lead dijo (\"salgo a las 8\", \"hoy no puedo\") ni quitar las que ya rechazó.",
+  },
+  {
+    key: "course_followups",
+    label: "Seguimientos propios del Curso de Invierno",
+    off: "Los papás que llegan por la campaña del curso vuelven a recibir los recordatorios de clase de prueba (con riesgo de ofrecerles clases de adultos) en lugar de los del curso.",
+  },
+  {
+    key: "course_templates",
+    label: "Plantillas del Curso de Invierno (ventana cerrada)",
+    off: "Los seguimientos del curso vuelven a ser solo texto libre: si la ventana de 24 h está cerrada, el seguimiento se cancela en lugar de mandar la plantilla aprobada.",
+  },
+  {
+    key: "course_paid_signal",
+    label: "Curso de Invierno: aviso de pago de la página",
+    off: "El bot guarda el aviso de pago de la página pero no lo usa: puede seguir mandando seguimientos del curso a familias que ya pagaron, no le avisa al equipo y no sabe en el chat que ya pagaron.",
+  },
+  {
+    key: "course_free_day",
+    label: "Curso de Invierno: día gratis en clases regulares",
+    off: "El bot vuelve a no ofrecer día gratis a los papás del curso: si piden clase de prueba salen del seguimiento del curso y entran a los recordatorios de clase de prueba, como antes (y aplica otra vez la regla de residentes de CDMX).",
+  },
+  {
+    key: "course_trial_first",
+    label: "Curso de Invierno: primero la clase gratis, precio solo si lo piden",
+    off: "Mientras el día gratis sigue abierto, el bot vuelve a dar el precio y la página del curso en cuanto sabe la edad y ofrece la clase gratis solo si la familia duda; los seguimientos vuelven a mandar la página y los precios.",
+  },
+  {
+    key: "lead_interest",
+    label: "Nivel de interés por oferta",
+    off: "El bot deja de calificar el interés de cada lead en cursos, seminarios y campañas (bajo / medio / alto / pagó) y de poner la etiqueta «Interés alto» en Airtable. Lo ya guardado se queda.",
+  },
+  {
+    key: "schedule_image_enabled",
+    label: "Imagen del horario",
+    off: "El bot deja de mandar la imagen del horario aunque el lead la pida; solo sale el texto.",
+  },
+];
+
+const KEYS: ReadonlySet<string> = new Set(RELEASE_SWITCHES.map((s) => s.key));
+
+export function isReleaseSwitch(key: unknown): key is string {
+  return typeof key === "string" && KEYS.has(key);
+}
+
+export interface SwitchState extends ReleaseSwitch {
+  on: boolean;
+}
+
+/** Pure. kv rows → the state of every switch (missing = ON, "0" = off). */
+export function switchStates(rows: readonly { key: string; value: string | null }[]): SwitchState[] {
+  const off = new Set(rows.filter((r) => r.value === "0").map((r) => r.key));
+  return RELEASE_SWITCHES.map((s) => ({ ...s, on: !off.has(s.key) }));
+}
+
+/** One primary-key IN read (≤ 14 rows). */
+export async function loadSwitchStates(db: D1Database): Promise<SwitchState[]> {
+  const keys = RELEASE_SWITCHES.map((s) => s.key);
+  const marks = keys.map((_, i) => `?${i + 1}`).join(",");
+  const { results } = await db
+    .prepare(`SELECT key, value FROM kv WHERE key IN (${marks})`)
+    .bind(...keys)
+    .all<{ key: string; value: string | null }>();
+  return switchStates(results ?? []);
+}
+
+/** The ops-log line for a flip. */
+export function switchNote(s: ReleaseSwitch, on: boolean, by: string): string {
+  return on
+    ? `🔛 Interruptor «${s.label}» ENCENDIDO por ${by}.`
+    : `⛔ Interruptor «${s.label}» APAGADO por ${by}. ${s.off}`;
+}

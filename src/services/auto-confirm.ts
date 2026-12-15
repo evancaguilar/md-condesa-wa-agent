@@ -21,6 +21,11 @@
 //   price            — the confirmation text names a price / promo: the
 //                      approved confirmation copy (intake «Después de agendar»)
 //                      carries none, and nothing else checks a booking's text.
+//                      Exception (owner, 2026-12-03: "confirm on own"): a
+//                      visitor's paid drop-in MUST state its price, so when
+//                      every booking of the turn is a visitor's, the drop-in
+//                      figures from client.mjs are allowed; any other figure
+//                      or promo word still blocks.
 //   minor_age        — defence in depth: a minor's booking with no known age.
 //
 // Wheels OFF is untouched: the old path already sends every confirmation.
@@ -70,6 +75,9 @@ export interface AutoConfirmInput {
   bookings: AutoConfirmBooking[];
   /** A stated age stored in the qualification (months), if any. */
   storedAgeMonths?: number | null;
+  /** Set only when EVERY booking of the turn is a visitor's paid drop-in: the
+   *  drop-in figures (MXN) the confirmation is allowed, and required, to name. */
+  dropInFigures?: number[];
 }
 
 /** Currency figures and promo words — none belong in a booking confirmation. */
@@ -77,6 +85,16 @@ const CONFIRM_PRICE_RE = /\$\s?\d|\bmxn\b|\bpesos\b|\bpromo|\bdescuento|\bprecio
 
 export function confirmationMentionsPrice(text: string): boolean {
   return CONFIRM_PRICE_RE.test(text);
+}
+
+/** Pure. A visitor's drop-in confirmation: the allowed figures (and their
+ *  currency word) are removed, then the ordinary price check runs on the rest. */
+export function dropInConfirmationMentionsOtherPrice(text: string, figures: number[]): boolean {
+  let rest = text;
+  for (const f of figures) {
+    rest = rest.replace(new RegExp(`(?<![\\d.,])\\$?\\s?${f}(?![\\d.,]*\\d)(\\s*(mxn|pesos)\\b)?`, "gi"), " ");
+  }
+  return confirmationMentionsPrice(rest);
 }
 
 function isMinor(b: AutoConfirmBooking): boolean {
@@ -93,7 +111,10 @@ export function decideAutoConfirm(i: AutoConfirmInput): { auto: boolean; blocked
   if (i.replyReason && i.replyReason.trim()) return no("escalation");
   if (i.replySureness !== undefined && i.replySureness < SURENESS_SEND_MIN) return no("sureness");
   if (i.slotWarning && i.slotWarning.trim()) return no("slot_warning");
-  if (confirmationMentionsPrice(i.confirmation)) return no("price");
+  const priced = i.dropInFigures?.length
+    ? dropInConfirmationMentionsOtherPrice(i.confirmation, i.dropInFigures)
+    : confirmationMentionsPrice(i.confirmation);
+  if (priced) return no("price");
   const storedAge = typeof i.storedAgeMonths === "number" && Number.isFinite(i.storedAgeMonths);
   for (const b of i.bookings) {
     if (isMinor(b) && typeof b.childAgeMonths !== "number" && !storedAge) return no("minor_age");

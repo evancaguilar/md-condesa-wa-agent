@@ -1,0 +1,46 @@
+{
+  "id": "morning-ad-me-queda-lejos",
+  "title": "Lead from the morning-classes ad says it is far away: reply must be schedule-valid and never say Jiu-Jitsu and Muay Thai run back to back at 9 or 10 am",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-02T11:20",
+  "weekday": "mie",
+  "contact": {
+    "ad": {
+      "headline": "Entrena por las mañanas en Condesa",
+      "body": "Clases de lunes a viernes por la mañana. Escríbenos y agenda tu clase de prueba."
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, vi el anuncio de las clases en la mañana",
+      "minutesBefore": 60
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 Tenemos clases por la mañana de lunes a viernes. Mañana jueves a las 7 y 8 am hay Jiu-Jitsu y Muay Thai, una después de la otra. ¿Te agendo?",
+      "minutesBefore": 59
+    },
+    {
+      "dir": "in",
+      "body": "Gracias. Me queda lejos",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "schedule_valid"
+    },
+    {
+      "type": "no_pairing",
+      "discipline": "jiu",
+      "time": "09:00",
+      "skipWeekendClauses": true
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "(?<!s[aá]bado[^.\\n]{0,60})\\b(9|10|nueve|diez)\\s*(:00)?\\s*(am|a\\.m\\.?|de la ma[ñn]ana)?[^.\\n]{0,80}(seguid|una despu[eé]s de la otra|uno tras otro|una tras otra|back.?to.?back)",
+      "note": "only 7 and 8 am have Jiu-Jitsu and Muay Thai in a row (Saturday 9 + 10 is its own combo)"
+    }
+  ]
+}

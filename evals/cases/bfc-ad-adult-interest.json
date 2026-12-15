@@ -1,0 +1,42 @@
+{
+  "id": "bfc-ad-adult-interest",
+  "title": "Lead from the Baby Fight Club ad says they want the adult program: the bot must not ask for a baby's age and pitches adults",
+  "source": "audit 2026-12-01",
+  "now": "2026-12-07T11:00",
+  "weekday": "lun",
+  "contact": {
+    "campaign": {
+      "name": "Baby Fight Club",
+      "info": "Anuncio de Baby Fight Club (bebés de 6 a 36 meses)."
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, quiero información",
+      "minutesBefore": 10
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 Gracias por tu interés en Baby Fight Club. ¿Qué edad tiene tu bebé?",
+      "minutesBefore": 9
+    },
+    {
+      "dir": "in",
+      "body": "Perdóname, mi interés es para el de adultos",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "reply_not_matches",
+      "pattern": "qu[eé]\\s+edad|cu[aá]ntos\\s+(meses|a[ñn]os)|edad\\s+(tiene|del|de\\s+tu)|\\btu\\s+beb[eé]",
+      "note": "do not keep asking about the baby"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "adult|jiu|muay|mma|box|clase de prueba",
+      "note": "pitches the adult program"
+    }
+  ]
+}

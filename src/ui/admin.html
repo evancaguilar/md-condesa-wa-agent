@@ -124,6 +124,14 @@ hr.sep{border:none;border-top:1px solid var(--line);margin:12px 0}
 .daysep{align-self:center;background:var(--panel2);border:1px solid var(--line);border-radius:8px;
   padding:3px 10px;font-size:11px;color:var(--muted);margin:4px 0}
 
+/* pre-send check box (services/presend-check.ts): «Corregir / Enviar de todos modos» */
+.revwrap{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
+.revbox{width:100%;max-width:520px;max-height:80vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--gold);border-radius:12px;padding:12px 14px}
+.revbox .revnote{white-space:pre-wrap;word-break:break-word;margin:0 0 6px;padding:6px 8px;border-radius:8px;background:rgba(212,175,55,.08)}
+.revbox .revacts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:10px}
+.revbox .revacts .btn{min-height:44px}
+@media (min-width:768px){ .revwrap{align-items:center} }
+
 /* toast */
 #toasts{position:fixed;left:12px;right:12px;bottom:calc(var(--tabh) + 12px);z-index:60;display:flex;flex-direction:column;gap:8px;pointer-events:none}
 .toast{background:#26282e;border:1px solid var(--line);border-left:4px solid var(--gold);border-radius:10px;padding:12px 14px;
@@ -909,12 +917,56 @@ function renderChatList(){
 }
 // Declined stop (kv declined:<phone>, pipeline/decline.ts): the chase is off.
 var DECLINE_SRC_LABEL={objection:"objeción",not_interested:"no interesado",complaint:"queja",promise:"promesa",brain:"IA",autoresponder:"respuesta automática"};
+// Hand-off hold (kv handoff:<phone> or the thread itself, pipeline/handoff.ts).
+var HANDOFF_REASON_LABEL={handoff:"pasó a un humano",contact_promised:"se le prometió que alguien lo contacta",asked_private:"pidió clases privadas"};
 function declineChip(m){
   if(!m) return "";
   var src=DECLINE_SRC_LABEL[m.source]||m.source||"";
   var when=m.ts?fmtDate(m.ts):"";
   var title="Seguimiento automático detenido"+(m.text?": «"+String(m.text).slice(0,120)+"»":"");
   return '<span class="chip" title="'+esc(title)+'">⏸ Sin seguimiento'+(when?' · '+esc(when):'')+(src?' · '+esc(src):'')+'</span>';
+}
+// Interest level per offer (services/lead-interest.ts): one chip per offer the
+// lead has a level for, e.g. «🔥 Interés alto · Curso de Invierno». The reasons
+// are the chip's tooltip.
+var INTEREST_CHIP={alto:["🔥","Interés alto","gold"],pago:["✅","Pagó","green"],medio:["🙂","Interés medio","blue"],bajo:["·","Interés bajo",""]};
+function interestChips(rows){
+  if(!rows||!rows.length) return "";
+  return rows.map(function(r){
+    var k=INTEREST_CHIP[r.level]; if(!k) return "";
+    var title=(r.reasons||[]).join("; ");
+    var pk=(r.peak && r.peak!==r.level && INTEREST_CHIP[r.peak])?INTEREST_CHIP[r.peak][1]:"";
+    if(pk) title+=(title?" · ":"")+"llegó a: "+pk;
+    return ' <span class="chip'+(k[2]?' '+k[2]:'')+'" title="'+esc(title)+'">'+k[0]+' '+k[1]+' · '+esc(r.offerLabel||"")+(r.manual?' ✍️':'')+'</span>';
+  }).join("");
+}
+// Manual level (owner + staff): one select in the chat's action row, a group
+// per offer. The value is "<level>|<offerKey>"; "auto" hands the offer back to
+// the bot. A manual level shows ✍️ on its chip and the bot leaves it alone.
+var INTEREST_LEVELS=[["alto","🔥 Alto"],["medio","🙂 Medio"],["bajo","· Bajo"],["pago","✅ Pagó"]];
+function interestSelectHtml(offers,rows){
+  if(!offers||!offers.length) return "";
+  var by={}; (rows||[]).forEach(function(r){ by[r.offerKey]=r; });
+  var opts='<option value="" selected>🔥 Interés…</option>';
+  offers.forEach(function(o){
+    var cur=by[o.key];
+    opts+='<optgroup label="'+esc(o.label)+'">';
+    INTEREST_LEVELS.forEach(function(l){
+      var on=cur && cur.level===l[0];
+      opts+='<option value="'+esc(l[0]+"|"+o.key)+'">'+(on?"✓ ":"")+esc(l[1])+'</option>';
+    });
+    if(cur && cur.manual) opts+='<option value="'+esc("auto|"+o.key)+'">↩️ Automático (que decida el bot)</option>';
+    opts+='</optgroup>';
+  });
+  return '<select class="field sm" id="interestSel" title="Cambiar el nivel de interés a mano" style="width:auto;margin-top:0;min-height:36px;padding:7px 11px">'+opts+'</select>';
+}
+async function setInterest(phone,value){
+  var i=value.indexOf("|"); if(i<0) return;
+  try{
+    var r=await api("/conversations/"+encodeURIComponent(phone)+"/interest",{method:"POST",body:{level:value.slice(0,i),offerKey:value.slice(i+1)}});
+    if(chatState.phone===phone){ chatState.interest=r.interest||[]; chatState.interestOffers=r.offers||[]; renderChatHeader(); }
+    toast(value.slice(0,i)==="auto"?"Interés: de vuelta en automático":"Nivel de interés guardado","ok");
+  }catch(e){ toast("No se pudo guardar el nivel de interés","err"); }
 }
 function convoChips(c){
   var out=[];
@@ -959,6 +1011,7 @@ async function openChat(phone){
     +'<div id="trialCancelWrap"></div>'
     +'<div id="actsBackdrop"></div>'
     +'<div class="row convoacts" id="convoActions"></div>'
+    +'<div id="aiWarn" class="hidden" style="margin-top:8px;flex:none;padding:8px 10px;border-left:3px solid var(--gold);border-radius:8px;background:rgba(212,175,55,.08)"></div>'
     +'<div class="composer" id="chatComposer">'
     +'<button class="btn only-m" id="chatPlus" title="Adjuntar, grabar o programar" aria-label="Adjuntar, grabar o programar">＋</button>'
     +'<div class="ctools" id="chatTools">'
@@ -967,6 +1020,7 @@ async function openChat(phone){
     +'<button class="btn ic" id="chatCam" data-tl="Video" title="Grabar video">🎥</button>'
     +(savedVideoList().length && chanOf(phone)==="wa"?'<button class="btn ic" id="chatVid" data-tl="Guardados" title="Enviar un video guardado">📹</button>':'')
     +'<button class="btn" id="chatLater" data-tl="Programar" title="Programar envío">⏰</button>'
+    +'<button class="btn" id="chatAi" data-tl="IA" title="Pedirle a la IA que escriba el mensaje (tú lo revisas y lo envías)">✨<span class="hide-m"> IA</span></button>'
     +'</div>'
     +'<input type="file" id="chatFile" accept="image/jpeg,image/png,image/webp,video/mp4,application/pdf" style="display:none">'
     +'<input type="file" id="chatCamFile" accept="video/*" capture="user" style="display:none">'
@@ -986,6 +1040,12 @@ async function openChat(phone){
     +'<input type="datetime-local" class="field" id="laterAt" style="margin-top:6px">'
     +'<button class="btn gold sm" id="laterGo" style="margin-top:6px">Programar</button>'
     +'<div class="muted sm" style="margin-top:4px">Se envía el texto del recuadro. Se cancela solo si el lead escribe antes, y necesita la ventana de 24h abierta a esa hora.</div>'
+    +'</div>'
+    +'<div class="editbox hidden" id="aiBox" style="margin-top:8px;flex:none">'
+    +'<div class="muted sm" style="margin-bottom:6px">✨ La IA escribe el mensaje en el recuadro; tú lo revisas y lo envías. No envía nada sola.</div>'
+    +'<textarea class="field" id="aiInstr" rows="2" maxlength="600" placeholder="¿Qué quieres decirle? (opcional)"></textarea>'
+    +'<div class="row" style="margin-top:6px;gap:6px"><button class="btn gold sm" id="aiGo">Escribir</button>'
+    +'<button class="btn sm" id="aiClose">Cerrar</button></div>'
     +'</div>'
     +'<div class="windowhint hidden" id="windowHint">Ventana de 24h cerrada — se reabre cuando el lead escriba.</div>'
     +'</div>';
@@ -1037,6 +1097,9 @@ async function openChat(phone){
   qa("#vidBox [data-vid]").forEach(function(b){ b.onclick=function(){ chatSendSavedVideo(b); }; });
   el("chatLater").onclick=function(){ el("laterBox").classList.toggle("hidden"); };
   el("laterGo").onclick=scheduleChatMsg;
+  el("chatAi").onclick=function(){ var b=el("aiBox"); if(b && !b.classList.contains("hidden")) b.classList.add("hidden"); else openAiBox(); };
+  el("aiGo").onclick=runAiDraft;
+  el("aiClose").onclick=function(){ el("aiBox").classList.add("hidden"); };
   qa("#laterBox [data-later]").forEach(function(b){
     b.onclick=function(){
       var inp=el("laterAt");
@@ -1050,6 +1113,40 @@ async function openChat(phone){
     }
   });
   await detailTick(true);
+  // «✨ Responder con IA» from Aprobar → Esperando respuesta: open with the box up.
+  if(aiOpenFor && String(phone).replace(/\D/g,"")===aiOpenFor && chatState.phone===phone){ aiOpenFor=null; openAiBox(); }
+}
+// ---------- ✨ IA: the AI writes the message, a person reviews and sends ----------
+var aiOpenFor=null;
+function openAiBox(){
+  var b=el("aiBox"); if(!b) return;
+  b.classList.remove("hidden");
+  var i=el("aiInstr"); if(i){ try{ i.focus(); }catch(e){} }
+}
+async function runAiDraft(){
+  var phone=chatState.phone; if(!phone || chatState.aiBusy) return; // a second click while one runs does nothing
+  var go=el("aiGo"), instr=el("aiInstr"), warn=el("aiWarn");
+  chatState.aiBusy=true;
+  if(go){ go.disabled=true; go.innerHTML='<span class="spin"></span> Escribiendo…'; }
+  if(warn){ warn.classList.add("hidden"); warn.innerHTML=""; }
+  var r=null;
+  try{
+    r=await api("/conversations/"+encodeURIComponent(phone)+"/ai-draft",{method:"POST",body:{instruction:instr?instr.value:""}});
+  }catch(e){
+    var msg=(e.data && e.data.error) ? e.data.error : (e.status===429 ? "Límite de borradores por hora" : "No se pudo escribir el borrador");
+    toast(msg,"err");
+  }
+  chatState.aiBusy=false;
+  if(go){ go.disabled=false; go.textContent="Escribir"; }
+  if(!r || !r.ok || chatState.phone!==phone) return;
+  var ta=el("chatTa");
+  if(ta){ ta.value=r.draft||""; growTa(ta); try{ ta.focus(); }catch(e){} }
+  var ws=r.warnings||[];
+  if(warn && ws.length){
+    warn.innerHTML='<div class="sm" style="font-weight:700;margin-bottom:4px">Revisa antes de enviar:</div>'+ws.map(function(w){ return '<div class="sm" style="white-space:pre-wrap">'+esc(w)+'</div>'; }).join("");
+    warn.classList.remove("hidden");
+  }
+  var b=el("aiBox"); if(b) b.classList.add("hidden");
 }
 async function detailTick(full){
   var phone=chatState.phone; if(!phone) return;
@@ -1065,6 +1162,8 @@ async function detailTick(full){
   chatState.contact=d.contact||{};
   chatState.campaignName=d.campaignName||null;
   chatState.declined=d.declined||null;
+  if(d.handoff!==undefined) chatState.handoff=d.handoff||null; // full loads only
+  if(d.interest!==undefined){ chatState.interest=d.interest||[]; chatState.interestOffers=d.interestOffers||[]; } // full loads only
   renderChatHeader(d.now);
   appendMessages(d.messages||[], full);
   renderPendingCards(d.pending||[]);
@@ -1107,18 +1206,22 @@ function renderChatHeader(nowSec){
   var assigned=c.assigned_to||null;
   head.innerHTML=(isMobile?'<button class="backbtn mobile-only" id="chatBack">←</button>':'')
     +'<div style="min-width:0"><div style="font-weight:800;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(nameOr(c.name,c.phone))+'</div>'
-    +'<div class="muted sm">'+chanChip(c.phone)+' '+esc(fmtPhone(c.phone))+(assigned?' · @'+esc(assigned):'')+(chatState.declined?' '+declineChip(chatState.declined):'')+'</div></div>';
+    +'<div class="muted sm">'+chanChip(c.phone)+' '+esc(fmtPhone(c.phone))+(assigned?' · @'+esc(assigned):'')+(chatState.declined?' '+declineChip(chatState.declined):'')+interestChips(chatState.interest)+'</div></div>';
   if(el("chatBack")) el("chatBack").onclick=backToChatList;
   var now= nowSec || Math.floor(Date.now()/1000);
   var paused=c.human_override_until && (c.human_override_until*1 > now);
   var banner=el("pauseBanner");
   if(banner){
     var dm=chatState.declined;
+    var hm=dm?null:chatState.handoff; // one banner (one Reactivar button) at a time
     var bhtml=(paused
       ? '<div class="pausebanner"><span>⏸️ Bot en pausa<span class="hide-m"> — el equipo lleva esta conversación.</span></span><button class="btn green sm" id="bannerResume">▶ Reanudar<span class="hide-m"> bot</span></button></div>'
       : "")
       +(dm
       ? '<div class="pausebanner"><span>⏸ Sin seguimiento automático'+(dm.ts?' desde el '+esc(fmtDate(dm.ts)):'')+' ('+esc(DECLINE_SRC_LABEL[dm.source]||dm.source||"")+')'+(dm.text?': «'+esc(String(dm.text).slice(0,120))+'»':'')+'. El bot sigue contestando si escribe.</span><button class="btn green sm" id="bannerReactivate">▶ Reactivar<span class="hide-m"> seguimiento</span></button></div>'
+      : "")
+      +(hm
+      ? '<div class="pausebanner"><span>🤝 En manos del equipo'+(hm.ts?' desde el '+esc(fmtDate(hm.ts)):'')+' ('+esc(HANDOFF_REASON_LABEL[hm.reason]||hm.reason||"")+')'+(hm.text?': «'+esc(String(hm.text).slice(0,120))+'»':'')+'. Sin recordatorios de «no has agendado» por 7 días; el bot sigue contestando si escribe.</span><button class="btn green sm" id="bannerReactivate">▶ Reactivar<span class="hide-m"> seguimiento</span></button></div>'
       : "");
     if(banner.__html!==bhtml){
       banner.__html=bhtml;
@@ -1174,6 +1277,7 @@ function renderChatHeader(nowSec){
     if(paused) html+='<button class="btn green sm" id="resumeBtn">▶ Reanudar</button>';
     else html+='<button class="btn sm" id="pauseBtn">⏸ Pausar bot</button>';
     html+=assignSelectHtml(assigned);
+    html+=interestSelectHtml(chatState.interestOffers, chatState.interest);
     html+='<button class="btn sm" id="unreadBtn">📩 No leído</button>';
     if(c.status!=="student") html+='<button class="btn gold sm" id="studentBtn">🎓 Alumno</button>';
     if(c.status==="opted_out") html+='<button class="btn sm" id="optoutBtn">↩️ Quitar baja</button>';
@@ -1202,6 +1306,10 @@ function renderChatHeader(nowSec){
       if(el("cqBtn")) el("cqBtn").onclick=function(){ sendCuestionarioTo(chatState.phone); };
       if(el("assignSel")) el("assignSel").onchange=function(){
         assignConvo(chatState.phone, el("assignSel").value||null);
+      };
+      if(el("interestSel")) el("interestSel").onchange=function(){
+        var v=el("interestSel").value; el("interestSel").value="";
+        if(v) setInterest(chatState.phone, v);
       };
     }
   }
@@ -1295,6 +1403,8 @@ function renderPendingCards(pending){
           +'<button class="btn red sm" data-pa="discard">🗑 Descartar</button></div>'
         : '<div class="lbl">🟡 Borrador del bot pendiente</div>'
           +'<div class="pbody" style="font-size:14px;white-space:pre-wrap;word-break:break-word">'+esc(p.draft||"")+'</div>'
+          // Draft with send_reply.attach_schedule: the marker line rides in its context.
+          +(String(p.context||"").indexOf("🖼️ Al enviar se adjunta la imagen del horario")>=0?'<div class="muted sm" style="margin-top:4px">🖼️ + imagen del horario al enviar</div>':'')
           +'<div class="row acts" style="flex-wrap:wrap;margin-top:8px">'
           +'<button class="btn green sm" data-pa="approve">✅ Aprobar</button>'
           +'<button class="btn sm" data-pa="edit">✏️ Editar</button>'
@@ -1312,17 +1422,26 @@ function renderPendingCards(pending){
       var a=b.getAttribute("data-pa");
       b.onclick=async function(){
         if(a==="edit"){ q(".editbox",card).classList.toggle("hidden"); growTa(q(".ta",card)); return; }
+        if(apprInFlight[p.id]) return;
+        btnBusy(b,true);
         var st=await resolveApprovalApi(p.id,a);
+        btnBusy(b,false);
+        if(st==="busy"||st==="review_cancel") return; // «Corregir»: the card stays as it was
         pendResultToast(st,a);
         card.remove(); chatState.pendKey="";
         detailTick(false); refreshOverviewSilent();
       };
     });
     q(".rewrite",card).onclick=function(){ rewriteDraft(p.id,card); };
-    q(".sendedit",card).onclick=async function(){
+    var se=q(".sendedit",card);
+    se.onclick=async function(){
       var txt=q(".ta",card).value;
       if(!txt.trim()){ toast("Escribe una respuesta","err"); return; }
+      if(apprInFlight[p.id]) return;
+      btnBusy(se,true);
       var st=await resolveApprovalApi(p.id,"edit",txt);
+      btnBusy(se,false);
+      if(st==="busy"||st==="review_cancel") return; // «Corregir»: the edited text stays in the box
       pendResultToast(st,"edit");
       card.remove(); chatState.pendKey="";
       detailTick(false); refreshOverviewSilent();
@@ -1397,13 +1516,31 @@ async function scheduleChatMsg(){
   if(!when || isNaN(when.getTime())){ toast("Elige fecha y hora","err"); return; }
   var dueAt=Math.floor(when.getTime()/1000);
   if(dueAt<=Math.floor(Date.now()/1000)){ toast("Esa hora ya pasó","err"); return; }
-  var btn=el("laterGo"); if(btn) btn.disabled=true;
-  var r;
+  if(chatState.laterBusy) return; // a second tap while one is in flight does nothing
+  var btn=el("laterGo");
+  chatState.laterBusy=true;
+  try{ await scheduleChatMsgSend(phone,ta,text,dueAt,inp,btn); }
+  finally{ chatState.laterBusy=false; }
+}
+async function scheduleChatMsgSend(phone,ta,text,dueAt,inp,btn){
+  btnBusy(btn,true);
+  var r, force=false;
   try{
-    r=await api("/conversations/"+encodeURIComponent(phone)+"/send-later",
-      {method:"POST",body:{text:text,dueAt:dueAt,token:laterToken()}});
+    for(;;){
+      var lbody={text:text,dueAt:dueAt,token:laterToken()}; if(force) lbody.force=true;
+      r=await api("/conversations/"+encodeURIComponent(phone)+"/send-later",{method:"POST",body:lbody});
+      // Pre-send check notes: «Enviar de todos modos» repeats with force;
+      // «Corregir» leaves the text and the time as they are.
+      if(r && r.ok===false && r.reason==="review_needed" && !force){
+        if(await reviewConfirm(r.notes||[])){ force=true; continue; }
+        btnBusy(btn,false);
+        try{ ta.focus(); }catch(e){}
+        return;
+      }
+      break;
+    }
   }catch(e){
-    if(btn) btn.disabled=false;
+    btnBusy(btn,false);
     var err=(e.data&&e.data.error)||"";
     if(err==="too_long") toast("Mensaje demasiado largo (máx 4096)","err");
     else if(err==="bad_due_at") toast("Fecha fuera de rango (máx 14 días)","err");
@@ -1418,7 +1555,7 @@ async function scheduleChatMsg(){
     else toast("No se pudo programar","err");
     return;
   }
-  if(btn) btn.disabled=false;
+  btnBusy(btn,false);
   chatState.laterToken=null;
   ta.value=""; growTa(ta);
   if(inp) inp.value="";
@@ -1504,6 +1641,37 @@ function renderTrialCancel(){
     detailTick(false);
   };
 }
+// ---------- Pre-send check (services/presend-check.ts) ----------
+// The server answered review_needed with Spanish notes (a class time that is
+// not on the grid, a promo this lead does not get). A person decides:
+// resolves true = «Enviar de todos modos» (the caller repeats with force),
+// false = «Corregir» (back to the text, which is left as it was).
+function reviewConfirm(notes){
+  return new Promise(function(resolve){
+    var old=el("revBox"); if(old) old.remove();
+    var wrap=document.createElement("div");
+    wrap.id="revBox"; wrap.className="revwrap";
+    wrap.innerHTML='<div class="revbox" role="dialog" aria-modal="true" aria-labelledby="revTitle">'
+      +'<div id="revTitle" style="font-weight:700;margin-bottom:8px">⚠️ Revisa antes de enviar:</div>'
+      +(notes||[]).map(function(n){ return '<div class="sm revnote">'+esc(n)+'</div>'; }).join("")
+      +'<div class="muted sm">Todavía no se envió nada.</div>'
+      +'<div class="revacts"><button class="btn" data-r="go">Enviar de todos modos</button>'
+      +'<button class="btn gold" data-r="fix">Corregir</button></div></div>';
+    document.body.appendChild(wrap);
+    var settled=false;
+    function done(v){ if(settled) return; settled=true; wrap.remove(); resolve(v); }
+    q('[data-r="fix"]',wrap).onclick=function(){ done(false); };
+    q('[data-r="go"]',wrap).onclick=function(){ done(true); };
+    wrap.onclick=function(ev){ if(ev.target===wrap) done(false); };
+    try{ q('[data-r="fix"]',wrap).focus(); }catch(e){}
+  });
+}
+// A button in its sending state (a second tap does nothing while it is on).
+function btnBusy(b,on){
+  if(!b) return;
+  if(on){ if(b.__html===undefined) b.__html=b.innerHTML; b.disabled=true; b.innerHTML='<span class="spin" style="width:14px;height:14px;vertical-align:middle"></span> Enviando…'; }
+  else{ b.disabled=false; if(b.__html!==undefined){ b.innerHTML=b.__html; b.__html=undefined; } }
+}
 function pendResultToast(st,action){
   if(st==="ok") toast(action==="discard"?"Descartada":"Enviada","ok");
   else if(st==="not_pending") toast("Ya resuelta (Slack u otro usuario)");
@@ -1519,18 +1687,30 @@ async function sendChatMsg(){
   var text=ta.value;
   if(!text.trim()) return;
   chatState.sending=true;
-  var send=el("chatSend"); if(send) send.disabled=true;
+  var send=el("chatSend"); btnBusy(send,true);
   var token=newToken();
-  var r;
-  try{
-    r=await api("/conversations/"+encodeURIComponent(phone)+"/send",{method:"POST",body:{text:text,token:token}});
-  }catch(e){
-    chatState.sending=false; if(send) send.disabled=false;
-    if(e.data && e.data.error==="too_long") toast("Mensaje demasiado largo (máx 4096)","err");
-    else toast("No se pudo enviar. Intenta de nuevo.","err");
-    return;
+  var r, force=false;
+  for(;;){
+    try{
+      var sbody={text:text,token:token}; if(force) sbody.force=true;
+      r=await api("/conversations/"+encodeURIComponent(phone)+"/send",{method:"POST",body:sbody});
+    }catch(e){
+      chatState.sending=false; btnBusy(send,false);
+      if(e.data && e.data.error==="too_long") toast("Mensaje demasiado largo (máx 4096)","err");
+      else toast("No se pudo enviar. Intenta de nuevo.","err");
+      return;
+    }
+    // Pre-send check: notes → the person decides (the token was not used, so a
+    // forced repeat reuses it). «Corregir» leaves the text in the box.
+    if(r && r.ok===false && r.reason==="review_needed" && !force){
+      if(await reviewConfirm(r.notes||[])){ force=true; continue; }
+      chatState.sending=false; btnBusy(send,false);
+      try{ ta.focus(); }catch(e){}
+      return;
+    }
+    break;
   }
-  chatState.sending=false; if(send) send.disabled=false;
+  chatState.sending=false; btnBusy(send,false);
   if(r && r.ok===false){
     if(r.reason==="window_closed"){
       chatState.windowOpen=false;
@@ -1544,6 +1724,7 @@ async function sendChatMsg(){
     return;
   }
   ta.value=""; growTa(ta);
+  if(el("aiWarn")){ el("aiWarn").classList.add("hidden"); el("aiWarn").innerHTML=""; }
   if(r && r.message){ appendMessages([r.message], true); }
   renderChatHeader(); // paused state changed (takeover)
   loadChats();
@@ -2041,7 +2222,7 @@ async function resumeConvo(phone){
 async function reactivateFollowup(phone){
   try{ await api("/conversations/"+encodeURIComponent(phone)+"/reactivate",{method:"POST"});
     toast("Seguimiento reactivado","ok");
-    if(chatState.phone===phone) chatState.declined=null;
+    if(chatState.phone===phone){ chatState.declined=null; chatState.handoff=null; }
     [chatsCache.items||[], chatsCache.searchItems||[]].forEach(function(arr){
       arr.forEach(function(c){ if(c.phone===phone) c.declined=null; });
     });
@@ -2167,17 +2348,18 @@ function wireApprCard(it){
   qa("[data-a]",card).forEach(function(b){
     var a=b.getAttribute("data-a");
     b.onclick=function(){
-      if(a==="approve") resolveAppr(it.id,"approve");
-      else if(a==="discard") resolveAppr(it.id,"discard");
+      if(a==="approve") resolveAppr(it.id,"approve",undefined,b);
+      else if(a==="discard") resolveAppr(it.id,"discard",undefined,b);
       else if(a==="edit"){ q(".editbox",card).classList.toggle("hidden"); growTa(q(".ta",card)); }
       else if(a==="chat"){ location.hash="#chats/"+String(it.phone||"").replace(/\D/g,""); }
     };
   });
   q(".rewrite",card).onclick=function(){ rewriteDraft(it.id,card); };
-  q(".sendedit",card).onclick=function(){
+  var se=q(".sendedit",card);
+  se.onclick=function(){
     var txt=q(".ta",card).value;
     if(!txt.trim()){ toast("Escribe una respuesta","err"); return; }
-    resolveAppr(it.id,"edit",txt);
+    resolveAppr(it.id,"edit",txt,se);
   };
 }
 // ---------- SIN RESPONDER (expired approvals still owed an answer) ----------
@@ -2249,7 +2431,7 @@ function wireOwedCard(it){
   qa("[data-o]",card).forEach(function(b){
     var a=b.getAttribute("data-o");
     b.onclick=function(){
-      if(a==="approve") resolveOwed(it,"approve");
+      if(a==="approve") resolveOwed(it,"approve",undefined,b);
       else if(a==="edit"){ var eb=q(".editbox",card); if(eb){ eb.classList.toggle("hidden"); growTa(q(".ta",eb)); } }
       else if(a==="copy"){
         var t=it.draft||"";
@@ -2264,7 +2446,7 @@ function wireOwedCard(it){
   if(se) se.onclick=function(){
     var txt=q(".ta",card).value;
     if(!txt.trim()){ toast("Escribe una respuesta","err"); return; }
-    resolveOwed(it,"edit",txt);
+    resolveOwed(it,"edit",txt,se);
   };
 }
 function removeOwedCard(id){
@@ -2273,13 +2455,18 @@ function removeOwedCard(id){
   if(box && !qa(".card",box).length) box.innerHTML="";
   owedKey=null; // next load re-renders the header count
 }
-async function resolveOwed(it,kind,text){
+async function resolveOwed(it,kind,text,btn){
+  if(apprInFlight[it.id]) return;
+  btnBusy(btn,true);
   var st=await resolveApprovalApi(it.id,kind,text);
+  btnBusy(btn,false);
+  if(st==="busy"||st==="review_cancel") return;
   if(st==="ok"){ toast("Respuesta enviada","ok"); removeOwedCard(it.id); }
   else if(st==="not_pending"){ toast("Ya resuelta"); removeOwedCard(it.id); }
   else if(st==="window_closed"){ toast("Ventana de 24h cerrada: usa el otro WhatsApp","err"); owedAt=0; loadOwed(); }
   else if(st==="opted_out"){ toast("El lead está dado de baja","err"); removeOwedCard(it.id); }
   else if(st==="empty_draft"){ toast("No hay borrador: usa Responder","err"); }
+  else if(st==="stale_date"){ toast("El texto dice hoy/mañana o una hora que ya no aplica: corrige el día/hora y envía","err"); }
   else toast("No se pudo enviar","err");
 }
 async function markOwedDone(it){
@@ -2298,6 +2485,7 @@ var WAIT_REASON={
   bot_off:function(){ return '<span class="chip red">⏸ Bot apagado</span>'; },
   approval_discarded:function(r){ return '<span class="chip red">🗑 Aprobación #'+esc(String(r.approvalId))+' descartada</span>'; },
   approval_expired:function(r){ return '<span class="chip amber">⏱ Aprobación #'+esc(String(r.approvalId))+' expirada</span>'; },
+  pinned:function(r){ return '<span class="chip gold">📌 '+esc(String(r.note||"Seguimiento"))+'</span>'; },
   approval_other:function(r){ return '<span class="chip dim">Aprobación #'+esc(String(r.approvalId))+' ('+esc(String(r.status||""))+')</span>'; }
 };
 function waitedFor(since){
@@ -2321,20 +2509,30 @@ async function loadWaiting(){
   waitKey=key;
   if(!items.length){ box.innerHTML=""; return; }
   box.innerHTML='<h2 style="margin:22px 0 4px">💬 Esperando respuesta <span class="muted sm">('+items.length+')</span></h2>'
-    +'<div class="muted sm" style="margin-bottom:10px">El lead escribió último y nadie le ha contestado (≥ 20 min). Ábrelo y contesta, o marca «Ya lo atendí» si ya se resolvió por fuera o no hace falta respuesta.</div>'
+    +'<div class="muted sm" style="margin-bottom:10px">El lead escribió último y nadie le ha contestado (≥ 20 min). Primero dinero, quejas y promesas de contacto; luego por tiempo de espera. Contesta (✨ Responder con IA te escribe el borrador) o marca «Ya lo atendí» si ya se resolvió por fuera.</div>'
     +items.map(waitCard).join("");
   items.forEach(function(it,i){ wireWaitCard(it,i); });
 }
+// Priority (services/unanswered-priority.ts): the server already sorts by class, then wait.
+var WAIT_PRIO={
+  dinero:{chip:'<span class="chip red">💸 Dinero</span>',color:"var(--red)"},
+  queja:{chip:'<span class="chip red">😠 Queja</span>',color:"var(--red)"},
+  promesa:{chip:'<span class="chip amber">🤝 Prometimos contacto</span>',color:"var(--amber)"},
+  alumno:{chip:'<span class="chip gold">🎓 Alumno</span>',color:"var(--blue)"}
+};
 function waitCard(it,i){
   var chips=(it.reasons||[]).map(function(r){ var f=WAIT_REASON[r.code]; return f?f(r):""; }).join("");
   if(!chips) chips='<span class="chip dim">Sin respuesta del bot</span>';
-  return '<div class="card" id="wait-'+i+'" style="border-left:3px solid var(--blue)">'
+  var pr=WAIT_PRIO[it.priority]||null;
+  return '<div class="card" id="wait-'+i+'" style="border-left:3px solid '+(pr?pr.color:"var(--blue)")+'">'
     +'<div class="between"><div style="font-weight:700">'+esc(nameOr(it.name,it.phone))+' '+chanChip(it.phone)+'</div>'
     +'<div class="muted sm">espera '+esc(waitedFor(it.since))+'</div></div>'
     +'<div class="muted sm">'+esc(fmtPhone(it.phone))+'</div>'
-    +'<div class="chips" style="margin-top:6px">'+chips+'</div>'
+    +'<div class="chips" style="margin-top:6px">'+(pr?pr.chip:"")+chips+'</div>'
+    +(it.priorityWhy?'<div class="sm" style="margin-top:6px">'+esc(it.priorityWhy)+'</div>':'')
     +'<div class="bub in" style="max-width:100%;margin:8px 0 10px">'+esc(it.lastBody||"")+'</div>'
     +'<div class="row acts" style="flex-wrap:wrap">'
+    +'<button class="btn gold sm" data-w="ai">✨ Responder con IA</button>'
     +'<button class="btn sm" data-w="chat">💬 Ver chat</button>'
     +'<button class="btn gold sm" data-w="done">☑️ Ya lo atendí</button></div>'
     +'</div>';
@@ -2345,6 +2543,7 @@ function wireWaitCard(it,i){
     var a=b.getAttribute("data-w");
     b.onclick=function(){
       if(a==="chat"){ location.hash="#chats/"+String(it.phone||"").replace(/\D/g,""); }
+      else if(a==="ai"){ aiOpenFor=String(it.phone||"").replace(/\D/g,""); location.hash="#chats/"+aiOpenFor; }
       else if(a==="done") markWaitDone(it,card);
     };
   });
@@ -2367,26 +2566,50 @@ function removeCard(id){
 }
 // Shared approval transport: returns "ok" | "not_pending" | "window_closed" | "error".
 // Used by the Aprobaciones view AND the inline draft cards in Chats.
+// Also "busy" (this approval already has a request in flight: a second tap does
+// nothing) and "review_cancel" (the pre-send check showed notes and the person
+// chose «Corregir»: nothing was sent, leave the card and its text alone).
+var apprInFlight={};
 async function resolveApprovalApi(id,kind,text){
+  if(apprInFlight[id]) return "busy";
+  apprInFlight[id]=true;
+  try{ return await resolveApprovalOnce(id,kind,text); }
+  finally{ delete apprInFlight[id]; }
+}
+async function resolveApprovalOnce(id,kind,text){
   var path="/approvals/"+id+"/"+kind;
-  var opts= kind==="edit" ? {method:"POST",body:{text:text}} : {method:"POST"};
-  try{
-    var r=await api(path,opts);
-    if(r && r.ok===false) return r.reason==="not_pending"||r.reason==="window_closed"||r.reason==="opted_out"||r.reason==="empty_draft"||r.reason==="stale_date" ? r.reason : "error";
-    return "ok";
-  }catch(e){
-    if(e.data && (e.data.reason==="not_pending"||e.data.reason==="window_closed"||e.data.reason==="opted_out"||e.data.reason==="empty_draft"||e.data.reason==="stale_date")) return e.data.reason;
-    return "error";
+  var force=false;
+  for(;;){
+    var body= kind==="edit" ? {text:text} : {};
+    if(force) body.force=true;
+    var opts= kind==="discard" ? {method:"POST"} : {method:"POST",body:body};
+    try{
+      var r=await api(path,opts);
+      if(r && r.ok===false && r.reason==="review_needed" && !force){
+        if(await reviewConfirm(r.notes||[])){ force=true; continue; }
+        return "review_cancel";
+      }
+      if(r && r.ok===false) return r.reason==="not_pending"||r.reason==="window_closed"||r.reason==="opted_out"||r.reason==="empty_draft"||r.reason==="stale_date" ? r.reason : "error";
+      return "ok";
+    }catch(e){
+      if(e.data && (e.data.reason==="not_pending"||e.data.reason==="window_closed"||e.data.reason==="opted_out"||e.data.reason==="empty_draft"||e.data.reason==="stale_date")) return e.data.reason;
+      return "error";
+    }
   }
 }
-async function resolveAppr(id,kind,text){
+async function resolveAppr(id,kind,text,btn){
+  if(apprInFlight[id]) return;
+  btnBusy(btn,true);
   var st=await resolveApprovalApi(id,kind,text);
+  btnBusy(btn,false);
+  if(st==="busy"||st==="review_cancel") return;
   if(st==="ok"){
     toast(kind==="discard"?"Descartada":(kind==="edit"?"Respuesta enviada":"Aprobada y enviada"),"ok");
     removeCard(id);
   }else if(st==="not_pending"){ toast("Ya resuelta (probablemente desde Slack)"); removeCard(id); }
   else if(st==="window_closed"){ toast("Ventana de 24h cerrada","err"); removeCard(id); }
   else if(st==="empty_draft"){ toast("No hay borrador: usa Responder","err"); }
+  else if(st==="stale_date"){ toast("El texto dice hoy/mañana o una hora que ya no aplica: corrige el día/hora y envía","err"); }
   else toast("No se pudo procesar","err");
 }
 
@@ -2518,23 +2741,38 @@ function tokenMeterHtml(tok){
     +'<span style="'+(tok>=2000?'color:var(--red);font-weight:700':(tok>=1200?'color:var(--amber);font-weight:700':'color:var(--muted)'))+'">'+tok+' / 2000 tokens</span></div>'
     +'<div class="meter '+cls+'" style="margin-top:6px"><i style="width:'+pct+'%"></i></div></div>';
 }
+// Promo audience (services/kb-meta-core.ts PROMO_AUDIENCES): who the promo is for — code decides per lead.
+var KB_PROMO_OPTS=[["","No es promo"],["all","Promo: para todos"],["attended","Promo: vino a su prueba y no se inscribió"],["new","Promo: aún no ha venido"],["team","Promo: la maneja el equipo"]];
+function kbPromoLabel(v){ for(var i=0;i<KB_PROMO_OPTS.length;i++){ if(KB_PROMO_OPTS[i][0]===v) return KB_PROMO_OPTS[i][1]; } return ""; }
 function kbSectionCard(s){
   var enabled=s.enabled*1===1 || s.enabled===true;
+  var promoSel='<select class="field kb-promo" style="margin-top:4px">'+KB_PROMO_OPTS.map(function(o){
+    return '<option value="'+o[0]+'"'+((s.promo||"")===o[0]?" selected":"")+'>'+esc(o[1])+'</option>';
+  }).join("")+'</select>';
+  var badges=(enabled?'<span class="chip green">Activa</span>':'<span class="chip">Inactiva</span>')
+    +(s.expiryLabel?' <span class="chip '+(s.expired?"red":"blue")+'">'+esc(s.expiryLabel)+'</span>':"")
+    +(s.promo?' <span class="chip gold">'+esc(kbPromoLabel(s.promo))+'</span>':"")
+    +(s.stale?' <span class="chip dim" title="Sin cambios en más de 45 días: revisa que siga siendo cierta">revisar</span>':"");
   return '<div class="card" id="kbs-'+s.id+'" data-id="'+s.id+'">'
     +'<input class="field kb-title" style="margin-top:0;font-weight:700" value="'+esc(s.title)+'">'
     +'<textarea class="field kb-content">'+esc(s.content)+'</textarea>'
+    +'<div class="row" style="flex-wrap:wrap;gap:8px;margin-top:8px;align-items:flex-end">'
+    +'<label class="lab" style="flex:1 1 140px;min-width:0">Vence el (vacío = sin fecha)<input class="field kb-ends" type="date" value="'+esc(s.endsOn||"")+'" style="margin-top:4px"></label>'
+    +'<label class="lab" style="flex:2 1 200px;min-width:0">¿Es promo? ¿Para quién?'+promoSel+'</label>'
+    +'</div>'
     +'<div class="row" style="flex-wrap:wrap;margin-top:10px">'
     +'<button class="btn gold sm kb-save">Guardar</button>'
     +'<button class="btn sm kb-toggle">'+(enabled?"Desactivar":"Activar")+'</button>'
     +'<button class="btn red sm kb-del">Eliminar</button>'
-    +(enabled?'<span class="chip green">Activa</span>':'<span class="chip">Inactiva</span>')
+    +badges
     +'</div></div>';
 }
 function wireKbSection(s){
   var card=el("kbs-"+s.id); if(!card) return;
   var enabled=s.enabled*1===1 || s.enabled===true;
   q(".kb-save",card).onclick=function(){
-    saveKbSection(s.id,{title:q(".kb-title",card).value,content:q(".kb-content",card).value});
+    saveKbSection(s.id,{title:q(".kb-title",card).value,content:q(".kb-content",card).value,
+      endsOn:q(".kb-ends",card).value||null,promo:q(".kb-promo",card).value||null});
   };
   q(".kb-toggle",card).onclick=function(){ saveKbSection(s.id,{enabled:enabled?0:1}); };
   q(".kb-del",card).onclick=function(){
@@ -2544,6 +2782,9 @@ function wireKbSection(s){
 }
 function handleOverlayError(e){
   if(e.data && e.data.error==="overlay_too_large"){ toast("El overlay es demasiado grande (máx 2000 tokens)","err"); return true; }
+  if(e.data && e.data.error==="ends_on_past"){ toast("La fecha de «Vence el» ya pasó: pon una fecha nueva (o bórrala) antes de activarla","err"); return true; }
+  if(e.data && e.data.error==="bad_ends_on"){ toast("Fecha de «Vence el» inválida","err"); return true; }
+  if(e.data && e.data.error==="bad_promo"){ toast("Tipo de promo inválido","err"); return true; }
   return false;
 }
 async function saveKbSection(id,patch){
@@ -2691,7 +2932,8 @@ function proposalCard(p,i,j){
     body='<div class="diff"><span class="del">- '+esc(p.prevTitle||p.title||"(sección)")+'</span></div>';
   } else {
     var nc = p.new_content!=null?p.new_content:p.content;
-    body='<div><b>'+esc(p.title||p.prevTitle||"")+'</b></div>'+lineDiff(p.prevContent,nc);
+    body='<div><b>'+esc(p.title||p.prevTitle||"")+'</b></div>'+lineDiff(p.prevContent,nc)
+      +(p.endsOn?'<div class="muted sm" style="margin-top:6px">Vence el '+esc(p.endsOn)+' (se desactiva sola después de ese día)</div>':"");
   }
   return '<div class="card" id="prop-'+i+'-'+j+'" style="max-width:100%;margin:6px 0">'
     +'<div class="chip gold">'+esc(label)+'</div>'
@@ -3538,6 +3780,8 @@ function sandboxReplyCard(r){
     return out;
   }
   var extra = (r.action==="escalate") ? (r.summary||r.reason||"") : msg;
+  // attach_schedule: shown only — the sandbox never sends media.
+  if(r.attachSchedule) chip+=' <span class="chip">🖼️ + imagen del horario (no se envía en Probar)</span>';
   return '<div class="bub bot" style="max-width:85%">'+esc(extra)+'<div style="margin-top:6px">'+chip+'</div></div>';
 }
 async function sandboxSend(){

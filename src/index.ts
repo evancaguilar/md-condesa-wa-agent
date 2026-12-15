@@ -7,6 +7,7 @@ import { handleAdminApi } from "./routes/admin-api.js";
 import { handleGoogleClickBeacon } from "./routes/google-click.js";
 import { handleCuestionario } from "./routes/cuestionario.js";
 import { HOOK_PATH, handleEnrolledHook, makeEnrolledHookDeps } from "./routes/airtable-hooks.js";
+import { COURSE_PAID_PATH, handleCoursePaid, makeCoursePaidDeps } from "./routes/course-paid.js";
 import { getCronDeps, runCron, setCronDeps } from "./cron/dispatcher.js";
 import { followupWriter, runBrainTurn, runOverrideChecks } from "./pipeline/inbound.js";
 import { turnRunnerClass } from "./pipeline/turn-runner.js";
@@ -18,8 +19,10 @@ import { accrueUsage, kvClaimIfAbsentOrOlder } from "./db/queries.js";
 import { reportInfraError } from "./services/infra-alert.js";
 import { makeAirtablePort } from "./services/airtable.js";
 import { sendText } from "./services/send.js";
+import { handleMedia } from "./routes/media.js";
 import { makeBookingFailureNotifier } from "./services/booking-alerts.js";
 import { bookingRetryNote } from "./brain/booking-retry.js";
+import { claimsCheckNote } from "./brain/schedule-claims.js";
 import {
   makeSlackPort,
   postNote,
@@ -57,6 +60,49 @@ function makePorts(env: Env): Ports {
         level: ev.ending === "booked" || ev.ending === "asked" ? "info" : "warn",
         meta: { phone: ev.phone, ending: ev.ending, ms: ev.ms },
       }),
+    // Claims check (brain/schedule-claims.ts) + copy-guard self-correction.
+    // Switches: ONE kv batch per turn (five primary-key reads), only on
+    // replies that name times/days/denials or that a copy guard held.
+    claimsCheckSwitches: async () => {
+      const [a, b, c, d, e] = await env.DB.batch<{ value: string }>([
+        env.DB.prepare(`SELECT value FROM kv WHERE key = 'claims_check_enabled'`),
+        env.DB.prepare(`SELECT value FROM kv WHERE key = 'claims_check_constraints'`),
+        env.DB.prepare(`SELECT value FROM kv WHERE key = 'guard_retry_enabled'`),
+        env.DB.prepare(`SELECT value FROM kv WHERE key = 'named_day_booking'`),
+        env.DB.prepare(`SELECT value FROM kv WHERE key = 'plan_quote_guard'`),
+      ]);
+      return {
+        claims: a?.results?.[0]?.value !== "0",
+        constraints: b?.results?.[0]?.value !== "0",
+        guardRetry: c?.results?.[0]?.value !== "0",
+        namedDay: d?.results?.[0]?.value !== "0",
+        planQuote: e?.results?.[0]?.value !== "0",
+      };
+    },
+    onClaimsCheck: (ev) =>
+      postNote(env, claimsCheckNote(ev), {
+        kind: "claims_check",
+        level:
+          ev.ending === "fixed" ||
+          ev.ending === "booked" ||
+          ev.ending === "guard_fixed" ||
+          ev.ending === "guard_booked" ||
+          ev.ending === "price_fixed" ||
+          ev.ending === "price_booked"
+            ? "info"
+            : "warn",
+        meta: { phone: ev.phone, ending: ev.ending, ms: ev.ms },
+      }),
+    // Skip counter: one kv upsert per skipped check (timeout / API error / bad output).
+    onClaimsCheckSkip: async (ev) => {
+      await env.DB.prepare(
+        `INSERT INTO kv(key, value) VALUES(?1, '1')
+         ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`,
+      )
+        .bind(`claims_check_skips:${new Date(Date.now() - 6 * 3600_000).toISOString().slice(0, 10)}`)
+        .run();
+      console.warn(`[claims-check] skipped for ${ev.phone}: ${ev.reason} (${ev.ms} ms)`);
+    },
   });
   const slack = makeSlackPort(env);
 
@@ -181,6 +227,11 @@ export default {
 
     if (pathname === "/health") return handleHealth(env);
 
+    // Public media the bot sends by link (the schedule image, routes/media.ts).
+    if (pathname.startsWith("/media/")) {
+      return handleMedia(req, pathname) ?? new Response("not found", { status: 404 });
+    }
+
     // The site's attribution.js reports a Google Ads click under a short code
     // (the WhatsApp prefill then carries "[K7M2QX]", not a 100-char gclid).
     if (pathname === "/g") return handleGoogleClickBeacon(req, env);
@@ -197,6 +248,12 @@ export default {
     if (pathname === HOOK_PATH) {
       makePorts(env);
       return handleEnrolledHook(req, makeEnrolledHookDeps(env, ctx, getCronDeps()));
+    }
+
+    // Course page paid signal (routes/course-paid.ts, docs/curso-invierno-2026.md):
+    // md-condesa-site → bot, Bearer COURSE_PAID_SECRET, after an approved payment.
+    if (pathname === COURSE_PAID_PATH) {
+      return withInfraAlert(env, ctx, "course_paid", () => handleCoursePaid(req, makeCoursePaidDeps(env)));
     }
 
     // Admin dashboard: SPA shell + JSON API (W3 owns the handler bodies).

@@ -203,9 +203,25 @@ const AD_ID_TOKEN = /^[A-Za-z0-9_-]{1,128}$/;
 export function adIdToLearn(
   match: CampaignMatch | null,
   sourceId: string | null | undefined,
+  /** The active campaigns and the ad's own text (creative + Ads-Manager name).
+   *  2026-12-03: a lead from a Muay Thai ad who typed the Box phrase got that
+   *  ad registered under Box (and MMA) too; 13 ads ended up in 2+ campaigns,
+   *  and the ad-id tier then filed their leads under whichever came first. */
+  known: { campaigns?: readonly Campaign[]; adTextNorm?: string } = {},
 ): string | null {
   if (!match || match.kind === "ad_id") return null;
   if (!sourceId || !AD_ID_TOKEN.test(sourceId)) return null;
+  const campaigns = known.campaigns ?? [];
+  // An ad belongs to ONE campaign: never learn one that is already registered.
+  if (campaigns.some((c) => (c.ad_id ?? "").split(/[\s,]+/).includes(sourceId))) return null;
+  // The lead's typed phrase says what THEY want, not what the ad is about: an
+  // ad whose text names only other disciplines is not this campaign's ad.
+  if (match.kind === "trigger" && known.adTextNorm) {
+    const camp = campaigns.find((c) => c.id === match.id);
+    const adDisc = disciplinesIn(known.adTextNorm);
+    const campDisc = camp ? disciplinesIn(normalizeText(`${camp.name} ${camp.trigger_phrase ?? ""}`)) : new Set<string>();
+    if (adDisc.size > 0 && campDisc.size > 0 && ![...adDisc].some((d) => campDisc.has(d))) return null;
+  }
   return sourceId;
 }
 

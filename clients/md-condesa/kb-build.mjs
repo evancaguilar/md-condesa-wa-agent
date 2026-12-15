@@ -387,7 +387,7 @@ function buildSlots(schedule) {
 /**
  * Baby Fight Club: the site schedule only lists the MEMBER classes (mié 12:00,
  * sáb 15:00) and intake.md forbids booking trials there ("NUNCA agendes una
- * prueba ahí"). The bookable TRIAL slots — mié 13:00 y sáb 2 pm — don't appear
+ * prueba ahí"). The bookable TRIAL slots — mié 13:00 y sáb 2:15 pm — don't appear
  * on the site at all, so flattening the site schedule made validateSlot reject
  * every legitimate baby booking (seen live 2026-08-18: leads told "ya quedó
  * agendado" with no Airtable record). Swap member slots for trial slots here.
@@ -402,7 +402,7 @@ function withBabyTrialSlots(slots) {
   const babyTrials = [
     { weekday: 2, time: "13:00", months: [12, 36] }, // miércoles 1 pm (cambió de 11 am el 2026-09-18)
     { weekday: 4, time: "12:00", months: [6, 12] }, // viernes 12 pm — Nivel 0 (desde 2026-10-23)
-    { weekday: 5, time: "14:00", months: [12, 36] }, // sábado 2 pm
+    { weekday: 5, time: "14:15", months: [12, 36] }, // sábado 2:15 pm (era 2 pm hasta el 2026-12-03)
   ];
   const out = slots.filter((s) => s.discipline !== "baby");
   for (const t of babyTrials) {

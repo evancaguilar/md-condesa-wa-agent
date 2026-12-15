@@ -30,7 +30,21 @@
 // template).
 
 import type { Contact, Env, ProgramBand } from "../types.js";
-import { getContact, kvGet, lastStaffMessageTs } from "../db/queries.js";
+import { getContact, kvGet, kvSetIfAbsent, lastStaffMessageTs, recentMessages } from "../db/queries.js";
+import {
+  NO_EVIDENCE,
+  NO_SHOW_EVIDENCE_SWITCH,
+  bookedClassBand,
+  cdmxDayStart,
+  decideNoShowTouch,
+  heldOpsNote,
+  heldTaskText,
+  noShowEvidence,
+  noShowHeldKey,
+  noShowResultState,
+  type HoldReason,
+  type NoShowEvidence,
+} from "./no-show-evidence.js";
 import { hasScheduledFollowupOfKind } from "../db/queries-admin.js";
 import { CLIENT } from "../client.gen.js";
 import { renderCopy } from "../client-config.js";
@@ -52,7 +66,9 @@ import {
 import { slotPhrase, type NextSlot } from "./next-slot.js";
 import { bookingRecordedKey } from "../services/booking-core.js";
 import { isCancelledTrial, trialCancelledKey } from "../pipeline/lead-cancel.js";
-import { classifyResult, isLostResult, normalizeResult, type BookingRecord } from "../services/airtable.js";
+import type { BookingRecord } from "../services/airtable.js";
+import { activeCourseFor, coursePostClassText } from "../services/course.js";
+import { courseTrackFor } from "./course-followups.js";
 
 const HOUR = 3600;
 
@@ -285,6 +301,21 @@ export function computeNoShowSequence(trialEpoch: number, now: number): NoShowSt
   if (d2 > now) steps.push({ kind: "no_show_d2", dueAt: d2 });
   if (d7 > now) steps.push({ kind: "no_show_d7", dueAt: d7 });
   return steps;
+}
+
+/**
+ * The rows the result watcher arms on "No asistió" (pure). Unchanged unless the
+ * chain was HELD for lack of a mark (cron/no-show-evidence.ts): then, when the
+ * mark came so late that both reschedule touches (hoy and d2) are behind us,
+ * the d2 touch goes on the next tick (quiet-shifted) — unless the d7 goodbye is
+ * less than a day away — so a real no-show is delayed, never lost.
+ */
+export function noShowStepsForResult(trialEpoch: number, now: number, held: boolean): NoShowStep[] {
+  const steps = computeNoShowSequence(trialEpoch, now);
+  if (!held || steps.some((s) => s.kind === "no_show_hoy" || s.kind === "no_show_d2")) return steps;
+  const d7 = steps.find((s) => s.kind === "no_show_d7");
+  if (!d7 || d7.dueAt - now < DAY) return steps;
+  return [{ kind: "no_show_d2", dueAt: shiftOutOfQuiet(now) }, ...steps];
 }
 
 /** How long after class START the first no-show touch waits. */
@@ -631,13 +662,38 @@ export function attendedCardText(name: string, phone: string): string {
 
 // ---- send-time processing ----
 
+/**
+ * Why a no-show touch did not go out, for the results report
+ * (services/no-show-results.ts reads ops_log meta.skip). Before 2026-12-03 a
+ * stopped or unsendable step only left a `cancelled` row and a console line,
+ * so the report had to guess. Other chains get no note (undefined).
+ */
+function skipNote(
+  row: { kind: string; phone: string },
+  skip: string,
+  detail?: string,
+): { note?: string; noteMeta?: Record<string, unknown> } {
+  if (!row.kind.startsWith("no_show_")) return {};
+  return {
+    note: `↪️ ${row.kind} no se envió (${skip}${detail ? `: ${detail.slice(0, 160)}` : ""}).`,
+    noteMeta: { skip, ...(detail ? { detail: detail.slice(0, 300) } : {}) },
+  };
+}
+
 export type PostTrialOutcome =
   /** `task` ⇒ post this text to the Slack TASK channel (end of the no-show chain). */
   | { outcome: "sent"; task?: string }
   /** `stopChain` ⇒ the remaining rows of this chain are pointless now.
    *  `note` ⇒ post this ops note (#bot-ops → D1 ops_log): the touch was skipped
    *  because a human holds the conversation (the chain itself continues). */
-  | { outcome: "cancelled"; stopChain?: boolean; task?: string; note?: string }
+  | {
+      outcome: "cancelled";
+      stopChain?: boolean;
+      task?: string;
+      note?: string;
+      /** Extra ops_log meta for `note` (a held no-show touch carries its reason). */
+      noteMeta?: Record<string, unknown>;
+    }
   | { outcome: "skipped_optout" }
   /** `missing` ⇒ Meta says the template does not exist (132001), i.e. it is not
    *  approved yet; anything else is our bug and `error` carries Graph's words.
@@ -676,21 +732,76 @@ export function noShowRecordGate(
   rec: BookingRecord | null,
   armedTrial: number | null,
 ): { send: boolean; why: string } {
-  if (!rec) return { send: false, why: "record_gone" };
-  if (!rec.trialDateTimeIso) return { send: false, why: "date_cleared" };
-  const t = Math.floor(Date.parse(rec.trialDateTimeIso) / 1000);
-  if (armedTrial !== null && Number.isFinite(t) && Math.abs(t - armedTrial) > 60) {
-    return { send: false, why: "moved" };
-  }
-  const action = classifyResult(rec.result);
-  if (action === "attended" || action === "enrolled") return { send: false, why: action };
-  if (isLostResult(rec.result)) return { send: false, why: "lost" };
-  if (normalizeResult(rec.result).includes("reprogram")) return { send: false, why: "rescheduled" };
-  return { send: true, why: "ok" };
+  // One source of truth since 2026-12-01: cron/no-show-evidence.ts.
+  const state = noShowResultState(rec, armedTrial);
+  return state === "empty" || state === "no_show" ? { send: true, why: "ok" } : { send: false, why: state };
 }
 
 function isNoShowKind(kind: FollowUpKindHere): boolean {
   return kind === NO_SHOW_KIND || (NO_SHOW_KINDS as readonly string[]).includes(kind);
+}
+
+/** Newest messages the no-show evidence read looks at (class day onward). */
+export const EVIDENCE_MSG_LIMIT = 50;
+
+/**
+ * A no-show touch held back for lack of a mark (cron/no-show-evidence.ts):
+ * nothing goes to the lead; the chain stops here (stopChain) and the kv
+ * marker tells the result watcher to revive it when staff mark "No asistió"
+ * (followups.ts reactToResult). ONE #wa-leads task per phone + class date
+ * (the same marker is the throttle); an ops_log line every time.
+ */
+async function holdNoShow(
+  env: Env,
+  row: { phone: string; kind: FollowUpKindHere },
+  contact: Contact,
+  trialEpoch: number,
+  record: BookingRecord | null | undefined,
+  why: HoldReason,
+  nowEpoch: number,
+): Promise<PostTrialOutcome> {
+  const lead = `${(contact.name ?? "").trim() || postTrialName(contact) || "Lead"} (${row.phone})`;
+  const band = bookedClassBand({ trialEpoch, record: record ?? null }, bandForContact(contact, null));
+  const first = await kvSetIfAbsent(
+    env.DB,
+    noShowHeldKey(row.phone, trialEpoch),
+    JSON.stringify({ kind: row.kind, why, at: nowEpoch }),
+  );
+  console.log(`[post-trial] ${row.kind} ${row.phone} held: ${why} (Resultado vacío)`);
+  const note = heldOpsNote(row.kind, lead, why, first);
+  const noteMeta = { reason: why, held: true, trial: trialEpoch };
+  return first
+    ? { outcome: "cancelled", stopChain: true, task: heldTaskText(lead, trialEpoch, band, why), note, noteMeta }
+    : { outcome: "cancelled", stopChain: true, note, noteMeta };
+}
+
+/**
+ * The course text for an attended touch of a course-track lead whose free
+ * day is live (services/course.ts coursePostClassText), or null = the regular
+ * copy. Reads (chat, kv) only for a contact of a live course campaign with a
+ * free day; any failure is null.
+ */
+async function coursePostClassBody(
+  env: Env,
+  contact: Contact,
+  kind: FollowUpKindHere,
+  campaign: string | null,
+  nowEpoch: number,
+): Promise<string | null> {
+  if (kind !== "post_trial_d0" && kind !== "post_trial_d3") return null;
+  if (!activeCourseFor(campaign, nowEpoch)?.freeDay) return null;
+  try {
+    const convo = (await recentMessages(env.DB, contact.phone, 30, nowEpoch - 7 * DAY)).map((m) => ({
+      direction: m.direction,
+      body: m.body,
+      ts: m.ts,
+    }));
+    const track = await courseTrackFor(env, contact, convo, nowEpoch, { freeDayUsed: true });
+    return coursePostClassText(track, kind, postTrialName(contact));
+  } catch (err) {
+    console.warn(`[post-trial] course text lookup failed for ${contact.phone}: ${String(err)}`);
+    return null;
+  }
 }
 
 /** Strip the "|attempts:N" retry suffix so a note can be copied to new rows. */
@@ -724,35 +835,60 @@ export async function processPostTrial(
   if (!contact) return { outcome: "cancelled" };
   if (contact.status === "opted_out") return { outcome: "skipped_optout" };
   // Enrolled since the row was armed (student sync, Airtable, or a human).
-  if (contact.status === "student") return { outcome: "cancelled", stopChain: true };
+  if (contact.status === "student") return { outcome: "cancelled", stopChain: true, ...skipNote(row, "enrolled") };
   // The lead wrote in: they are in a real conversation now. For the first
   // no-show touch (armed together with the booking) only messages since the
   // class started count — "ok, ahí nos vemos" the night before is not a stop.
   const since = row.kind === "no_show_hoy" && chain.trial !== null ? chain.trial : row.created_at;
-  if ((contact.last_inbound_at ?? 0) > since) {
+  const wroteSinceArmed = (contact.last_inbound_at ?? 0) > since;
+  // No-show rows decide this together with Airtable and the chat evidence
+  // below (an empty Resultado + "ya llegué" is a HOLD for staff, not a stop).
+  if (wroteSinceArmed && !noShow) {
     return { outcome: "cancelled", stopChain: true };
   }
   // A new class on the calendar makes the whole chain obsolete.
   if (await hasScheduledFollowupOfKind(env.DB, row.phone, BOOKING_KINDS)) {
-    return { outcome: "cancelled", stopChain: true };
+    return { outcome: "cancelled", stopChain: true, ...skipNote(row, "rebooked") };
   }
   if (bookingMarkerLive(await kvGet(env.DB, bookingRecordedKey(row.phone)), nowEpoch)) {
-    return { outcome: "cancelled", stopChain: true };
+    return { outcome: "cancelled", stopChain: true, ...skipNote(row, "rebooked") };
   }
   // The lead called THIS class off in chat (pipeline/lead-cancel.ts): never
   // "te esperábamos" — even when the front desk later marks "No asistió" and
   // the result watcher arms d2/d7 (audit 2026-10-14/21).
   if (noShow && isCancelledTrial(await kvGet(env.DB, trialCancelledKey(row.phone)), chain.trial)) {
     console.log(`[post-trial] ${row.kind} ${row.phone} stopped: lead cancelled that class in chat`);
-    return { outcome: "cancelled", stopChain: true };
+    return { outcome: "cancelled", stopChain: true, ...skipNote(row, "lead_cancelled") };
   }
-  // No-show chain: Airtable is the truth about whether they came.
-  if (noShow && chain.rec && /^rec/.test(chain.rec) && deps.getRecord) {
-    const rec = await deps.getRecord(env, chain.rec.split("#")[0] ?? chain.rec);
-    const gate = noShowRecordGate(rec, chain.trial);
-    if (!gate.send) {
-      console.log(`[post-trial] ${row.kind} ${row.phone} stopped: ${gate.why}`);
-      return { outcome: "cancelled", stopChain: true };
+  // No-show chain: Airtable is the truth about whether they came — and when it
+  // says nothing, the chat may (cron/no-show-evidence.ts, 2026-12-01).
+  let record: BookingRecord | null | undefined;
+  if (noShow) {
+    if (chain.rec && /^rec/.test(chain.rec) && deps.getRecord) {
+      record = await deps.getRecord(env, chain.rec.split("#")[0] ?? chain.rec);
+    }
+    const result = noShowResultState(record, chain.trial);
+    // ONE indexed read (idx_messages_phone_ts, ≤ 50 rows): the lead's messages
+    // since the start of the class day — only when Resultado is unmarked and
+    // the trial is known (legacy rows without a trial epoch send as before).
+    let evidence: NoShowEvidence = NO_EVIDENCE;
+    if ((result === "empty" || result === "unchecked") && chain.trial !== null) {
+      const msgs = await recentMessages(env.DB, row.phone, EVIDENCE_MSG_LIMIT, cdmxDayStart(chain.trial));
+      evidence = noShowEvidence(msgs, chain.trial);
+    }
+    const step = row.kind === "no_show_hoy" ? "hoy" : row.kind === "no_show_d7" ? "d7" : row.kind === "no_show_d2" ? "d2" : "d3";
+    const base = { step, result, evidence, leadWroteSinceArmed: wroteSinceArmed } as const;
+    let decision = decideNoShowTouch({ ...base, gateOn: true });
+    // Kill switch, read only on the (rare) hold path: "0" ⇒ the old behaviour.
+    if (decision.action === "hold" && (await kvGet(env.DB, NO_SHOW_EVIDENCE_SWITCH)) === "0") {
+      decision = decideNoShowTouch({ ...base, gateOn: false });
+    }
+    if (decision.action === "stop") {
+      console.log(`[post-trial] ${row.kind} ${row.phone} stopped: ${decision.why}`);
+      return { outcome: "cancelled", stopChain: true, ...skipNote(row, "result_or_chat_stop", decision.why) };
+    }
+    if (decision.action === "hold" && chain.trial !== null) {
+      return holdNoShow(env, row, contact, chain.trial, record, decision.why, nowEpoch);
     }
   }
 
@@ -814,7 +950,9 @@ export async function processPostTrial(
     contact.campaign_id !== null && deps.campaignName
       ? await deps.campaignName(env, contact.campaign_id)
       : null;
-  const band = bandForContact(contact, campaign);
+  // The booked class decides adult vs parent wording, never a stale
+  // qualification (an adult with an old child age got "su peque", 2026-11).
+  const band = bookedClassBand({ trialEpoch: chain.trial, record: record ?? null }, bandForContact(contact, campaign));
   const lang = langOf(contact);
   const step: "hoy" | "d2" | "d7" | null = !noShow
     ? null
@@ -823,19 +961,31 @@ export async function processPostTrial(
       : row.kind === "no_show_d7"
         ? "d7"
         : "d2";
-  const body = step
-    ? noShowTouchCopy(contact, step, chain.trial, nowEpoch, campaign, band)
-    : postTrialCopy(contact, row.kind as PostTrialKind, campaign, isAyerNote(row.note), {
-        band,
-        trialEpoch: chain.trial,
-        now: nowEpoch,
-      });
+  // A Curso de Invierno lead who came to the free day (services/course.ts):
+  // the attended touches point to the course, not the membership. Every gate
+  // above already ran; only the text changes (free-form only).
+  const courseBody = !step ? await coursePostClassBody(env, contact, row.kind, campaign, nowEpoch) : null;
+  const body =
+    courseBody ??
+    (step
+      ? noShowTouchCopy(contact, step, chain.trial, nowEpoch, campaign, band)
+      : postTrialCopy(contact, row.kind as PostTrialKind, campaign, isAyerNote(row.note), {
+          band,
+          trialEpoch: chain.trial,
+          now: nowEpoch,
+        }));
 
   try {
     await deps.sendText(env, row.phone, body);
     return await finish(true);
   } catch (err) {
     if (!deps.isWindowClosed(err)) throw err;
+  }
+  // The +3 d template asks to enrol in the academy: never to a course lead.
+  // (The same-evening template only asks how it went: it still goes.)
+  if (courseBody && row.kind === "post_trial_d3") {
+    console.log(`[post-trial] ${row.kind} ${row.phone}: course lead, window closed — skipped (no course template for this step)`);
+    return finish(false);
   }
 
   // ---- window closed: template fallback ----
@@ -856,7 +1006,7 @@ export async function processPostTrial(
     if (step === "hoy" && (chain.trial === null || !sameCdmxDate(chain.trial, nowEpoch))) {
       // no_show_hoy says "hoy": on any other day there is no right template.
       console.log(`[post-trial] ${row.kind} ${row.phone}: window closed, not the class day — skipped`);
-      return finish(false);
+      return { ...(await finish(false)), ...skipNote(row, "window_closed_not_class_day") };
     }
     if (step === "hoy" || step === "d2") {
       // {{2}} = the program's booking page (adults vs kids / baby), 2026-10-15.
@@ -883,6 +1033,6 @@ export async function processPostTrial(
     // v2 templates are drafts until Meta approves them (docs/templates.md):
     // skip quietly, never fail loudly.
     console.log(`[post-trial] ${row.kind} ${row.phone}: template ${template} not sent (${error}) — skipped`);
-    return finish(false);
+    return { ...(await finish(false)), ...skipNote(row, "template_error", `${template}: ${error}`) };
   }
 }

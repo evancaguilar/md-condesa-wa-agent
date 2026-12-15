@@ -275,6 +275,9 @@ export interface AirtableLeadsMap {
   tags: string;
   /** Value added to `tags` when a lead opts out, e.g. "Baja". */
   optOutTag: string;
+  /** Value added to `tags` when a booking is a visitor's paid drop-in
+   *  (services/residency.ts). Absent ⇒ the row is not tagged. */
+  visitorTag?: string;
   /** Child-name column for kid/baby bookings, e.g. "Nombre Del Niñ@". */
   childName: string;
   /** Formula column resolving who actually trains (child if set, else the
@@ -411,6 +414,9 @@ export interface AirtableMetricsMap {
     typeIncome: string;
     conceptSurplus: string;
     studentLink: string;
+    /** Income concepts that are not expected to link a student (seminar
+     *  and course buyers are often outsiders or parents). Optional. */
+    conceptsWithoutStudent?: string[];
   };
   /** Rollup/formula names shared by Días and Meses (read for the brief). */
   periods: {
@@ -562,6 +568,18 @@ export interface ClientConfig {
   /** Meta's per-message rate card for this client's market (blast cost estimates).
    *  Absent ⇒ the dashboard shows message counts but no money. */
   whatsappPricing?: WhatsAppPricing;
+  /** Visitor (non-resident) drop-in prices in MXN, as published on the client's
+   *  site. The free trial is for residents; a visitor is quoted and booked at
+   *  this rate (services/residency.ts). Absent ⇒ no price is ever quoted. */
+  dropIn?: { perClass: number; withReview?: number };
+  /** Paid seasonal courses sold through their own ad campaign (Curso de
+   *  Invierno…). A lead from such a campaign gets the course's own follow-ups
+   *  instead of the free-trial drip (src/services/course.ts). Absent ⇒ none. */
+  courses?: CourseConfig[];
+  /** One-off ticketed events (seminars) sold on their own page. A person who
+   *  names a live event gets the <evento> block instead of the free-trial
+   *  flow (src/services/event.ts). Absent ⇒ none. */
+  events?: EventConfig[];
   /** Names of the customer-list audiences the daily sync maintains
    *  (docs/meta-audiences.md). Required when features.metaAudiences. */
   metaAudiences?: MetaAudiencesConfig;
@@ -670,4 +688,139 @@ export function renderCopy(
     .replaceAll("{link}", vars.link ?? "")
     .replaceAll("{cta}", vars.cta ?? "")
     .replaceAll("{group}", vars.group ?? "");
+}
+
+/** One age group of a course, in months (inclusive min, exclusive max; no max = open). */
+export interface CourseGroup {
+  label: string;
+  minMonths: number;
+  maxMonths?: number;
+}
+
+/**
+ * A paid seasonal course (src/services/course.ts). Every fact the follow-ups
+ * say comes from here: the copy strings are written by the owner and may only
+ * quote the prices listed in `prices` (checked by a unit test).
+ */
+export interface CourseConfig {
+  /** Stable key (kv / logs). */
+  key: string;
+  /** How the bot names it ("Curso de Invierno"). */
+  name: string;
+  /** Regex source, case-insensitive, matched against the D1 campaign NAME. */
+  campaignMatch: string;
+  /** Last day of the course (CDMX, "YYYY-MM-DD"): after it the campaign is a plain kids campaign again. */
+  endsOn: string;
+  /** Last day of the early price (CDMX, "YYYY-MM-DD"), if any. */
+  earlyPriceUntil?: string;
+  /** Youngest age the course takes, in months. A younger child leaves the course track. */
+  minAgeMonths: number;
+  groups: CourseGroup[];
+  /** First day of the course (CDMX, "YYYY-MM-DD"); the last-call follow-up goes 3 days before. */
+  startsOn?: string;
+  /** The course's landing page (no query string); follow-ups and the brain add utm tags. */
+  landingUrl?: string;
+  /** Sibling discount: 2+ children of one family get this % off each. */
+  siblingPct?: number;
+  /** Interest-free months with a credit card (limited, first families only). */
+  msiMonths?: number;
+  /** The landing page can take the payment itself. false ⇒ a person sends the payment link. */
+  payOnline?: boolean;
+  /** Every price (MXN) the copy may quote. */
+  prices: number[];
+  /** Follow-up copy. Placeholders: {nombre} (" Ana" or ""), {grupo}, {cuando} ("mañana" | "hoy"),
+   *  {link} (landingUrl + utm tags). */
+  copy: {
+    /** 2 h after the lead's last message (free-form only), age not known. */
+    sameDayNoAge?: string;
+    /** 2 h after the lead's last message (free-form only), group known. */
+    sameDayWithGroup?: string;
+    /** Day after the lead's last message, when the child's age is not known. */
+    nextDayNoAge: string;
+    /** Day after the lead's last message, when the child's group is known (early price valid). */
+    nextDayWithGroup: string;
+    /** Same, after `earlyPriceUntil` (regular prices). */
+    nextDayWithGroupRegular?: string;
+    /** The day before (or the day of) the early-price deadline. */
+    earlyPriceReminder?: string;
+    /** 3 days before `startsOn`. */
+    lastCall?: string;
+    /** Day after the lead's last message, free-day variant (services/course.ts
+     *  courseNextDayText): only to a lead who already got prices / the page,
+     *  only through `freeDay.lastDay`, only with the `course_free_day` switch on. */
+    nextDayFreeDay?: string;
+    /** Post-class message after the free day (cron/post-trial.ts post_trial_d0,
+     *  free-form only): point to the course instead of the membership pitch. */
+    afterFreeDay?: string;
+    /** Same, +3 days (post_trial_d3, free-form only). */
+    afterFreeDayFollowup?: string;
+    /** Trial first (kv `course_trial_first`, services/course.ts courseSendDecision):
+     *  the same-day follow-up = the free-class invitation (no prices). Also the
+     *  day-after one when the page is already in the chat. */
+    sameDayTrialFirst?: string;
+    /** Trial first: the day-after follow-up = the course page + a free-class clause (no prices). */
+    nextDayTrialFirst?: string;
+  };
+  /**
+   * The free day in REGULAR classes offered to a hesitant course lead
+   * (services/course.ts courseFreeDayPhase; kv switch `course_free_day`).
+   * Absent ⇒ no free day: a trial ask takes the lead off the course track.
+   */
+  freeDay?: {
+    /** Last CDMX day ("YYYY-MM-DD") a course lead may take the free class. */
+    lastDay: string;
+    /** After `lastDay` until this window ends: the first hour of the course is
+     *  free (no booking tool; a person confirms). CDMX date + "HH:mm" 24 h. */
+    firstHourFree?: { date: string; from: string; until: string };
+  };
+  /**
+   * The course's own sessions (CDMX): every date it runs and its time options.
+   * Pure code recognises them in a reply so the class-grid checks never judge
+   * them (services/course.ts dropCourseSessionClaims / courseNeutralText).
+   */
+  sessions?: {
+    dates: string[];
+    times: { from: string; until: string }[];
+  };
+  /** Meta templates for a closed 24 h window (src/cron/template-seed-course.ts submits them). */
+  templates?: Partial<Record<CourseTemplateKey, CourseTemplate>>;
+  /** Button labels every course template carries (plus the opt-out quick reply). */
+  templateButtons?: { reserve: string; page: string };
+}
+
+/**
+ * A one-off ticketed event (services/event.ts). Every fact the bot may say
+ * comes from here; `facts` may only quote the amounts in `prices` and the
+ * stages' prices (checked by a unit test).
+ */
+export interface EventConfig {
+  /** Stable key (utm tag / logs). */
+  key: string;
+  /** How the bot names it ("seminario con Yazmin Jauregui"). */
+  name: string;
+  /** Regex source, matched against the person's own messages, lowercased and
+   *  with accents stripped. */
+  match: string;
+  /** Day of the event (CDMX, "YYYY-MM-DD"): after it the block is gone. */
+  endsOn: string;
+  /** The event page (no query string); the brain adds utm tags. */
+  landingUrl: string;
+  /** What the full ticket / the half ticket are called in the price line. */
+  fullLabel: string;
+  halfLabel: string;
+  /** Price stages in date order; `until` = last CDMX day the stage applies. */
+  stages: { label: string; dates: string; until: string; full: number; half: number }[];
+  /** Every other amount (MXN) `facts` may quote. */
+  prices: number[];
+  /** The owner's facts, one per line, in the bot's language. */
+  facts: string[];
+}
+
+/** Which course template (services/course.ts courseTemplateChoice). */
+export type CourseTemplateKey = "info" | "earlyPrice" | "dates";
+
+/** One Spanish MARKETING template of a course: no body variables. */
+export interface CourseTemplate {
+  name: string;
+  body: string;
 }

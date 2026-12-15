@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS pending_approvals(
 
 CREATE TABLE IF NOT EXISTS followups(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  phone TEXT, kind TEXT,             -- trial_confirm|day_before|same_day|attendance_check|no_show_1|no_show_d3|reengage_7d|post_trial_d0|post_trial_d2|post_trial_d5|nudge_1h|nudge_6h|nudge_8h|nudge_d2|nudge_d3|nudge_d4|nudge_d5|nudge_d7|student_kit|custom
+  phone TEXT, kind TEXT,             -- trial_confirm|day_before|same_day|attendance_check|no_show_1|no_show_d3|reengage_7d|post_trial_d0|post_trial_d2|post_trial_d5|nudge_1h|nudge_6h|nudge_8h|nudge_d2|nudge_d3|nudge_d4|nudge_d5|nudge_d7|course_same_day|course_next_day|course_early_price|course_last_call|student_kit|custom
                                      -- NOTE: `kind` has no CHECK constraint, so new kinds (2026-09-21: no_show_d3, post_trial_*) need NO migration.
   due_at INTEGER, status TEXT DEFAULT 'scheduled', -- scheduled|sent|cancelled|skipped_optout | blast rows also: paused|failed (docs/blasts.md)
   airtable_record_id TEXT, note TEXT, created_at INTEGER,
@@ -173,3 +173,27 @@ CREATE TABLE IF NOT EXISTS ops_log(
 CREATE INDEX IF NOT EXISTS idx_ops_log_ts ON ops_log(ts);
 CREATE INDEX IF NOT EXISTS idx_ops_log_kind_ts ON ops_log(kind, ts);
 CREATE INDEX IF NOT EXISTS idx_ops_log_level_ts ON ops_log(level, ts);
+
+-- ---- lead_interest: interest level per lead and offer (2026-12-10) ----
+-- Prod migration (Evan pastes in the D1 console): the CREATE TABLE + index below.
+-- Code fails soft before it (services/lead-interest-db.ts: no rows written,
+-- no chips, the API answers ready:false). One row per (phone, offer). The level
+-- (bajo < medio < alto < pago) follows the chat, up and down; peak_level keeps
+-- the highest ever reached; manual = 1 when a person set it in the panel (the
+-- bot then leaves it alone). offer_key = evento:<key> | curso:<key> |
+-- camp:<campaign id>.
+
+CREATE TABLE IF NOT EXISTS lead_interest(
+  phone TEXT NOT NULL,
+  offer_key TEXT NOT NULL,
+  offer_label TEXT NOT NULL,
+  level TEXT NOT NULL,          -- bajo | medio | alto | pago
+  peak_level TEXT,              -- highest level ever reached
+  manual INTEGER NOT NULL DEFAULT 0,  -- 1 = set by a person in the panel
+  set_by TEXT,                  -- panel user, when manual
+  reasons TEXT,                 -- JSON array of short Spanish reasons
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (phone, offer_key)
+);
+CREATE INDEX IF NOT EXISTS idx_lead_interest_offer ON lead_interest(offer_key, level, updated_at);

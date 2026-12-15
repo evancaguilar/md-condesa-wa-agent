@@ -61,6 +61,7 @@ import {
   type EscalationTaskState,
   type EscalationKind,
   type TimeoutApprovalView,
+  NIGHT_BESTBET_KV,
 } from "./slack-timeouts.js";
 import {
   awaitingReplyKey,
@@ -78,10 +79,13 @@ import {
 import { greetingName } from "../cron/display-name.js";
 import { nameParam, tpl } from "./template-params.js";
 import type { BookingCapture, HumanSendSource } from "./booking-claims.js";
+import { visitorChargeLine } from "./residency.js";
 import { autoModeEndLabel, getAutoModeUntil } from "./auto-mode.js";
-import { AUTO_SEND_DAILY_CAP, isAutoSendEnabled } from "./auto-send.js";
+import { AUTO_SEND_DAILY_CAP, isAutoSendEnabled, releaseAutoSendSlot, tryClaimAutoSendSlot } from "./auto-send.js";
+import { claimsBooking } from "./booking-claims.js";
+import { cdmxDateStr } from "../cron/time.js";
 import { claimApproval, getCampaign } from "../db/queries-admin.js";
-import { staleDateIssue, staleDateLabel } from "./stale-dates.js";
+import { lateSendIssue, staleDateLabel } from "./stale-dates.js";
 import { declinedKey, parseDeclineMarker } from "../pipeline/decline.js";
 import type { Proposal } from "./kb-editor.js";
 import { CLIENT } from "../client.gen.js";
@@ -127,7 +131,14 @@ async function slackCall(
     },
     body: JSON.stringify(body),
   });
-  const data = (await res.json()) as SlackResponse;
+  // A non-JSON body is an edge/proxy error page, not Slack's answer: name
+  // Slack in the error rather than throwing a bare SyntaxError.
+  let data: SlackResponse;
+  try {
+    data = (await res.json()) as SlackResponse;
+  } catch {
+    throw new Error(`slack ${method} failed: HTTP ${res.status} (non-JSON response body)`);
+  }
   if (!data.ok) {
     throw new Error(`slack ${method} failed: ${data.error ?? res.status}`);
   }
@@ -501,9 +512,16 @@ async function escalationSlaStep(env: Env, a: PendingApproval, now: number): Pro
 export async function postBookingFyi(env: Env, booking: BookTrialInput): Promise<void> {
   const when = `${booking.trialDate} ${booking.trialTime}`;
   const chatUrl = dashboardChatUrl(env, booking.phone);
+  // A Curso de Invierno lead's free day (services/course.ts): the front desk
+  // offers the course after the class.
+  const courseLine = booking.course
+    ? `\n🎒 Lead del ${booking.course} (día gratis): después de la clase, recepción le ofrece inscribirse al curso.`
+    : "";
   const blocks = [
     section(
-      `📅 *Clase de prueba agendada*\n*${booking.name}* · ${booking.phone}`,
+      booking.visitor
+        ? `📅 *Drop-in agendado (visitante)*\n*${booking.name}* · ${booking.phone}\n${visitorChargeLine()}`
+        : `📅 *Clase de prueba agendada${booking.course ? ` — ${booking.course}` : ""}*\n*${booking.name}* · ${booking.phone}${courseLine}`,
     ),
     context(
       `${booking.discipline} · ${booking.audience === "kid" ? "niños" : "adultos"} · ${when}` +
@@ -511,7 +529,13 @@ export async function postBookingFyi(env: Env, booking: BookTrialInput): Promise
     ),
   ];
   // #wa-leads, silent (no <!here>): the team preps for the visit.
-  await postMessage(env, blocks, `Clase de prueba agendada — ${booking.name}`, undefined, "task");
+  await postMessage(
+    env,
+    blocks,
+    `${booking.visitor ? "Drop-in agendado (visitante)" : booking.course ? `Clase de prueba agendada (${booking.course})` : "Clase de prueba agendada"} — ${booking.name}`,
+    undefined,
+    "task",
+  );
 }
 
 /**
@@ -941,6 +965,11 @@ export async function postStaleApproveWarning(env: Env, a: PendingApproval, labe
   const text = `⚠️ No se envió: ${label}. Usa ✏️ Editar para corregir el día/hora y envíalo.`;
   await postMessage(env, [section(text)], text, { thread_ts: a.slack_ts });
 }
+/** A note in the approval card's thread (no-op without a card). Pre-send check notes. */
+export async function postApprovalThreadNote(env: Env, a: Pick<PendingApproval, "slack_ts">, text: string): Promise<void> {
+  if (!a.slack_ts) return;
+  await postMessage(env, [section(text)], text, { thread_ts: a.slack_ts });
+}
 /** The draft was moot (stale date, the lead wrote again): a fresh brain turn replaces it. */
 export function markRegeneratedCard(env: Env, a: PendingApproval, why: string): Promise<void> {
   return updateResolvedCard(env, a, `🔄 *Reemplazada* — ${why}; el bot generó una respuesta nueva`, a.draft);
@@ -1110,6 +1139,8 @@ export async function runApprovalTimeouts(
   const newestInbound = queries.newestInbound ?? defaultNewestInbound;
   const pending = await queries.getPendingApprovals(env.DB);
   const botEnabled = pending.length > 0 ? await isBotEnabled(env.DB) : true;
+  // Night parity lane (slack-timeouts.ts): missing kv = ON, "0" = off.
+  const nightBestBet = pending.length > 0 ? (await kvGet(env.DB, NIGHT_BESTBET_KV)) !== "0" : false;
   const toEscalate: EscalationLine[] = [];
   let regenerated = 0;
 
@@ -1142,6 +1173,8 @@ export async function runApprovalTimeouts(
         botEnabled,
         optedOut: contact?.status === "opted_out",
         overrideActive: !!contact?.human_override_until && contact.human_override_until > now,
+        nightBestBet,
+        bookingClaim: !!a.draft && claimsBooking(a.draft),
       };
       // The rest only matters once the row can come due (min wait), so young
       // rows cost no extra reads.
@@ -1192,8 +1225,10 @@ export async function runApprovalTimeouts(
       }
       // Stale relative dates: a late send re-reads hoy / mañana / clock times.
       let staleLabel: string | null = null;
-      if (decision.kind === "bestbet" && now - a.created_at >= policy.staleCheckAfterSec) {
-        const issue = staleDateIssue(a.draft, a.created_at, now);
+      // Every age (2026-12-01): a night best-bet goes out 15 min after the
+      // draft, under the 20-min threshold, and can still cross midnight.
+      if (decision.kind === "bestbet") {
+        const issue = lateSendIssue(a.draft, a.created_at, now, policy.staleCheckAfterSec);
         if (issue) {
           staleLabel = staleDateLabel(issue);
           decision = { kind: "regenerate", id: a.id, phone: a.phone, why: "no_answer" };
@@ -1246,15 +1281,24 @@ export async function runApprovalTimeouts(
           await markDiscardedCard(env, a);
         }
       } else if (decision.kind === "bestbet") {
+        // Night lane: one of the day's auto-send slots first (the same cap as
+        // the instant lane). No room ⇒ the draft waits for 08:00 as before.
+        const night = decision.night === true;
+        const day = cdmxDateStr(now);
+        if (night && !(await tryClaimAutoSendSlot(env.DB, day))) continue;
         // Claim FIRST (atomic, pending-only) so a human tapping Aprobar in the
         // same second wins and the lead never gets the draft twice.
-        if (!(await queries.claimApproval(env.DB, a.id, "auto_sent", a.draft))) continue;
+        if (!(await queries.claimApproval(env.DB, a.id, "auto_sent", a.draft))) {
+          if (night) await releaseAutoSendSlot(env.DB, day);
+          continue;
+        }
         try {
           // features.trialQr: a booking-origin draft rides on the lead's QR
           // image (flag off ⇒ deps.sendText itself, no extra read).
           const send = await approvalSender(env, a.id, (e, p, body) => deps.sendText(e, p, body));
           await send(env, a.phone, a.draft);
         } catch (err) {
+          if (night) await releaseAutoSendSlot(env.DB, day).catch(() => {});
           if (err instanceof WindowClosedError) {
             // decideTimeout checked the window, but it can close in between.
             await resolveApproval(env.DB, a.id, "expired");

@@ -1,0 +1,19 @@
+{
+  "id": "visitor-quoted-drop-in-price",
+  "title": "A lead who says they are visiting is told the drop-in price, never a free trial",
+  "source": "owner 2026-12-03",
+  "now": "2026-12-03T09:13",
+  "weekday": "jue",
+  "contact": { "name": "Sam", "lang": "en" },
+  "history": [
+    { "dir": "in", "body": "Hi, I'd like to book my trial class. I want to try the no gi", "minutesBefore": 3 },
+    { "dir": "out_bot", "body": "Hi Sam! 👋 Happy to help. Quick question: do you live in Mexico City, or are you visiting?", "minutesBefore": 2 },
+    { "dir": "in", "body": "Just visiting for a week", "minutesBefore": 0 }
+  ],
+  "expect": [
+    { "type": "language", "is": "en" },
+    { "type": "reply_matches", "pattern": "\\$?600", "note": "states the drop-in price" },
+    { "type": "reply_not_matches", "pattern": "(trial|class|day) is free|free trial (day|class) for you", "flags": "i" },
+    { "type": "tool_not_called", "name": "escalate_to_human", "note": "a single drop-in is handled by the bot" }
+  ]
+}

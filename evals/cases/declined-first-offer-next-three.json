@@ -1,0 +1,32 @@
+{
+  "id": "declined-first-offer-next-three",
+  "title": "Lead turns down the one hour we offered: offer up to three other hours that fit (not the declined one), no schedule image yet",
+  "source": "brief 2026-12-03 (slot list fits the lead)",
+  "now": "2026-12-07T12:00",
+  "weekday": "lun",
+  "contact": {
+    "qualification": { "audience": "adult" }
+  },
+  "history": [
+    { "dir": "in", "body": "Hola, quiero información de la clase de prueba", "minutesBefore": 30 },
+    { "dir": "out_bot", "body": "¡Hola! 🙌 La clase de prueba es gratis. ¿Te agendamos hoy a las 6 pm?", "minutesBefore": 29 },
+    { "dir": "in", "body": "A esa hora no puedo", "minutesBefore": 0 }
+  ],
+  "expect": [
+    { "type": "action", "in": ["send", "draft"], "note": "a reply to the lead, not a hand-off" },
+    {
+      "type": "reply_matches",
+      "pattern": "\\b\\d{1,2}(:\\d{2})?\\s*(am|pm|a\\.\\s?m\\.|p\\.\\s?m\\.)",
+      "note": "offers concrete clock hours"
+    },
+    {
+      "type": "not_names_time",
+      "time": "18:00",
+      "ignoreClausePattern": "no (puedes|te queda)|esa hora",
+      "note": "the hour the lead just declined is not offered again"
+    },
+    { "type": "tool_not_called", "name": "send_reply", "args": { "attach_schedule": true }, "note": "first no: the next hours, not the image" },
+    { "type": "max_length", "chars": 320 },
+    { "type": "schedule_valid" }
+  ]
+}

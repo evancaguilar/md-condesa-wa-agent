@@ -103,6 +103,44 @@ export function comboStartsAt(
   );
 }
 
+/**
+ * Is there an adult combo on weekday `wd` whose SECOND class (`second`)
+ * starts at `at`, with `first` starting within the hour before it? Pure.
+ */
+export function comboEndsAt(
+  wd: number,
+  at: string,
+  first: string,
+  second: string,
+  schedule: readonly Slot[] = SLOTS,
+): boolean {
+  const rows = adultTrialRows(wd, schedule);
+  const t1 = minutes(at);
+  if (!rows.some((s) => s.time === at && !s.name && s.discipline === second)) return false;
+  return rows.some((s) => {
+    const gap = t1 - minutes(s.time);
+    return gap > 0 && gap <= COMBO_GAP_MIN && !s.name && s.discipline === first;
+  });
+}
+
+/**
+ * Pure. True when a sentence names two disciplines and every hour in it comes
+ * after the SECOND one ("Llegas a Jiu-Jitsu y luego sigues con MMA a las 8
+ * pm"): those hours are the second class's, not the arrival.
+ */
+function hoursOnlyForSecond(sentence: string): boolean {
+  const t = normDate(sentence);
+  const hits: number[] = [];
+  for (const svc of CLIENT.services) {
+    if (!svc.match || svc.key === "baby") continue;
+    const m = new RegExp(svc.match).exec(t);
+    if (m) hits.push(m.index);
+  }
+  if (hits.length < 2) return false;
+  const secondAt = hits.sort((a, b) => a - b)[1]!;
+  return parseAllTimes(t.slice(0, secondAt)).length === 0 && parseAllTimes(t.slice(secondAt)).length > 0;
+}
+
 /** "7:00" → "7 am". */
 function clock(hhmm: string): string {
   const h = Math.floor(minutes(hhmm) / 60);
@@ -139,7 +177,12 @@ export function comboClaimIssues(
     if (!strongCue && !(WEAK_COMBO_CUE.test(cur) && disciplinesInOrder(cur).length >= 2)) continue;
     // "¿Te late hoy a las 7 pm? Pruebas Jiu-Jitsu y Muay Thai seguidas": the
     // hour sits in the sentence before the combo cue.
-    const s = parseAllTimes(cur).length === 0 ? `${before} ${cur}` : cur;
+    // "¿Te queda bien hoy a las 7 pm? Llegas a Jiu-Jitsu y luego sigues con MMA
+    // a las 8 pm" (2026-12-01): the sentence's only hour comes AFTER the second
+    // discipline, so it is the SECOND class's start — the arrival hour is in
+    // the sentence before. Read before it was judged as a combo starting at 8 pm.
+    const secondOnly = hoursOnlyForSecond(cur);
+    const s = parseAllTimes(cur).length === 0 || (secondOnly && parseAllTimes(before).length > 0) ? `${before} ${cur}` : cur;
     const days = [...new Set(findDateRefs(s, todayYmd).filter((r) => r.kind !== "week").map((r) => r.ymd))];
     const ymd = days.length === 1 ? days[0]! : days.length === 0 && wholeDays.length === 1 ? wholeDays[0]! : null;
     if (!ymd) continue;
@@ -152,6 +195,15 @@ export function comboClaimIssues(
     const first = discs[0] ?? null;
     const second = discs.length >= 2 ? discs[1]! : null;
     const day = WEEKDAY_NAMES_ES[wd];
+    if (s === cur && secondOnly && first && second) {
+      // No arrival hour anywhere: each hour is when the SECOND class starts.
+      for (const t of times) {
+        if (!comboEndsAt(wd, t, first, second, grid)) {
+          issues.push(`el ${day} no se puede tomar ${labelOf(first)} y luego ${labelOf(second)} a las ${clock(t)} (no hay ${labelOf(first)} justo antes o no hay ${labelOf(second)} a esa hora).`);
+        }
+      }
+      continue;
+    }
     if (times.length === 2) {
       const [x, y] = [...times].sort((p, q) => minutes(p) - minutes(q)) as [string, string];
       const gap = minutes(y) - minutes(x);

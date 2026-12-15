@@ -27,11 +27,12 @@ const AUDIENCES = ["adult", "kid"];
 // as 'kid' — both must validate (live incident 2026-08-18: every advertised
 // baby slot was rejected and leads were told "ya quedó agendado" anyway).
 
-test("SLOTS: baby trials bookable mié 13:00 + sáb 14:00, both audiences", () => {
+test("SLOTS: baby trials bookable mié 13:00 + sáb 14:15, both audiences", () => {
   for (const aud of AUDIENCES) {
     assert.equal(validateSlot(WED, "13:00", aud, "baby", SLOTS).ok, true);
     assert.equal(validateSlot(WED, "11:00", aud, "baby", SLOTS).ok, false); // old hour (moved 2026-09-18)
-    assert.equal(validateSlot(SAT, "14:00", aud, "baby", SLOTS).ok, true);
+    assert.equal(validateSlot(SAT, "14:15", aud, "baby", SLOTS).ok, true);
+    assert.equal(validateSlot(SAT, "14:00", aud, "baby", SLOTS).ok, false); // old hour (moved 2026-12-03)
   }
 });
 
@@ -39,6 +40,7 @@ test("SLOTS: baby member classes are NOT bookable as trials, either audience", (
   for (const aud of AUDIENCES) {
     assert.equal(validateSlot(WED, "12:00", aud, "baby", SLOTS).ok, false);
     assert.equal(validateSlot(SAT, "15:00", aud, "baby", SLOTS).ok, false);
+    assert.equal(validateSlot(SAT, "15:45", aud, "baby", SLOTS).ok, false); // gone 2026-12-03
   }
 });
 
