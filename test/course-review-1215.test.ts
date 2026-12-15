@@ -184,10 +184,27 @@ test("course soft deferral: the phrasings parents use; declines and dated deferr
     "Ok gracias, déjame platicarlo con mi pareja",
     "Le pregunto a mi esposo y te digo",
     "Lo pienso y les aviso",
+    // The wordings seen in live chats (2026-12-13/14), names removed.
+    "Si me encantaría, lo voy a comentar con el y mañana los contacto, por favor",
+    "Ok lo voy consultar con mi esposo gracias",
+    "Te confirmo gracias",
+    "Cualquier cosa me pongo en contacto, agradezco tus atenciones",
+    "Les escribo al rato",
   ]) {
     assert.equal(courseSoftDeferralText(t), true, t);
   }
-  for (const t of ["No me interesa", "No gracias, ya no me interesa", "Está muy caro", "Te confirmo el sábado a las 10", "¿Me confirmas el horario?", "Sí, quiero apartar"]) {
+  for (const t of [
+    "No me interesa",
+    "No gracias, ya no me interesa",
+    "Está muy caro",
+    "Te confirmo el sábado a las 10",
+    "¿Me confirmas el horario?",
+    "Sí, quiero apartar",
+    // A parent opening a message is not postponing (the course-only phrasings;
+    // the shared pipeline/decline.ts detectDeferral still reads a bare "te comento" /
+    // "les escribo" opener as a deferral — pre-existing, not changed here).
+    "Te digo, somos dos hermanos",
+  ]) {
     assert.equal(courseSoftDeferralText(t), false, t);
   }
   // Only the last burst counts: a later message from the parent supersedes it.

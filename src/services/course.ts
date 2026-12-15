@@ -824,15 +824,28 @@ export function courseFollowupPlan(input: {
 
 const SOFT_TIME = "(?:manana|al rato|mas tarde|en la noche|en la tarde|hoy en la noche|en un rato|despues|luego|pronto|el fin de semana|en estos dias|en la semana)";
 const SOFT_COURTESY = "(?:si|ok|okey|va|sale|claro|perfecto|gracias|muchas gracias|muy bien|de acuerdo|bueno|vale|super|genial|excelente|me encantaria|me interesa|nos interesa|me gusta)";
-const SOFT_VERB = "(?:aviso|avisamos|confirmo|confirmamos|contacto|contactamos|escribo|escribimos|marco|busco|buscamos|comento|comentamos|digo|decimos)";
+// Verbs that are a deferral on their own ("te confirmo", "les aviso"). The
+// rest ("te comento", "les escribo", "te digo") are also how a parent OPENS a
+// message ("te comento, mi hijo tiene 5 años"), so they count only next to a
+// time word ("mañana los contacto", "les escribo al rato").
+const SOFT_VERB_ALONE = "(?:aviso|avisamos|confirmo|confirmamos)";
+const SOFT_VERB = "(?:aviso|avisamos|confirmo|confirmamos|contacto|contactamos|escribo|escribimos|marco|marcamos|busco|buscamos|comento|comentamos|digo|decimos)";
+const SOFT_OBJ = "(?:te|les|le|los|las)";
+const SOFT_TALK =
+  "(?:consulto|consultar|consultarlo|consultarla|platico|platicar|platicarlo|comento|comentar|comentarlo|hablo|hablar|hablarlo|pregunto|preguntar|preguntarle|checo|checar|checarlo|reviso|revisar|revisarlo|pienso|pensar|pensarlo|veo|ver|verlo)";
 const SOFT_PARTNER = "(?:esposo|esposa|pareja|marido|mujer|papa|mama|novio|novia|familia)";
 const COURSE_SOFT_DEFERRAL_RES: RegExp[] = [
-  // "mañana los contacto", "te confirmo", "sí, mañana te aviso", "les escribo al rato"
-  new RegExp(`^(?:${SOFT_COURTESY} )*(?:${SOFT_TIME} )?(?:yo |nosotros )?(?:te|les|le|los|las) ${SOFT_VERB}(?: ${SOFT_TIME})?$`),
+  // The whole clause: "te confirmo", "te confirmo gracias", "sí, mañana te aviso", "les aviso al rato"
+  new RegExp(`^(?:${SOFT_COURTESY} )*(?:${SOFT_TIME} )?(?:yo |nosotros )?${SOFT_OBJ} ${SOFT_VERB_ALONE}(?: ${SOFT_TIME})?(?: ${SOFT_COURTESY}| por favor)*$`),
+  // With a time word, anywhere in the clause: "lo voy a comentar con él y mañana los contacto", "les escribo al rato"
+  new RegExp(`\\b${SOFT_TIME} (?:yo |nosotros )?${SOFT_OBJ} ${SOFT_VERB}\\b`),
+  new RegExp(`\\b${SOFT_OBJ} ${SOFT_VERB} ${SOFT_TIME}\\b`),
   // "lo voy a consultar con mi esposo", "tengo que platicarlo con mi pareja", "le pregunto a mi esposo"
-  new RegExp(
-    `\\b(?:consulto|consultar|consultarlo|consultarla|platico|platicar|platicarlo|comento|comentar|comentarlo|hablo|hablar|hablarlo|pregunto|preguntar|preguntarle|checo|checar|checarlo|reviso|revisar|revisarlo|pienso|pensar|pensarlo|veo|ver|verlo) (?:con|a) (?:mi|el|la|su) ${SOFT_PARTNER}\\b`,
-  ),
+  new RegExp(`\\b${SOFT_TALK} (?:con|a) (?:mi|el|la|su) ${SOFT_PARTNER}\\b`),
+  // "lo voy a comentar con él", "lo platico con ella y te digo"
+  new RegExp(`\\b${SOFT_TALK} con (?:el|ella)(?: y\\b|$)`),
+  // "cualquier cosa me pongo en contacto", "yo me comunico con ustedes"
+  /\b(?:me pongo|nos ponemos) en contacto\b|\b(?:me comunico|nos comunicamos)\b/,
 ];
 
 /** Non-question clauses of a message (split on sentence punctuation and commas). */
