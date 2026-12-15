@@ -451,3 +451,73 @@ test("arrival text: filled from the client's copy; no copy, no text; the door hi
   assert.match(note, /^<!here> 🚪 Lead \(55 0000 0001\) está llegando.*clase de prueba hoy 7:00 pm.*«Está cerrado»/);
   assert.match(note, /sigue en pausa/);
 });
+
+// ---- holiday course asked outside its campaign (services/course-ask.ts) ------
+
+import { asksHolidayCourse, courseAskLines, courseFacts, liveCourse } from "../src/services/course-ask.js";
+import type { CourseConfig } from "../src/client-config.js";
+
+const COURSE: CourseConfig = {
+  key: "prueba-2026",
+  name: "Curso de Prueba",
+  campaignMatch: "curso de prueba",
+  startsOn: "2026-12-21",
+  endsOn: "2027-01-06",
+  landingUrl: "https://example.test/curso/",
+  minAgeMonths: 36,
+  groups: [
+    { label: "3 a 5 años", minMonths: 36, maxMonths: 72 },
+    { label: "6 a 12 años", minMonths: 72 },
+  ],
+  prices: [1000],
+  copy: { nextDayNoAge: "x", nextDayWithGroup: "x" },
+} as CourseConfig;
+
+test("holiday-course detector: courses and camps for a season, nothing else", () => {
+  for (const yes of [
+    "Tienen campamento de vacaciones?",
+    "info del curso de verano",
+    "¿Hay curso de invierno para niños?",
+    "cursos para niños en vacaciones",
+    "curso vacacional",
+    "do you have a winter camp?",
+    "actividades para vacaciones",
+  ]) {
+    assert.ok(asksHolidayCourse(yes), yes);
+  }
+  for (const no of ["Quiero una clase de prueba", "¿Cuánto cuesta el curso?", "me voy de vacaciones en diciembre", "clases de box en la mañana", "¿tienen plan en diciembre?"]) {
+    assert.ok(!asksHolidayCourse(no), no);
+  }
+});
+
+test("defect 2026-12: a lead outside the course campaign who asks for a holiday camp gets the live course, never \"no tenemos\"", () => {
+  const c = turn(chat(["in", "Hola, info de las clases"], ["out_bot", "¡Hola! ¿Para quién sería?"], ["in", "Tienen campamento de vacaciones para mi hijo?"]), {
+    nowCdmx: "2026-12-10T11:00:00-06:00",
+    contact: contact({ ad_ref: null }),
+  });
+  const lines = courseAskLines(c, [COURSE]);
+  assert.equal(lines[0], "<curso_vigente>");
+  const block = lines.join("\n");
+  assert.match(block, /SÍ tenemos uno abierto a inscripción: «Curso de Prueba», del 21 de diciembre al 6 de enero\./);
+  assert.match(block, /desde 3 años \(grupos: 3 a 5 años, 6 a 12 años\)/);
+  assert.match(block, /https:\/\/example\.test\/curso\/\?utm_source=whatsapp&utm_medium=bot/);
+  assert.match(block, /NUNCA digas que no hay curso/);
+  assert.doesNotMatch(block, /\$|1000|9 am/); // no prices, no hours
+  // The shipped config: the block reaches the real context.
+  assert.match(buildContextBlock(c), /<curso_vigente>[\s\S]*Curso de Invierno[\s\S]*<\/curso_vigente>/);
+});
+
+test("course ask: nothing when no course is live, nobody asked, the switch is off, or the lead is already on the course track", () => {
+  const asked = chat(["in", "Tienen curso de verano?"]);
+  const base = { nowCdmx: "2026-12-10T11:00:00-06:00", contact: contact({ ad_ref: null }) };
+  assert.deepEqual(courseAskLines(turn(asked, { ...base, nowCdmx: "2027-02-01T11:00:00-06:00" }), [COURSE]), []);
+  assert.equal(liveCourse(Date.UTC(2027, 1, 1) / 1000, [COURSE]), null);
+  assert.deepEqual(courseAskLines(turn(chat(["in", "info de box"]), base), [COURSE]), []);
+  assert.deepEqual(courseAskLines(turn(asked, { ...base, bookingQuality: { ...BOOKING_QUALITY_ALL_ON, courseAsk: false } }), [COURSE]), []);
+  // During the course it reads "en curso".
+  assert.match(courseAskLines(turn(asked, { ...base, nowCdmx: "2026-12-29T11:00:00-06:00" }), [COURSE]).join("\n"), /SÍ tenemos uno en curso/);
+  // A lead of the course's own campaign keeps <curso> and gets no second block.
+  const onTrack = turn(asked, { ...base, campaign: { name: "Guerreros de Invierno", info: "" }, courseGate: true });
+  assert.deepEqual(courseAskLines(onTrack), []);
+  assert.equal(courseFacts(COURSE).length, 3);
+});
