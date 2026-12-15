@@ -268,3 +268,99 @@ test("location check in book_trial: refused for a cold ad lead, booked after the
   const off = await handleBookTrial(airtable, turn(cold, { bookingQuality: { ...BOOKING_QUALITY_ALL_ON, locationCheck: false } }), BOOK_FRI);
   assert.equal(off.booking?.input.trialDate, "2026-12-11");
 });
+
+// ---- template button taps (pipeline/blast-reply.ts) --------------------------
+
+import {
+  blastBookingMarker,
+  blastTapBookingError,
+  blastTapContextLines,
+  isSoftExcuse,
+  parseTemplateSend,
+  releasesBlastBooking,
+  templateTap,
+} from "../src/pipeline/blast-reply.js";
+import { describeTemplateSend } from "../src/services/template-text.js";
+
+const TPL = describeTemplateSend(
+  "promo_fin_de_semana",
+  { body: "Hola {{1}}, este fin de semana hay clase de prueba. ¿Qué día te apartamos?", footer: "Responde BAJA para no recibir más", buttons: ["Sábado", "Domingo"] },
+  ["Lead"],
+  1000,
+);
+
+test("template tap: parsed from the expanded template the brain reads", () => {
+  assert.deepEqual(parseTemplateSend(TPL), { name: "promo_fin_de_semana", buttons: ["Sábado", "Domingo"] });
+  assert.equal(parseTemplateSend("[template:promo_fin_de_semana]"), null);
+  assert.equal(parseTemplateSend("Hola, ¿qué día te apartamos?"), null);
+});
+
+test("defect 2026-12-13: a tap on «Domingo» alone is not a booking — one confirming question first", async () => {
+  const tapOnly = chat(["out_bot", TPL], ["in", "Domingo"]);
+  assert.deepEqual(templateTap(tapOnly), { template: "promo_fin_de_semana", taps: ["Domingo"], only: true });
+  const c = turn(tapOnly, { contact: contact({ ad_ref: null }) });
+  assert.match(blastTapBookingError(c) ?? "", /a tap is not a booking/);
+  const [line] = blastTapContextLines(c);
+  assert.match(line ?? "", /^botón de plantilla: .*«Domingo»/);
+  assert.match(buildContextBlock(c), /\nbotón de plantilla: /);
+
+  const booked: string[] = [];
+  const airtable: AirtablePort = {
+    async bookTrial(b) {
+      booked.push(b.trialDate);
+      return "recX";
+    },
+  };
+  // (BOOK_FRI books a Friday: a «Viernes» button keeps the named-day rule out of the way.)
+  const friTpl = describeTemplateSend("promo_viernes", { body: "¿Qué día te apartamos?", footer: null, buttons: ["Viernes", "Sábado"] }, [], 1000);
+  const friTap = turn(chat(["out_bot", friTpl], ["in", "Viernes"]), { contact: contact({ ad_ref: null }) });
+  const refused = await handleBookTrial(airtable, friTap, BOOK_FRI);
+  assert.equal(refused.result.is_error, true);
+  assert.match(refused.result.content, /ONE confirming question/);
+  assert.deepEqual(booked, []);
+
+  // We asked, the lead answered: the tap rule no longer applies.
+  const confirmed = chat(["out_bot", TPL], ["in", "Domingo"], ["out_bot", "¿Te aparto el domingo 13 a las 10:00 am para ti?"], ["in", "sí"]);
+  assert.equal(blastTapBookingError(turn(confirmed)), null);
+  // Words typed after the tap carry the details: not held back either.
+  const typed = chat(["out_bot", TPL], ["in", "Domingo"], ["in", "a las 10, es para mí"]);
+  assert.equal(templateTap(typed)?.only, false);
+  assert.equal(blastTapBookingError(turn(typed)), null);
+  // Switch off.
+  assert.equal(blastTapBookingError(turn(tapOnly, { bookingQuality: { ...BOOKING_QUALITY_ALL_ON, blastTapConfirm: false } })), null);
+});
+
+test("template tap: two different buttons in one burst → ask which", () => {
+  const both = chat(["out_bot", TPL], ["in", "Sábado"], ["in", "domingo"]);
+  assert.deepEqual(templateTap(both)?.taps, ["Sábado", "Domingo"]);
+  assert.match(blastTapContextLines(turn(both))[0] ?? "", /«Sábado» y «Domingo».*pregunta cuál/);
+  // No template, no buttons, or a typed answer: nothing.
+  assert.equal(templateTap(chat(["out_bot", "¿Sábado o domingo?"], ["in", "Domingo"])), null);
+  assert.equal(templateTap(chat(["out_bot", TPL], ["in", "el domingo a las 10"])), null);
+});
+
+test("release: a soft \"can't\" within 48 h of a button-led booking frees the class", () => {
+  const now = 500_000;
+  const h = chat(["out_bot", TPL], ["in", "Domingo"], ["out_bot", "¿Te aparto el domingo a las 10 para ti?"], ["in", "sí"]).map((m) => ({ ...m, ts: now - 600 }));
+  const marker = blastBookingMarker(h, now);
+  assert.deepEqual(marker, { ts: now, template: "promo_fin_de_semana" });
+  const raw = JSON.stringify(marker);
+  assert.ok(releasesBlastBooking(raw, "Es que trabajo", now + 3600));
+  assert.ok(releasesBlastBooking(raw, "Uy no puedo ese día", now + 3600));
+  assert.ok(releasesBlastBooking(raw, "Me equivoqué, no era el domingo", now + 3600));
+  assert.ok(!releasesBlastBooking(raw, "Es que trabajo", now + 49 * 3600));
+  assert.ok(!releasesBlastBooking(raw, "Perfecto, ahí nos vemos", now + 3600));
+  assert.ok(!releasesBlastBooking(null, "Es que trabajo", now));
+  // A booking with no button behind it leaves no marker; an old template is not "this chat".
+  assert.equal(blastBookingMarker(chat(["out_bot", "¿Qué día?"], ["in", "Domingo"]), now), null);
+  assert.equal(blastBookingMarker(h.map((m) => ({ ...m, ts: now - 80 * 3600 })), now), null);
+});
+
+test("soft excuse: statements only, never a question", () => {
+  for (const yes of ["es que trabajo los domingos", "No voy a poder", "se me complica", "el domingo trabajo", "I can't, I work Sundays", "no me queda ese horario"]) {
+    assert.ok(isSoftExcuse(yes), yes);
+  }
+  for (const no of ["¿No puedo llevar a un amigo?", "Sí puedo", "gracias", "¿trabajan el domingo?", "trabajo cerca de ahí"]) {
+    assert.ok(!isSoftExcuse(no), no);
+  }
+});

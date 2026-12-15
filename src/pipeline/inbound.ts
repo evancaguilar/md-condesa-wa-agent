@@ -187,7 +187,8 @@ import { writeOpsLog } from "../services/ops-log.js";
 import { mergeQualUpdate, programSignalUpdate } from "../services/program-signal.js";
 import { leadRunBodies, loadChatTruthSwitches, profileUpdateForTurn, reviveAskedDaysFor } from "../services/chat-truth.js";
 import { loadReplySwitches } from "../services/reply-switches.js";
-import { loadBookingQualitySwitches } from "../services/booking-quality.js";
+import { BLAST_TAP_CONFIRM_SWITCH, loadBookingQualitySwitches } from "../services/booking-quality.js";
+import { blastBookingKey, blastBookingMarker, isSoftExcuse, releasesBlastBooking } from "./blast-reply.js";
 import { bookingVersions } from "../services/cuestionario-core.js";
 import {
   attachScheduleFor,
@@ -410,6 +411,31 @@ export async function processInbound(
       if (res) leadCancel = cancelIntent;
     } catch (err) {
       console.warn("[inbound] lead cancellation failed", msg.phone, err);
+    }
+  }
+
+  // 1c'. A soft "can't" ("es que trabajo", "no puedo", "me equivoqué") within
+  // 48 h of a booking that followed a template button tap releases that class
+  // (pipeline/blast-reply.ts, kv `blast_tap_confirm`; deep dive 2026-12-15: a
+  // tapped «Domingo» stayed booked after the lead said they work that day).
+  // Same path and same hint as 1c. A kv read only on a detector hit. Fail-soft.
+  if (!leadCancel && isSoftExcuse(body)) {
+    try {
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (
+        releasesBlastBooking(await kvGet(env.DB, blastBookingKey(msg.phone)), body, nowSec) &&
+        (await kvGet(env.DB, BLAST_TAP_CONFIRM_SWITCH)) !== "0"
+      ) {
+        const res = await applyLeadCancellation(env, msg.phone, body, "reschedule", {
+          postTaskNote: (t) => taskNote(ports.slack, t),
+        });
+        if (res) {
+          leadCancel = "reschedule";
+          await kvDelete(env.DB, blastBookingKey(msg.phone));
+        }
+      }
+    } catch (err) {
+      console.warn("[inbound] blast booking release failed", msg.phone, err);
     }
   }
 
@@ -1555,6 +1581,16 @@ async function routeResult(
       for (const booking of list) {
         const meta = bookingLeadMeta({ ...booking, band }, history, bookedAt);
         await writeOpsLog(env.DB, { level: "info", kind: BOOKING_LEAD_KIND, message: bookingLeadMessage(meta), meta: { ...meta } }, bookedAt);
+      }
+    }
+    // A booking in a chat where a template button was tapped: remembered 48 h
+    // so a soft "can't" releases it (step 1c', pipeline/blast-reply.ts).
+    if (ctx.bookingQuality?.blastTapConfirm === true) {
+      try {
+        const marker = blastBookingMarker(ctx.history, Math.floor(Date.now() / 1000));
+        if (marker) await kvSet(env.DB, blastBookingKey(phone), JSON.stringify(marker));
+      } catch (err) {
+        console.warn("[inbound] blast booking marker failed", phone, err);
       }
     }
     // ONE confirmation message (owner, 2026-10-16): the brain's text carries

@@ -80,6 +80,7 @@ import {
 import { cleanDayKeys } from "../services/program-signal.js";
 import { contactForThisTurn } from "../services/chat-truth.js";
 import { locationBookingError } from "../services/location-check.js";
+import { blastTapBookingError } from "../pipeline/blast-reply.js";
 import { residencyBookingError, residencyOf, residencySignals } from "../services/residency.js";
 import { CLIENT } from "../client.gen.js";
 import { classifyEscalation } from "../services/slack-timeouts.js";
@@ -1560,6 +1561,14 @@ export async function handleBookTrial(
   // (services/location-check.ts, kv `location_check`). After the slot checks,
   // so a class that doesn't exist is reported first. A course lead's free day
   // is not held back.
+  // A tap on a template's quick-reply button is not a booking
+  // (pipeline/blast-reply.ts, kv `blast_tap_confirm`): one confirming question first.
+  const tapError = blastTapBookingError(ctx);
+  if (tapError) {
+    return {
+      result: { type: "tool_result", tool_use_id: tu.id, content: `error: ${tapError}`, is_error: true },
+    };
+  }
   if (!courseFreeDay) {
     const locationError = locationBookingError(ctx);
     if (locationError) {
