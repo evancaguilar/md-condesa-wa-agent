@@ -6,6 +6,7 @@
 // Pure, unit-testable helpers (signature verify, payload parse, business-hours /
 // timeout logic) live in ./slack-timeouts.js and are re-exported here.
 
+import { greetingForNow } from "./greeting-time.js";
 import {
   buildPingText,
   buildStatusLine,
@@ -1287,12 +1288,15 @@ export async function runApprovalTimeouts(
         if (night && !(await tryClaimAutoSendSlot(env.DB, day))) continue;
         // Claim FIRST (atomic, pending-only) so a human tapping Aprobar in the
         // same second wins and the lead never gets the draft twice.
-        if (!(await queries.claimApproval(env.DB, a.id, "auto_sent", a.draft))) {
+        // A draft that waited (a night one goes out at 08:00) opens with the
+        // greeting of the hour it is SENT (services/greeting-time.ts).
+        const bestBetText = greetingForNow(a.draft, now);
+        if (!(await queries.claimApproval(env.DB, a.id, "auto_sent", bestBetText))) {
           if (night) await releaseAutoSendSlot(env.DB, day);
           continue;
         }
         try {
-          await deps.sendText(env, a.phone, a.draft);
+          await deps.sendText(env, a.phone, bestBetText);
         } catch (err) {
           if (night) await releaseAutoSendSlot(env.DB, day).catch(() => {});
           if (err instanceof WindowClosedError) {
@@ -1310,7 +1314,7 @@ export async function runApprovalTimeouts(
         // Exactly the post-send work approve/edit do — booking video, nudge
         // re-arm, booking-claim audit — under its own source so the audit card
         // says nobody reviewed this one.
-        await runPostSendEffects(env, a.id, a.phone, a.draft, "auto_timeout");
+        await runPostSendEffects(env, a.id, a.phone, bestBetText, "auto_timeout");
       } else if (decision.kind === "regenerate") {
         const capped =
           !deps.regenerate ||

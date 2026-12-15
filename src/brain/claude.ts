@@ -67,7 +67,7 @@ import {
 import { skipClaimsForEvent } from "../services/event.js";
 import { findSlotClaimIssues, scheduleForCopy, withoutBoundaryClocks } from "./slot-claims.js";
 import { capacityClaim, comboClaimIssues } from "./fact-guards.js";
-import { INTERNAL_NOTE_ERROR, looksInternalNote } from "./followup-note.js";
+import { INTERNAL_NOTE_ERROR, looksInternalNote, pickConfirmationText } from "./followup-note.js";
 import {
   confirmationDateIssues,
   findDateRefs,
@@ -2163,11 +2163,21 @@ export function bookResult(
   // What the closing send_reply said, and whether the confirmation text passes
   // the schedule guard: the auto-confirm decision (services/auto-confirm.ts)
   // keeps any of these on the human path.
-  const reply = (sendReply?.input ?? {}) as { sureness?: unknown; escalation_reason?: unknown };
+  const reply = (sendReply?.input ?? {}) as { sureness?: unknown; escalation_reason?: unknown; message?: unknown };
   const sureness = sendReply ? parseSureness(reply.sureness) : undefined;
   const reason = typeof reply.escalation_reason === "string" ? reply.escalation_reason.trim() : "";
   const warnings: string[] = [];
-  let followupMessage = last.followupMessage;
+  // The newest followup_message that is a real message: in a turn that books
+  // two people one call carries the text and the other a pointer to it
+  // («(ver confirmación conjunta)» reached a parent, 2026-12-14).
+  const picked = pickConfirmationText(
+    bs.map((b) => b.followupMessage),
+    typeof reply.message === "string" ? unescapeNewlines(reply.message) : null,
+  );
+  let followupMessage = picked.text;
+  if (picked.placeholder) {
+    warnings.push("⚠️ La confirmación que escribió la IA no es un mensaje para el lead (parece una nota o una referencia a otro mensaje). Escríbela antes de aprobar.");
+  }
   if (ctx) {
     const today = ctx.nowCdmx.slice(0, 10);
     const dates = [...new Set(bs.map((b) => b.input.trialDate))];

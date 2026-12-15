@@ -521,3 +521,50 @@ test("course ask: nothing when no course is live, nobody asked, the switch is of
   assert.deepEqual(courseAskLines(onTrack), []);
   assert.equal(courseFacts(COURSE).length, 3);
 });
+
+// ---- the three small defects --------------------------------------------------
+
+import { isPlaceholderConfirmation, pickConfirmationText } from "../src/brain/followup-note.js";
+import { bookResult } from "../src/brain/claude.js";
+import { greetingForNow } from "../src/services/greeting-time.js";
+
+test("defect 2026-12-14: «(ver confirmación conjunta)» is a pointer, never the confirmation a lead receives", () => {
+  for (const p of ["(ver confirmación conjunta)", "", "  ", "(misma confirmación)", "Ver confirmación anterior", "[see joint confirmation]", "Nota: confirmar y agendar al hermano"]) {
+    assert.ok(isPlaceholderConfirmation(p), p);
+  }
+  for (const real of ["¡Listo! 🙌", "Listo Ana, ya tienen su lugar el sábado 19 a las 10:00 am (te mando todo aquí abajo)", "You're booked for Saturday at 10 am!"]) {
+    assert.ok(!isPlaceholderConfirmation(real), real);
+  }
+  const joint = "Listo, ya tienen su lugar los dos el sábado 19: 10:00 am y 11:00 am 🙌";
+  assert.deepEqual(pickConfirmationText([joint, "(ver confirmación conjunta)"]), { text: joint, placeholder: false });
+  assert.deepEqual(pickConfirmationText(["(ver abajo)", joint]), { text: joint, placeholder: false });
+  assert.deepEqual(pickConfirmationText(["(ver confirmación conjunta)"], joint), { text: joint, placeholder: false });
+  assert.deepEqual(pickConfirmationText(["(ver confirmación conjunta)"], null), { text: "(ver confirmación conjunta)", placeholder: true });
+
+  // Through the result mapping: two bookings, the second one a pointer.
+  const input = { name: "Lead B", discipline: "mma", audience: "adult" as const, trialDate: "2026-12-11", trialTime: "09:00" };
+  const r = bookResult([
+    { input: { ...input }, followupMessage: joint, recordId: "recA" },
+    { input: { ...input, name: "Lead C" }, followupMessage: "(ver confirmación conjunta)", recordId: "recA" },
+  ] as Parameters<typeof bookResult>[0]);
+  assert.equal(r.action === "book" && r.followupMessage, joint);
+  const none = bookResult([{ input: { ...input }, followupMessage: "(ver confirmación conjunta)", recordId: "recA" }] as Parameters<typeof bookResult>[0]);
+  assert.match((none.action === "book" && none.confirmationWarning) || "", /no es un mensaje para el lead/);
+});
+
+test("defect 2026-12-14: «¡Buenas noches!» written at 23:18 and sent at 07:15 opens with «¡Buenos días!»", () => {
+  const draft = "¡Buenas noches! 🙌 Claro, mañana hay Box a las 9 pm. ¿Te apunto?";
+  assert.equal(greetingForNow(draft, at(7, 15)), "¡Buenos días! 🙌 Claro, mañana hay Box a las 9 pm. ¿Te apunto?");
+  assert.equal(greetingForNow(draft, at(23, 18)), draft);
+  assert.equal(greetingForNow(draft, at(2, 0)), draft);
+  assert.equal(greetingForNow("Hola Ana, buenos días. Sí tenemos clase.", at(21, 0)), "Hola Ana, buenas noches. Sí tenemos clase.");
+  assert.equal(greetingForNow("Buenas tardes, sí hay lugar.", at(9, 0)), "Buenos días, sí hay lugar.");
+  assert.equal(greetingForNow("Good evening! Yes, we do.", at(9, 0)), "Good morning! Yes, we do.");
+  // Close enough to the hour: untouched (12:30 "buenos días", 19:30 "buenas tardes").
+  assert.equal(greetingForNow("Buenos días, sí.", at(12, 30)), "Buenos días, sí.");
+  assert.equal(greetingForNow("Buenas tardes, sí.", at(19, 30)), "Buenas tardes, sí.");
+  // Not an opening greeting: a goodbye stays, and so does text with none.
+  const bye = "Listo, quedó tu lugar. ¡Buenas noches, descansa!";
+  assert.equal(greetingForNow(bye, at(7, 15)), bye);
+  assert.equal(greetingForNow("¡Hola! Sí tenemos clase.", at(7, 15)), "¡Hola! Sí tenemos clase.");
+});
