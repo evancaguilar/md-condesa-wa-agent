@@ -1,6 +1,19 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-15** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-16** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### 2026-12-16: tags on a contact (replaces the interest chip) — branch `feat/lead-interest` (committed, NOT pushed, NOT deployed)
+
+Why: the interest level of 2026-12-15 showed on a chat but could not be searched ("interés alto" in the Chats search found nothing), and it was one fixed thing per offer. Evan: tags/labels instead, several per person, searchable alone or combined.
+
+- `src/services/tags.ts` (pure) + `tags-db.ts`: table `contact_tags` (phone + tag key; key = lowercase, no accents). **The worker creates the table and its index itself** on first use (kv guard `migr_contact_tags_2026_12_16`), and on that first run turns the stored `lead_interest` rows into tags. Nothing to paste; `schema.sql` mirrors it.
+- **Bot tags**, after each grading in `lead-interest-db.ts` (grading itself unchanged): the offer («Curso de Invierno», the seminar, the campaign name) and one level tag («Interés medio», «Interés alto», «Pagó»; «bajo» has no tag). The level tag moves up and down with the chat.
+- **People** (owner + staff): «🏷️ Etiqueta…» select in the chat's action row (level tags, tags in use, «➕ Nueva etiqueta…»), ✕ on a chip to take one off. `POST /admin/api/conversations/:phone/tags {add?, remove?}`. A level tag a person set stays (only a payment replaces it); a bot tag a person took off is not put back (tombstone row).
+- **Find them**: «🏷️ Etiquetas…» in the Chats filter bar: pick one or several (the chat must carry all), together with the search text if any; answered by the server (`GET /admin/api/conversations?tags=a,b`), not from the 100 chats in memory. The search box also matches tag names, accents or not. Tag chips show on every row of the list. `GET /admin/api/tags` = tags in use with counts.
+- The «🔥 Interés…» select and the per-offer chip are gone from the panel; `POST …/interest`, `/admin/api/interest` and the backfill endpoint still exist. `lead_interest` stays as the bot's working table.
+- Known limits: one level tag per contact (a lead in two offers shows the level of the offer graded last); the Airtable `Tags` write is unchanged (bot's «Interés alto: <oferta>» for courses and events only; tags added by hand stay in the panel); a tag filter shows the 100 most recent matches; old campaigns have no tags until the backfill endpoint is run for them.
+
+**Not verified:** the panel in a browser (filter, chips, editor: syntax check only), the first-run table creation on live D1, the Airtable tag write, rule accuracy on real chats. Checks: typecheck, 2,626 tests, build, dry-run.
 
 ### 2026-12-15: Curso de Invierno — WhatsApp confirmation when a payment arrives — branch `fix/course-review-1215` (committed, NOT pushed, NOT deployed; waiting on Evan)
 
