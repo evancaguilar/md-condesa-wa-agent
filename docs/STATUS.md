@@ -2,7 +2,7 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-16** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
-### 2026-12-16: tags on a contact (replaces the interest chip) — branch `feat/lead-interest` (committed, NOT pushed, NOT deployed)
+### 2026-12-16: tags on a contact (replaces the interest chip) — branch `feat/lead-interest` (tags pushed to main 2026-12-16; first-run fix + compact notices committed, NOT pushed)
 
 Why: the interest level of 2026-12-15 showed on a chat but could not be searched ("interés alto" in the Chats search found nothing), and it was one fixed thing per offer. Evan: tags/labels instead, several per person, searchable alone or combined.
 
@@ -12,6 +12,9 @@ Why: the interest level of 2026-12-15 showed on a chat but could not be searched
 - **Find them**: «🏷️ Etiquetas…» in the Chats filter bar: pick one or several (the chat must carry all), together with the search text if any; answered by the server (`GET /admin/api/conversations?tags=a,b`), not from the 100 chats in memory. The search box also matches tag names, accents or not. Tag chips show on every row of the list. `GET /admin/api/tags` = tags in use with counts.
 - The «🔥 Interés…» select and the per-offer chip are gone from the panel; `POST …/interest`, `/admin/api/interest` and the backfill endpoint still exist. `lead_interest` stays as the bot's working table.
 - Known limits: one level tag per contact (a lead in two offers shows the level of the offer graded last); the Airtable `Tags` write is unchanged (bot's «Interés alto: <oferta>» for courses and events only; tags added by hand stay in the panel); a tag filter shows the 100 most recent matches; old campaigns have no tags until the backfill endpoint is run for them.
+
+- First-run fix (same day): creating the table is 3 statements (`ensureTags`); the stored interest levels are carried into tags once from `GET /admin/api/tags` in a few multi-row inserts (kv guard `migr_contact_tags_carry_2026_12_16`). The first version inserted row by row inside the inbound turn and the table never appeared on live D1.
+- Chat window: the notices above the transcript («Bot en pausa», «Sin seguimiento», «En manos del equipo») are one line each at every width, cut with …, click to read the whole text; the ad card is collapsed to one line until clicked (was mobile-only). They used to wrap and cover most of the chat in a narrow pane.
 
 **Not verified:** the panel in a browser (filter, chips, editor: syntax check only), the first-run table creation on live D1, the Airtable tag write, rule accuracy on real chats. Checks: typecheck, 2,626 tests, build, dry-run.
 

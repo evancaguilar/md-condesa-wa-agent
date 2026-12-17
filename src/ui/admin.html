@@ -190,6 +190,22 @@ pre.base{white-space:pre-wrap;word-break:break-word;background:var(--panel2);bor
 .chatshell .composer{margin-top:8px;flex:none}
 .pausebanner{background:rgba(240,177,64,.12);border:1px solid var(--amber,#f0b140);color:var(--amber,#f0b140);
   border-radius:10px;padding:8px 12px;font-size:13px;display:flex;align-items:center;gap:10px;justify-content:space-between;margin-bottom:8px;flex:none}
+/* Status strips above the transcript stay ONE line each at every width (they
+   used to wrap into half the window in a narrow pane and hide the chat):
+   the notice is cut with … and a click on it shows the whole text; the ad
+   card is collapsed to its first line until clicked. */
+.pausebanner{padding:5px 6px 5px 12px;margin-bottom:6px;line-height:1.3}
+.pausebanner>span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.pausebanner.open>span{white-space:normal;overflow:visible}
+.pausebanner .btn{flex:none;white-space:nowrap}
+.adcard{margin-bottom:6px;cursor:pointer}
+.adcard>div{min-width:0;flex:1}
+#adCard:not(.open) .adcard img,#adCard:not(.open) .adl3,#adCard:not(.open) .adl4{display:none}
+#adCard:not(.open) .adcard>div{display:flex;gap:6px;white-space:nowrap}
+#adCard:not(.open) .adl1{flex:none}
+#adCard:not(.open) .adl2{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.adcard::after{content:"▾";flex:none;opacity:.6}
+#adCard.open .adcard::after{content:"▴"}
 .pendcard{border:1px solid var(--amber,#f0b140);border-radius:12px;padding:10px 12px;margin:8px 0;background:rgba(240,177,64,.07);flex:none}
 .pendcard .lbl{font-size:11px;font-weight:700;color:var(--amber,#f0b140);margin-bottom:4px}
 #pendWrap{max-height:42dvh;overflow-y:auto;flex:none}
@@ -297,7 +313,6 @@ pre.base{white-space:pre-wrap;word-break:break-word;background:var(--panel2);bor
   /* status strips sit above the transcript, one line each */
   .chattop,#adCard,#pauseBanner,#trialCancelWrap{order:-1}
   .pausebanner{padding:6px 6px 6px 12px;margin-bottom:6px;font-size:13px;line-height:1.3}
-  .pausebanner>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-width:0}
   .pausebanner .btn{flex:none;white-space:nowrap;min-height:40px}
   .adcard{margin-bottom:6px;padding:6px 10px;cursor:pointer}
   .adcard>div{min-width:0;flex:1}
@@ -1263,6 +1278,10 @@ function renderChatHeader(nowSec){
     if(banner.__html!==bhtml){
       banner.__html=bhtml;
       banner.innerHTML=bhtml;
+      qa("#pauseBanner .pausebanner>span").forEach(function(sp){
+        sp.title="Toca para ver todo el aviso";
+        sp.onclick=function(){ sp.parentNode.classList.toggle("open"); };
+      });
       if(el("bannerResume")) el("bannerResume").onclick=function(){ resumeConvo(chatState.phone); };
       if(el("bannerReactivate")) el("bannerReactivate").onclick=function(){ reactivateFollowup(chatState.phone); };
     }

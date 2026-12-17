@@ -17,6 +17,7 @@ import {
   type TagRow,
 } from "../src/services/tags.js";
 import {
+  carryInterestIntoTags,
   editTags,
   ensureTags,
   listTags,
@@ -24,6 +25,7 @@ import {
   syncBotTags,
   tagsForPhone,
   tagsForPhones,
+  TAGS_CARRY_KEY,
   TAGS_MIGRATION_KEY,
 } from "../src/services/tags-db.js";
 import { listConversations, tagFilterSql } from "../src/db/queries-admin.js";
@@ -160,7 +162,7 @@ function seedChats(raw: DatabaseSync): void {
   msg.run("c1", C, "hola", 3000);
 }
 
-test("ensureTags creates the table once and carries the stored interest levels over", async () => {
+test("ensureTags creates the table in a few statements; the stored interest levels are carried over once", async () => {
   resetTagsMemoForTests();
   const { raw, db } = openDb({ tagsTable: false });
   const ins = raw.prepare(
@@ -170,14 +172,24 @@ test("ensureTags creates the table once and carries the stored interest levels o
   ins.run(A, "curso:invierno-2026", "Curso de Invierno", "alto", 500);
   ins.run(A, "camp:3", "Muay thai", "medio", 100); // older: only its offer tag
   ins.run(B, "camp:3", "Muay thai", "bajo", 300);
+  for (let i = 0; i < 40; i++) ins.run(`52155510000${String(i).padStart(2, "0")}`, "camp:3", "Muay thai", "medio", 50);
   assert.equal(await ensureTags(db), true);
-  assert.deepEqual(await tagsForPhone(db, A), ["Interés alto", "Curso de Invierno", "Muay thai"]);
-  assert.deepEqual(await tagsForPhone(db, B), ["Muay thai"]);
   assert.ok(raw.prepare(`SELECT value FROM kv WHERE key = ?1`).get(TAGS_MIGRATION_KEY));
-  // Second run: guard set, nothing re-created or duplicated.
+  assert.deepEqual(await tagsForPhone(db, A), []); // creating the table carries nothing
+
+  // A person's tag from before the carry-over is left as it is.
+  await editTags(db, B, { add: "muay thai", by: "Fer" }, 1);
+  await carryInterestIntoTags(db);
+  assert.deepEqual(await tagsForPhone(db, A), ["Interés alto", "Curso de Invierno", "Muay thai"]);
+  assert.deepEqual(await tagsForPhone(db, B), ["muay thai"]);
+  assert.deepEqual(await tagsForPhone(db, "5215551000007"), ["Interés medio", "Muay thai"]);
+  assert.ok(raw.prepare(`SELECT value FROM kv WHERE key = ?1`).get(TAGS_CARRY_KEY));
+  const n = (): number => (raw.prepare(`SELECT COUNT(*) n FROM contact_tags`).get() as { n: number }).n;
+  assert.equal(n(), 3 + 1 + 80);
+  // Second run: guard set, nothing duplicated.
   resetTagsMemoForTests();
-  assert.equal(await ensureTags(db), true);
-  assert.equal((raw.prepare(`SELECT COUNT(*) n FROM contact_tags`).get() as { n: number }).n, 4);
+  await carryInterestIntoTags(db);
+  assert.equal(n(), 84);
 });
 
 test("reads fail soft when the table is not there", async () => {

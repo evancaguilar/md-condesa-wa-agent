@@ -2,8 +2,8 @@
 //
 // Table `contact_tags` (one row per phone + tag key) is created BY THE WORKER
 // the first time it is needed (kv guard + per-isolate memo, like
-// db/indexes.ts), and mirrored in src/db/schema.sql. On that first run the
-// interest levels already stored (lead_interest, 2026-12-15) become tags.
+// db/indexes.ts), and mirrored in src/db/schema.sql. The interest levels
+// stored before tags existed are carried over once, from the panel's tag list.
 // Every function fails soft: reads return nothing, bot writes are skipped.
 
 import { kvGet, kvSet } from "../db/queries.js";
@@ -29,23 +29,24 @@ export const TAGS_SQL: readonly string[] = [
 ];
 
 let ensuredInIsolate = false;
+let carriedInIsolate = false;
 
-/** Test hook: forget the per-isolate memo. */
+/** Test hook: forget the per-isolate memos. */
 export function resetTagsMemoForTests(): void {
   ensuredInIsolate = false;
+  carriedInIsolate = false;
 }
 
 /**
- * Creates the table + index unless the kv guard says they exist, then turns
- * the stored interest levels into tags once. Never throws: false = not ready
- * (the guard stays unset, so the next caller retries).
+ * Creates the table + index unless the kv guard says they exist: at most four
+ * statements, so it is safe inside an inbound turn (D1 allows few queries per
+ * invocation). Never throws: false = not ready, the next caller retries.
  */
 export async function ensureTags(db: D1Database): Promise<boolean> {
   if (ensuredInIsolate) return true;
   try {
     if (!(await kvGet(db, TAGS_MIGRATION_KEY))) {
       for (const sql of TAGS_SQL) await db.prepare(sql).run();
-      await backfillFromInterest(db);
       await kvSet(db, TAGS_MIGRATION_KEY, "1");
     }
     ensuredInIsolate = true;
@@ -56,33 +57,65 @@ export async function ensureTags(db: D1Database): Promise<boolean> {
   }
 }
 
-/** One-time: every stored interest row becomes its offer tag + (newest row per phone) its level tag. */
-async function backfillFromInterest(db: D1Database): Promise<void> {
-  let rows: Array<{ phone: string; offer_label: string; level: string }> = [];
+export const TAGS_CARRY_KEY = "migr_contact_tags_carry_2026_12_16";
+/** Rows per INSERT (8 binds each: D1 allows 100 per statement). */
+const CARRY_ROWS_PER_INSERT = 12;
+const CARRY_MAX_INTEREST_ROWS = 400;
+
+/**
+ * One-time: the interest levels stored before tags existed (lead_interest,
+ * 2026-12-15) become tags: every row its offer tag, the newest row per phone
+ * its level tag. Called from the panel's tag list only (a light request), in
+ * a few multi-row inserts; rows that already exist are left as they are.
+ * Never throws.
+ */
+export async function carryInterestIntoTags(db: D1Database): Promise<void> {
+  if (carriedInIsolate) return;
   try {
-    const r = await db
-      .prepare(`SELECT phone, offer_label, level FROM lead_interest ORDER BY updated_at DESC LIMIT 5000`)
-      .all<{ phone: string; offer_label: string; level: string }>();
-    rows = r.results ?? [];
-  } catch {
-    return; // no lead_interest table on this install: nothing to carry over
-  }
-  const now = Math.floor(Date.now() / 1000);
-  const seen = new Map<string, TagRow[]>();
-  const stmts: D1PreparedStatement[] = [];
-  for (const r of rows) {
-    if (!isInterestLevel(r.level)) continue;
-    const have = seen.get(r.phone) ?? [];
-    // Newest row first: it decides the level tag; older rows only add their offer.
-    const plan = botTagPlan(have, r.offer_label, have.length === 0 ? r.level : "bajo");
-    for (const tag of plan.add) {
-      if (have.some((h) => h.key === tagKey(tag))) continue;
-      have.push({ key: tagKey(tag), tag, source: "bot", setBy: null, removed: false });
-      stmts.push(insertStmt(db, r.phone, tag, "bot", null, now));
+    if (!(await ensureTags(db))) return;
+    if (await kvGet(db, TAGS_CARRY_KEY)) {
+      carriedInIsolate = true;
+      return;
     }
-    seen.set(r.phone, have);
+    let rows: Array<{ phone: string; offer_label: string; level: string }> = [];
+    try {
+      const r = await db
+        .prepare(`SELECT phone, offer_label, level FROM lead_interest ORDER BY updated_at DESC LIMIT ${CARRY_MAX_INTEREST_ROWS}`)
+        .all<{ phone: string; offer_label: string; level: string }>();
+      rows = r.results ?? [];
+    } catch {
+      rows = []; // no lead_interest table on this install: nothing to carry over
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const seen = new Map<string, TagRow[]>();
+    const values: Array<[string, string, string]> = [];
+    for (const r of rows) {
+      if (!isInterestLevel(r.level)) continue;
+      const have = seen.get(r.phone) ?? [];
+      // Newest row first: it decides the level tag; older rows only add their offer.
+      const plan = botTagPlan(have, r.offer_label, have.length === 0 ? r.level : "bajo");
+      for (const tag of plan.add) {
+        if (have.some((h) => h.key === tagKey(tag))) continue;
+        have.push({ key: tagKey(tag), tag, source: "bot", setBy: null, removed: false });
+        values.push([r.phone, tagKey(tag), cleanTag(tag)]);
+      }
+      seen.set(r.phone, have);
+    }
+    for (let i = 0; i < values.length; i += CARRY_ROWS_PER_INSERT) {
+      const chunk = values.slice(i, i + CARRY_ROWS_PER_INSERT);
+      const marks = chunk.map((_, j) => `(?${j * 3 + 1}, ?${j * 3 + 2}, ?${j * 3 + 3}, 'bot', NULL, 0, ${now}, ${now})`).join(", ");
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO contact_tags(phone, tag_key, tag, source, set_by, removed, created_at, updated_at) VALUES ${marks}`,
+        )
+        .bind(...chunk.flat())
+        .run();
+    }
+    await kvSet(db, TAGS_CARRY_KEY, "1");
+    carriedInIsolate = true;
+  } catch (err) {
+    console.warn("[tags] carry-over failed", String(err));
   }
-  for (const stmt of stmts) await stmt.run();
 }
 
 function insertStmt(db: D1Database, phone: string, tag: string, source: "bot" | "manual", by: string | null, now: number): D1PreparedStatement {

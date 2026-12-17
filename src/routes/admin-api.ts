@@ -306,7 +306,7 @@ import { parseLeadDays } from "../services/booking-lead-time.js";
 import { isReleaseSwitch, loadSwitchStates, RELEASE_SWITCHES, switchNote } from "../services/switches.js";
 import { backfillInterest, interestForPhone, listInterest, setInterestManual } from "../services/lead-interest-db.js";
 import { isInterestLevel, offerOptions } from "../services/lead-interest.js";
-import { editTags, ensureTags, listTags, tagsForPhone, tagsForPhones } from "../services/tags-db.js";
+import { carryInterestIntoTags, editTags, ensureTags, listTags, tagsForPhone, tagsForPhones } from "../services/tags-db.js";
 import { parseTagFilter, tagKey } from "../services/tags.js";
 
 // Overlay hard cap (estimated tokens). A resulting overlay above this is rejected
@@ -898,7 +898,7 @@ export async function handleAdminApi(
 
   // ---- tags in use, with counts (the Chats filter + the editor's suggestions) ----
   if (path === "/admin/api/tags" && method === "GET") {
-    await ensureTags(env.DB);
+    await carryInterestIntoTags(env.DB);
     return json({ tags: await listTags(env.DB) });
   }
   // ---- interest level per offer (services/lead-interest.ts) ----
