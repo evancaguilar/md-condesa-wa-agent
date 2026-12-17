@@ -144,7 +144,7 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
   {
     key: "directions_video",
     label: "Video de cómo llegar (automático)",
-    off: "El bot deja de mandar solo el video de la entrada al confirmar una clase de prueba, con el recordatorio del día y cuando el lead toca «Ahí estaré»; el equipo lo sigue pudiendo mandar a mano con 📹.",
+    off: "El bot deja de mandar solo el video de la entrada el día de la clase (cuando el lead toca «Ahí estaré», o unas 2 h antes si no confirmó); el equipo lo sigue pudiendo mandar a mano con 📹.",
   },
   {
     key: "schedule_image_enabled",

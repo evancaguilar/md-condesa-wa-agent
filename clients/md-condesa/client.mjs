@@ -529,15 +529,21 @@ export default {
       caption: "",
     },
   ],
-  // The entrance clip, sent by the bot on its own: after a booking confirmation,
-  // after the day-of reminder (open window only) and when the lead taps «Ahí
-  // estaré» (src/services/directions-video.ts). Delete this block to stop it.
+  // The entrance clip, sent by the bot ONCE per lead on the day of the class:
+  // when the lead confirms on the day-of reminder («Ahí estaré»), else about
+  // 2 h before class — by link with the caption while the 24h window is open,
+  // through the `como_llegar_*` template (clip = its video header) when it is
+  // closed (src/services/directions-video.ts). Delete this block to stop it.
   directionsVideo: {
     videoId: "tour",
     captionEs:
       "Para que llegues sin perderte 📍 Estamos en Av. México 49, 1er piso, frente al Parque México, arriba de Santas Conchas. En el video ves la entrada y cómo subir.",
     captionEn:
       "So you find us easily 📍 We're at Av. México 49, 1st floor, across from Parque México, above Santas Conchas. The video shows the entrance and the way up.",
+    templateEs:
+      "Hola {{1}}, hoy es tu clase de prueba en MD Condesa 🥋 Te dejo este video para que llegues sin perderte. Estamos en Av. México 49, 1er piso, frente al Parque México, arriba de Santas Conchas.",
+    templateEn:
+      "Hi {{1}}, your trial class at MD Condesa is today 🥋 Here's a video so you find us easily. We're at Av. México 49, 1st floor, across from Parque México, above Santas Conchas.",
   },
   // Customer-list audiences on act_1334257084455191 (docs/meta-audiences.md).
   metaAudiences: {

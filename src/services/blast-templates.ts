@@ -215,8 +215,8 @@ export interface CreateTemplateInput {
   /** Sample values for {{1}}..{{n}} in the body (Meta requires one per variable). */
   bodyExamples?: string[];
   footer?: string;
-  /** IMAGE header; `handle` = a Resumable-Upload sample handle (uploadHeaderSample). */
-  header?: { type: "IMAGE"; handle: string };
+  /** Media header; `handle` = a Resumable-Upload sample handle (uploadHeaderSample). */
+  header?: { type: "IMAGE" | "VIDEO"; handle: string };
   /** URL buttons may end in `{{1}}` (dynamic suffix); Meta then needs one full
    *  sample URL in `example`. */
   buttons?: ({ type: "URL"; text: string; url: string; example?: string[] } | { type: "QUICK_REPLY"; text: string })[];

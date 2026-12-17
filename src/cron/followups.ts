@@ -62,7 +62,7 @@ import {
 } from "../services/send.js";
 import { channelOf, displayContact } from "../services/channel.js";
 import { afterBookingConfirmed, sendFirstClassConfirmation, syncCuestionario } from "../services/cuestionario.js";
-import { sendDirectionsVideo } from "../services/directions-video.js";
+import { DIRECTIONS_FOLLOWUP_KIND, directionsFallbackAt, sendDirectionsVideo } from "../services/directions-video.js";
 import { cellText, dayBeforeMotivoText } from "../services/cuestionario-core.js";
 import { isCuestionarioVersion, type CuestionarioVersion } from "../services/cuestionario-token.js";
 import type { CronSlackDeps, ResultSlackDeps } from "./deps.js";
@@ -273,6 +273,30 @@ export function sameDayReminderAt(trialEpoch: number): number {
 }
 
 /**
+ * Arms the `directions_video` row: the entrance clip for a lead who has not
+ * confirmed by then (a no-op at send time when the «Ahí estaré» tap already
+ * delivered it). INSERT OR IGNORE — one row per phone + record.
+ */
+export async function armDirectionsRow(
+  env: Env,
+  phone: string,
+  recordId: string,
+  trialEpoch: number | null,
+  now: number = nowSec(),
+): Promise<void> {
+  if (!CLIENT.directionsVideo || trialEpoch === null) return;
+  const dueAt = directionsFallbackAt(trialEpoch, now, now);
+  if (dueAt === null) return;
+  await scheduleFollowup(env.DB, {
+    phone,
+    kind: DIRECTIONS_FOLLOWUP_KIND,
+    dueAt,
+    airtableRecordId: recordId,
+    note: reminderNote(trialEpoch),
+  });
+}
+
+/**
  * Idempotently schedules the full anti-no-show sequence for a booking, and
  * makes it the phone's ONLY one: a rebook re-arms the reminders at the new
  * slot (rescheduleFollowup), retires any reminder step the new slot no longer
@@ -288,7 +312,7 @@ export async function scheduleTrialSequence(
   const trialEpoch = Math.floor(Date.parse(trialDateTimeIso) / 1000);
   if (!Number.isFinite(trialEpoch)) return;
   const steps = computeTrialSequence(trialEpoch, opts);
-  await cancelFollowupsOfOtherRecords(env.DB, phone, TRIAL_REMINDER_KINDS, recordId);
+  await cancelFollowupsOfOtherRecords(env.DB, phone, [...TRIAL_REMINDER_KINDS, DIRECTIONS_FOLLOWUP_KIND], recordId);
   for (const kind of TRIAL_REMINDER_KINDS) {
     if (!steps.some((s) => s.kind === kind)) {
       await cancelFollowupForRecord(env.DB, phone, kind, recordId);
@@ -306,6 +330,17 @@ export async function scheduleTrialSequence(
     };
     if (step.kind === "trial_confirm") await scheduleFollowup(env.DB, input);
     else await rescheduleFollowup(env.DB, input);
+  }
+  // Booked today with the day-of reminder slot already behind: no reminder
+  // will arm the entrance clip (armDirectionsRow), so it is armed here, a few
+  // minutes out (services/directions-video.ts). Inserted once per record.
+  const bookedAt = opts.nowEpoch ?? nowSec();
+  if (
+    CLIENT.directionsVideo &&
+    !steps.some((s) => s.kind === "same_day") &&
+    cdmxDateStr(trialEpoch) === cdmxDateStr(bookedAt)
+  ) {
+    await armDirectionsRow(env, phone, recordId, trialEpoch, bookedAt);
   }
   // The first no-show touch rides with the booking (class start + 2 h). It
   // only goes out if Airtable still says nothing / "No asistió" at that time.
@@ -403,7 +438,9 @@ export function shouldSendReminder(
   if (trial === null) return { send: true, trialEpoch: null }; // legacy row, nothing to compare
   if (trial <= now) return { send: false, why: "class_started" };
   const day = cdmxDateStr(trial);
-  if (row.kind === "same_day" && day !== cdmxDateStr(now)) return { send: false, why: "not_class_day" };
+  if ((row.kind === "same_day" || row.kind === DIRECTIONS_FOLLOWUP_KIND) && day !== cdmxDateStr(now)) {
+    return { send: false, why: "not_class_day" };
+  }
   if (row.kind === "day_before" && day !== cdmxDateStr(now + DAY)) {
     return { send: false, why: "not_day_before" };
   }
@@ -727,13 +764,33 @@ async function processOne(
           preferFreeform: motivoText !== null,
         });
         await markFollowup(env.DB, f.id, outcome);
-        // Day of class: the entrance clip behind the reminder (open window
-        // only; otherwise the «Ahí estaré» tap delivers it). Never throws.
-        if (f.kind === "same_day" && outcome === "sent") await sendDirectionsVideo(env, f.phone, "same_day");
       } catch (err) {
         if (claim) await kvDelete(env.DB, claim);
         throw err;
       }
+      // Day-of reminder out → arm the entrance clip for a lead who does not
+      // confirm (best-effort; the reminder is already sent).
+      if (f.kind === "same_day") {
+        await armDirectionsRow(env, f.phone, recordId, verdict.trialEpoch ?? null).catch((err) =>
+          console.error(`[followups] directions row arm failed for ${f.phone}: ${String(err)}`),
+        );
+      }
+      return;
+    }
+
+    case "directions_video": {
+      // The entrance clip for a lead who did not confirm on today's reminder.
+      // Same send-time guard as the reminders (moved / cancelled / attended /
+      // class started); the once-per-lead claim lives in sendDirectionsVideo.
+      const { verdict } = await reminderVerdict(env, deps, f, contact?.status ?? null);
+      if (!verdict.send) {
+        console.log(`[followups] ${f.kind} #${f.id} ${f.phone} skipped: ${verdict.why}`);
+        await markFollowup(env.DB, f.id, "cancelled");
+        return;
+      }
+      const r = await sendDirectionsVideo(env, f.phone, "fallback");
+      if (r !== "sent" && r !== "sent_template") console.log(`[followups] ${f.kind} #${f.id} ${f.phone}: ${r}`);
+      await markFollowup(env.DB, f.id, r === "sent" || r === "sent_template" ? "sent" : "cancelled");
       return;
     }
 
@@ -1338,6 +1395,7 @@ async function trialConfirmSlot(
 export const NO_CLASS_GUARD_KINDS: readonly string[] = [
   "day_before",
   "same_day",
+  "directions_video",
   "no_show_hoy",
   "no_show_d2",
   "no_show_d7",
@@ -1532,7 +1590,11 @@ export async function sendTrialReminderNow(
       freeform: motivoText ?? messengerReminderText(input.kind, name, lang),
       preferFreeform: motivoText !== null,
     });
-    if (input.kind === "same_day" && how === "sent") await sendDirectionsVideo(env, phone, "same_day");
+    if (input.kind === "same_day" && how === "sent") {
+      await armDirectionsRow(env, phone, input.recordId, trialEpoch).catch((err) =>
+        console.error(`[followups] directions row arm failed for ${phone}: ${String(err)}`),
+      );
+    }
     return { ok: true, kind: input.kind, how, trialEpoch };
   } catch (err) {
     if (claim) await kvDelete(env.DB, claim);

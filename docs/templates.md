@@ -956,3 +956,25 @@ expiry rule applies: 21:00 CDMX same day).
 Suggested first three (copy TBD by Evan): a monthly promo (adults), a kids /
 Baby Fight Club invitation, and a "te esperamos de vuelta" reactivation for
 leads who never booked.
+
+---
+
+## 19. como_llegar — Utility (VIDEO header) — submitted by the worker 2026-12-17
+
+The entrance clip for a trial lead who has not confirmed on the day of the
+class and whose 24h window is closed (src/services/directions-video.ts). The
+clip is the template's **video header**: it plays in the chat, it is not a
+link. Meta reviews the template with the sample video the worker uploads
+(src/cron/template-seed-directions.ts → Resumable Upload API); at send time
+the header takes the hosted mp4 by link (`savedVideos` row named in
+`directionsVideo.videoId`). Copy lives in client.mjs `directionsVideo.templateEs/En`;
+a copy change needs a new template name + seed key + review.
+
+**ES (`como_llegar_es`)**
+> [VIDEO] Hola {{1}}, hoy es tu clase de prueba en MD Condesa 🥋 Te dejo este video para que llegues sin perderte. Estamos en Av. México 49, 1er piso, frente al Parque México, arriba de Santas Conchas.
+
+**EN (`como_llegar_en`)**
+> [VIDEO] Hi {{1}}, your trial class at MD Condesa is today 🥋 Here's a video so you find us easily. We're at Av. México 49, 1st floor, across from Parque México, above Santas Conchas.
+
+Variables: {{1}} name. No buttons.
+

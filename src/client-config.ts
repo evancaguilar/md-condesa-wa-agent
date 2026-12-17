@@ -645,8 +645,14 @@ export interface NudgeCeilingConfig {
 export interface DirectionsVideoConfig {
   /** `id` of a `savedVideos` row. */
   videoId: string;
+  /** Caption when the clip goes by link (24h window open). */
   captionEs: string;
   captionEn?: string;
+  /** Body of the `como_llegar_es` / `_en` template (closed window): the clip
+   *  is its VIDEO header, {{1}} = first name. A copy change needs a new
+   *  template name + Meta review (cron/template-seed-directions.ts). */
+  templateEs?: string;
+  templateEn?: string;
 }
 
 /** A prerecorded clip hosted on the client's site, sent by link (WA `video.link`). */

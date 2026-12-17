@@ -269,3 +269,30 @@ test("no-show chain: a class the lead called off is never chased, even if Airtab
   { const { note: _n, noteMeta: _m, ...decision } = res as Record<string, unknown>; assert.deepEqual(decision, { outcome: "cancelled", stopChain: true }); }
   assert.equal(sent, 0);
 });
+
+// ---- entrance clip row (services/directions-video.ts, 2026-12-17) ----
+
+test("directions_video row: not armed with a normal booking; a late same-day booking arms it; a cancellation retires it", async () => {
+  const { raw, env } = openDb();
+  raw.prepare(`INSERT INTO contacts(phone, name, status, created_at, updated_at) VALUES(?, 'Ana', 'lead', 1, 1)`).run(PHONE);
+  // Booked two days ahead: the row is armed later, when the day-of reminder goes out.
+  await scheduleTrialSequence(env, PHONE, "recA", CLASS_ISO, { nowEpoch: BOOKED_AT, includeConfirm: false });
+  assert.equal(rows(raw).some((r) => r.kind === "directions_video"), false);
+
+  // Booked at 5 pm for 7 pm today: no day-of reminder is coming → armed now, before class.
+  const late = cdmxToEpoch(2026, 10, 21, 17, 0, 0);
+  const trial = cdmxToEpoch(2026, 10, 21, 19, 0, 0);
+  await scheduleTrialSequence(env, PHONE, "recA", CLASS_ISO, { nowEpoch: late, includeConfirm: false });
+  const row = rows(raw).find((r) => r.kind === "directions_video");
+  assert.ok(row && row.status === "scheduled");
+  if (!row) return;
+  assert.ok(row.due_at > late && row.due_at <= trial - 20 * 60);
+
+  // A second sync pass does not move or duplicate it.
+  await scheduleTrialSequence(env, PHONE, "recA", CLASS_ISO, { nowEpoch: late + 900, includeConfirm: false });
+  const again = rows(raw).filter((r) => r.kind === "directions_video");
+  assert.deepEqual(again, [row]);
+
+  await applyLeadCancellation(env, PHONE, "Ya no voy a poder ir", "cancel", { postTaskNote: async () => {} }, late + 1000);
+  assert.equal(rows(raw).find((r) => r.kind === "directions_video")?.status, "cancelled");
+});

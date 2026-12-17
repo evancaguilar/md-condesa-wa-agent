@@ -2,17 +2,20 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-16** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
-### 2026-12-17: the entrance video goes out on its own — branch `claude/busy-ptolemy-gwyant` (pushed to the branch, NOT merged, NOT deployed; waiting on Evan)
+### 2026-12-17: the entrance video goes out on its own, once per lead — pushed to main 2026-12-17 (Evan's OK)
 
-Why: several trial leads got lost finding the door. The clip that shows the way in (`tour-academia.mp4`, saved video `tour`) only went out when staff tapped 📹; the automatic booking video (`confirmar-reserva.mp4`) is Evan's personal message and shows no directions.
+Why: several trial leads got lost finding the door. The clip that shows the way in (`tour-academia.mp4`, saved video `tour`) only went out when staff tapped 📹; the automatic booking video (`confirmar-reserva.mp4`) is Evan's personal message and shows no directions. Evan: one video only, on the day of the class — not at booking (two videos back to back is heavy).
 
-- `src/services/directions-video.ts` + `directionsVideo` in client.mjs (`videoId` of a `savedVideos` row, caption ES/EN with the address). BOT send by link, best-effort, never throws.
-- Three moments: after the booking confirmation + booking video (`afterBookingConfirmed`); after the day-of reminder (cron row and reception's "send now"; lands only with the 24h window open, since the reminder itself is a template); when the lead taps «Ahí estaré» (inbound gate 5b', the tap reopens the window).
-- One clip per phone per 16 h (kv timestamp claim `directions_video:<phone>`); a closed window or failed send releases the claim so the next trigger delivers it. Opted-out contacts get nothing.
-- Switch `directions_video` (kv, missing = ON, "0" = off; listed in `/admin/api/switches`). Remove the `directionsVideo` block + build to retire it.
-- Gap left: a lead who booked more than a day ahead, has a closed window on class day and does not tap «Ahí estaré» gets the clip only at booking. Closing it needs a video-header version of `trial_reminder_same_day` (new Meta review).
-- Not in this branch: `npm run build` against the site's current main also moves Baby Fight Club Saturday (3:00 pm Nivel 1, 3:45 pm Nivel 2; the compiled KB still says 2:15 pm Nivel 2, 3:00 pm Nivel 1). Left out on purpose — a schedule change wants its own build + evals.
-- Tests 2634 green (`test/directions-video.test.ts`; `test/confirmacion.test.ts` now expects both clips).
+- `src/services/directions-video.ts` + `directionsVideo` in client.mjs (`videoId` of a `savedVideos` row, caption ES/EN, template body ES/EN). Best-effort, never throws.
+- **Lead confirms on the day-of reminder** («Ahí estaré», inbound gate 5b', only when a `same_day` reminder went out in the last 12 h): the clip goes by link with the caption.
+- **Lead does not confirm**: followup kind `directions_video`, armed when the day-of reminder goes out (cron row and reception's "send now"), due 2 h before class (at least 30 min after the reminder, at most 20 min before class). Same send-time guard as the reminders (moved / cancelled in chat / attended / class started / closed day). Window open → by link; closed → template `como_llegar_es/_en` with the clip as its VIDEO header.
+- **Booked today after the reminder slot** (no day-of reminder is coming): the row is armed by `scheduleTrialSequence`, ~30 min after booking.
+- Once per lead: kv timestamp claim `directions_video:<phone>` (30 days); a failed send releases it. The row is in `TRIAL_CANCEL_KINDS` and `cancelReminderRowsForRecord`.
+- Template submitted by the worker (`src/cron/template-seed-directions.ts`, kv `tpl_seed:como_llegar:2026-12-17`): downloads the mp4, uploads it as the review sample, creates both languages, one #bot-ops note. **Until Meta approves it, a lead with a closed window who does not confirm gets no clip** (the send fails soft and the row closes). docs/templates.md §19.
+- Switch `directions_video` (kv, missing = ON, "0" = off; in `/admin/api/switches`). Remove the `directionsVideo` block + build to retire it.
+- IG/FB leads: by link only (no template on Messenger).
+- Not in this push: `npm run build` against the site's current main moves Baby Fight Club Saturday Nivel 2 to 3:45 pm. Evan (2026-12-17): Nivel 2 is 2:15 pm — the SITE is wrong and must be fixed there; until then a build against it would put the wrong hour in the KB. The compiled KB committed here still says 2:15 pm.
+- Tests 2643 green (`test/directions-video.test.ts`, one DB case in `test/lead-cancel.test.ts`).
 
 ### 2026-12-16: tags on a contact (replaces the interest chip) — branch `feat/lead-interest` (tags pushed to main 2026-12-16; first-run fix + compact notices committed, NOT pushed)
 

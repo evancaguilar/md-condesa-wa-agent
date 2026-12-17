@@ -328,10 +328,8 @@ test("afterBookingConfirmed: a confirmation that carried the signed link → vid
       },
     });
     const graph = calls.filter((c) => c.includes("graph.facebook.com"));
-    assert.equal(graph.length, 2, "the booking video, then the entrance clip — no invite text");
-    assert.match(graph[0]!, /confirmar-reserva\.mp4/);
-    assert.match(graph[1]!, /tour-academia\.mp4/);
-    assert.match(graph[1]!, /Av\. México 49/, "the entrance clip carries the address caption");
+    assert.equal(graph.length, 1, "only the booking video goes out");
+    assert.match(graph[0]!, /"video"/);
     assert.equal(patches.length, 1);
     assert.equal(patches[0]!["Cuestionario versión"], "kids");
     assert.ok(kv.has(sentKey(REC)), "the sync loop will not send an invite on top");

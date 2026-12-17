@@ -324,6 +324,9 @@ export type FollowupKind =
   | "trial_confirm"
   | "day_before"
   | "same_day"
+  /** The entrance clip for a lead who has not confirmed on the day-of reminder
+   *  (services/directions-video.ts). Armed with the booking. */
+  | "directions_video"
   | "attendance_check"
   | "no_show_1"
   | "reengage_7d"

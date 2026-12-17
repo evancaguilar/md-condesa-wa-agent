@@ -255,7 +255,15 @@ function directionsVideo(cfg, videos) {
     console.warn(`[compile-kb] directionsVideo: dropped invalid config ${JSON.stringify(cfg)}`);
     return null;
   }
-  return { videoId, captionEs, ...(captionEn ? { captionEn } : {}) };
+  const templateEs = String(cfg.templateEs ?? "").trim();
+  const templateEn = String(cfg.templateEn ?? "").trim();
+  return {
+    videoId,
+    captionEs,
+    ...(captionEn ? { captionEn } : {}),
+    ...(templateEs ? { templateEs } : {}),
+    ...(templateEn ? { templateEn } : {}),
+  };
 }
 
 // Extended drip by engagement (src/cron/nudge-policy.ts). A typo here would

@@ -108,7 +108,7 @@ import { skipAcknowledgementTurn } from "./ack-gate.js";
 import { compileSafetyPatterns, matchesSafety } from "./safety.js";
 import { sendText, WindowClosedError } from "../services/send.js";
 import { afterBookingConfirmed, personalizeBookingConfirmation } from "../services/cuestionario.js";
-import { sendDirectionsVideo } from "../services/directions-video.js";
+import { isSameDayConfirm, sendDirectionsVideo } from "../services/directions-video.js";
 import {
   bookingSlot,
   burstHasQuestion,
@@ -810,10 +810,11 @@ export async function processInbound(
   // booking's sequence re-arms them for the new slot.
   let reschedule = false;
   try {
+    const reminderRows = await trialReminderRows(env.DB, msg.phone);
     const reminderReply = classifyReminderReply({
       body,
       kind: msg.kind,
-      reminders: await trialReminderRows(env.DB, msg.phone),
+      reminders: reminderRows,
       now: nowSec,
     });
     if (reminderReply === "confirm") {
@@ -826,9 +827,9 @@ export async function processInbound(
           if (!(err instanceof WindowClosedError)) throw err;
         }
       }
-      // The tap reopened the 24h window: the entrance clip can land now
-      // (once per cooldown; never throws).
-      await sendDirectionsVideo(env, msg.phone, "confirm");
+      // Day-of confirmation → the entrance clip, once per lead (the tap
+      // opened the 24h window; never throws).
+      if (isSameDayConfirm(reminderRows, nowSec)) await sendDirectionsVideo(env, msg.phone, "confirm");
       console.log(`[inbound] reminder confirm from ${msg.phone}; no brain turn`);
       return;
     }
