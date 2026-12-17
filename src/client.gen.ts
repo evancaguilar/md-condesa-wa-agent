@@ -443,6 +443,11 @@ export const CLIENT: ClientConfig = {
       "url": "https://mdcondesa.com/media/tour-academia.mp4"
     }
   ],
+  "directionsVideo": {
+    "videoId": "tour",
+    "captionEs": "Para que llegues sin perderte 📍 Estamos en Av. México 49, 1er piso, frente al Parque México, arriba de Santas Conchas. En el video ves la entrada y cómo subir.",
+    "captionEn": "So you find us easily 📍 We're at Av. México 49, 1st floor, across from Parque México, above Santas Conchas. The video shows the entrance and the way up."
+  },
   "nudgePolicy": {
     "engaged": [
       "d2",

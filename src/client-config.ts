@@ -566,6 +566,9 @@ export interface ClientConfig {
   metaAudiences?: MetaAudiencesConfig;
   /** Prerecorded hosted clips staff send by link (dashboard 📹 Videos). */
   savedVideos?: SavedVideo[];
+  /** The "cómo llegar" clip sent automatically around a trial booking
+   *  (src/services/directions-video.ts). Absent ⇒ nothing is sent. */
+  directionsVideo?: DirectionsVideoConfig;
   /** Which extended drip steps each engagement class gets (src/cron/nudge-policy.ts).
    *  Absent ⇒ every lead gets the full chain (legacy). */
   nudgePolicy?: NudgePolicyConfig;
@@ -636,6 +639,14 @@ export interface NudgeCeilingConfig {
   per7Days: number;
   /** Cap inside the first 24 h after the lead's last inbound (replaces perDay there). */
   firstDay?: number;
+}
+
+/** Which saved clip shows the way in, and the caption it travels with. */
+export interface DirectionsVideoConfig {
+  /** `id` of a `savedVideos` row. */
+  videoId: string;
+  captionEs: string;
+  captionEn?: string;
 }
 
 /** A prerecorded clip hosted on the client's site, sent by link (WA `video.link`). */

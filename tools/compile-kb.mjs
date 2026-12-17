@@ -242,6 +242,22 @@ function savedVideos(list) {
   return out;
 }
 
+/**
+ * The automatic "cómo llegar" clip: must name a valid savedVideos row and carry
+ * a Spanish caption, else it is dropped (nothing is sent) with a warning.
+ */
+function directionsVideo(cfg, videos) {
+  if (!cfg) return null;
+  const videoId = String(cfg.videoId ?? "").trim();
+  const captionEs = String(cfg.captionEs ?? "").trim();
+  const captionEn = String(cfg.captionEn ?? "").trim();
+  if (!savedVideos(videos).some((v) => v.id === videoId) || !captionEs || captionEs.length > 1024 || captionEn.length > 1024) {
+    console.warn(`[compile-kb] directionsVideo: dropped invalid config ${JSON.stringify(cfg)}`);
+    return null;
+  }
+  return { videoId, captionEs, ...(captionEn ? { captionEn } : {}) };
+}
+
 // Extended drip by engagement (src/cron/nudge-policy.ts). A typo here would
 // silently change who gets paid templates, so an unknown step FAILS the build.
 const NUDGE_STEPS = ["d2", "d3", "d4", "d5", "d7"];
@@ -425,6 +441,9 @@ function renderClientTs(cfg, persona, version) {
     ...(Array.isArray(cfg.events) && cfg.events.length ? { events: cfg.events } : {}),
     ...(cfg.metaAudiences ? { metaAudiences: cfg.metaAudiences } : {}),
     savedVideos: savedVideos(cfg.savedVideos),
+    ...(directionsVideo(cfg.directionsVideo, cfg.savedVideos)
+      ? { directionsVideo: directionsVideo(cfg.directionsVideo, cfg.savedVideos) }
+      : {}),
     ...(cfg.nudgePolicy ? { nudgePolicy: nudgePolicy(cfg.nudgePolicy) } : {}),
     ...(cfg.experiments ? { experiments: experiments(cfg.experiments) } : {}),
     ...(cfg.approvals ? { approvals: approvals(cfg.approvals) } : {}),

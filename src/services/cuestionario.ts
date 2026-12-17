@@ -24,6 +24,7 @@ import {
   updateRecord,
   type AirtableRecord,
 } from "./airtable.js";
+import { sendDirectionsVideo } from "./directions-video.js";
 import { sendBookingVideo, sendTemplate, sendText, WindowClosedError, type SendTextOpts } from "./send.js";
 import { channelOf } from "./channel.js";
 import { tpl } from "./template-params.js";
@@ -639,7 +640,11 @@ export async function afterBookingConfirmed(
   phone: string,
   opts: AfterConfirmedOpts = {},
 ): Promise<void> {
-  if (opts.video !== false) await sendBookingVideo(env, phone);
+  if (opts.video !== false) {
+    await sendBookingVideo(env, phone);
+    // How to find the entrance, right behind the personal clip (never throws).
+    await sendDirectionsVideo(env, phone, "booking");
+  }
   // "¿Cómo nos encontraste?" — armed only here, i.e. once a confirmation has
   // reached the lead; it goes out minutes later as its own message (never part
   // of the booking turn). Best-effort, never throws.

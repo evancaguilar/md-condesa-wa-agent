@@ -142,6 +142,11 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     off: "El bot deja de calificar el interés de cada lead en cursos, seminarios y campañas (bajo / medio / alto / pagó) y de poner la etiqueta «Interés alto» en Airtable. Lo ya guardado se queda.",
   },
   {
+    key: "directions_video",
+    label: "Video de cómo llegar (automático)",
+    off: "El bot deja de mandar solo el video de la entrada al confirmar una clase de prueba, con el recordatorio del día y cuando el lead toca «Ahí estaré»; el equipo lo sigue pudiendo mandar a mano con 📹.",
+  },
+  {
     key: "schedule_image_enabled",
     label: "Imagen del horario",
     off: "El bot deja de mandar la imagen del horario aunque el lead la pida; solo sale el texto.",

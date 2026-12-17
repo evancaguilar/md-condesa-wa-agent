@@ -62,6 +62,7 @@ import {
 } from "../services/send.js";
 import { channelOf, displayContact } from "../services/channel.js";
 import { afterBookingConfirmed, sendFirstClassConfirmation, syncCuestionario } from "../services/cuestionario.js";
+import { sendDirectionsVideo } from "../services/directions-video.js";
 import { cellText, dayBeforeMotivoText } from "../services/cuestionario-core.js";
 import { isCuestionarioVersion, type CuestionarioVersion } from "../services/cuestionario-token.js";
 import type { CronSlackDeps, ResultSlackDeps } from "./deps.js";
@@ -726,6 +727,9 @@ async function processOne(
           preferFreeform: motivoText !== null,
         });
         await markFollowup(env.DB, f.id, outcome);
+        // Day of class: the entrance clip behind the reminder (open window
+        // only; otherwise the «Ahí estaré» tap delivers it). Never throws.
+        if (f.kind === "same_day" && outcome === "sent") await sendDirectionsVideo(env, f.phone, "same_day");
       } catch (err) {
         if (claim) await kvDelete(env.DB, claim);
         throw err;
@@ -1528,6 +1532,7 @@ export async function sendTrialReminderNow(
       freeform: motivoText ?? messengerReminderText(input.kind, name, lang),
       preferFreeform: motivoText !== null,
     });
+    if (input.kind === "same_day" && how === "sent") await sendDirectionsVideo(env, phone, "same_day");
     return { ok: true, kind: input.kind, how, trialEpoch };
   } catch (err) {
     if (claim) await kvDelete(env.DB, claim);

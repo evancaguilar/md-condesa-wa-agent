@@ -108,6 +108,7 @@ import { skipAcknowledgementTurn } from "./ack-gate.js";
 import { compileSafetyPatterns, matchesSafety } from "./safety.js";
 import { sendText, WindowClosedError } from "../services/send.js";
 import { afterBookingConfirmed, personalizeBookingConfirmation } from "../services/cuestionario.js";
+import { sendDirectionsVideo } from "../services/directions-video.js";
 import {
   bookingSlot,
   burstHasQuestion,
@@ -825,6 +826,9 @@ export async function processInbound(
           if (!(err instanceof WindowClosedError)) throw err;
         }
       }
+      // The tap reopened the 24h window: the entrance clip can land now
+      // (once per cooldown; never throws).
+      await sendDirectionsVideo(env, msg.phone, "confirm");
       console.log(`[inbound] reminder confirm from ${msg.phone}; no brain turn`);
       return;
     }

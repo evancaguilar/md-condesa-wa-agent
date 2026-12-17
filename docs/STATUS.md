@@ -2,6 +2,18 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-16** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
+### 2026-12-17: the entrance video goes out on its own — branch `claude/busy-ptolemy-gwyant` (pushed to the branch, NOT merged, NOT deployed; waiting on Evan)
+
+Why: several trial leads got lost finding the door. The clip that shows the way in (`tour-academia.mp4`, saved video `tour`) only went out when staff tapped 📹; the automatic booking video (`confirmar-reserva.mp4`) is Evan's personal message and shows no directions.
+
+- `src/services/directions-video.ts` + `directionsVideo` in client.mjs (`videoId` of a `savedVideos` row, caption ES/EN with the address). BOT send by link, best-effort, never throws.
+- Three moments: after the booking confirmation + booking video (`afterBookingConfirmed`); after the day-of reminder (cron row and reception's "send now"; lands only with the 24h window open, since the reminder itself is a template); when the lead taps «Ahí estaré» (inbound gate 5b', the tap reopens the window).
+- One clip per phone per 16 h (kv timestamp claim `directions_video:<phone>`); a closed window or failed send releases the claim so the next trigger delivers it. Opted-out contacts get nothing.
+- Switch `directions_video` (kv, missing = ON, "0" = off; listed in `/admin/api/switches`). Remove the `directionsVideo` block + build to retire it.
+- Gap left: a lead who booked more than a day ahead, has a closed window on class day and does not tap «Ahí estaré» gets the clip only at booking. Closing it needs a video-header version of `trial_reminder_same_day` (new Meta review).
+- Not in this branch: `npm run build` against the site's current main also moves Baby Fight Club Saturday (3:00 pm Nivel 1, 3:45 pm Nivel 2; the compiled KB still says 2:15 pm Nivel 2, 3:00 pm Nivel 1). Left out on purpose — a schedule change wants its own build + evals.
+- Tests 2634 green (`test/directions-video.test.ts`; `test/confirmacion.test.ts` now expects both clips).
+
 ### 2026-12-16: tags on a contact (replaces the interest chip) — branch `feat/lead-interest` (tags pushed to main 2026-12-16; first-run fix + compact notices committed, NOT pushed)
 
 Why: the interest level of 2026-12-15 showed on a chat but could not be searched ("interés alto" in the Chats search found nothing), and it was one fixed thing per offer. Evan: tags/labels instead, several per person, searchable alone or combined.

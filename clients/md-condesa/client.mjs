@@ -529,6 +529,16 @@ export default {
       caption: "",
     },
   ],
+  // The entrance clip, sent by the bot on its own: after a booking confirmation,
+  // after the day-of reminder (open window only) and when the lead taps «Ahí
+  // estaré» (src/services/directions-video.ts). Delete this block to stop it.
+  directionsVideo: {
+    videoId: "tour",
+    captionEs:
+      "Para que llegues sin perderte 📍 Estamos en Av. México 49, 1er piso, frente al Parque México, arriba de Santas Conchas. En el video ves la entrada y cómo subir.",
+    captionEn:
+      "So you find us easily 📍 We're at Av. México 49, 1st floor, across from Parque México, above Santas Conchas. The video shows the entrance and the way up.",
+  },
   // Customer-list audiences on act_1334257084455191 (docs/meta-audiences.md).
   metaAudiences: {
     paid: "MD Condesa - Alumnos que han pagado (Airtable)",
