@@ -14,7 +14,7 @@ Why: several trial leads got lost finding the door. The clip that shows the way 
 - Template submitted by the worker (`src/cron/template-seed-directions.ts`, kv `tpl_seed:como_llegar:2026-12-17`): downloads the mp4, uploads it as the review sample, creates both languages, one #bot-ops note. **Until Meta approves it, a lead with a closed window who does not confirm gets no clip** (the send fails soft and the row closes). docs/templates.md §19.
 - Switch `directions_video` (kv, missing = ON, "0" = off; in `/admin/api/switches`). Remove the `directionsVideo` block + build to retire it.
 - IG/FB leads: by link only (no template on Messenger).
-- Not in this push: `npm run build` against the site's current main moves Baby Fight Club Saturday Nivel 2 to 3:45 pm. Evan (2026-12-17): Nivel 2 is 2:15 pm — the SITE is wrong and must be fixed there; until then a build against it would put the wrong hour in the KB. The compiled KB committed here still says 2:15 pm.
+- Site schedule fixed the same day (md-condesa-site 988b9e6, live): Baby Fight Club Saturday is Nivel 2 2:15 pm + Nivel 1 3:00 pm on `js/schedule-data.js`, the FAQ, `/tu-primera-clase-bebes/` (trial 2:15 pm) and the generated pages. The 2026-12-03 edit had only ever lived on Evan's machine; a build against GitHub main now reproduces the committed KB (`2026-12-17+58f7e2821dfe`). Not checked: the Airtable view behind the babies' booking form.
 - Tests 2643 green (`test/directions-video.test.ts`, one DB case in `test/lead-cancel.test.ts`).
 
 ### 2026-12-16: tags on a contact (replaces the interest chip) — branch `feat/lead-interest` (tags pushed to main 2026-12-16; first-run fix + compact notices committed, NOT pushed)
