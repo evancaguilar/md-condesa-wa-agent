@@ -471,3 +471,17 @@ test("<quiere_inscribirse>: a lead who asked to enrol is never pushed to a trial
   assert.ok(!buildContextBlock(ctx({ history: wants, contact: contact({ status: "student" }) })).includes("quiere_inscribirse"));
   assert.ok(!buildContextBlock(ctx({ history: [msg("¿Quieres inscribirte? quiero inscribirme", "out_bot")] })).includes("quiere_inscribirse"));
 });
+
+test("<quiere_inscribirse>: a parent enrolling a minor gets figures + a person, never a trial close", () => {
+  const msg = (body: string, direction: "in" | "out_bot" = "in") => ({ wamid: body, phone: "5215512345678", direction, body, ts: 0, meta: null });
+  const history = [msg("Hola! Quiero más información"), msg("¿Qué edad tiene tu peque?", "out_bot"), msg("Queremos inscribir a nuestra bebé"), msg("De 1 año")];
+  const block = buildContextBlock(ctx({ history }));
+  assert.match(block, /<quiere_inscribirse>[\s\S]*niño\/teen\/bebé[\s\S]*cifras[\s\S]*escalate_to_human[\s\S]*<\/quiere_inscribirse>/);
+  // BFC price line no longer says "sigue agendando" when the parent wants to enrol.
+  const priced = buildContextBlock(
+    ctx({ history: [...history, msg("¿Cuánto cuesta?")], campaign: { name: "Baby Fight Club", info: "" } }),
+  );
+  const line = priced.split("\n").find((l) => l.startsWith("precio Baby Fight Club"))!;
+  assert.match(line, /cierra como dice <quiere_inscribirse>/);
+  assert.doesNotMatch(line, /sigue agendando/);
+});

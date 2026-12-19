@@ -679,7 +679,9 @@ export function asksPrice(text: string): boolean {
  * the lead's latest messages ask a price and the lead is a BFC parent (age,
  * campaign, ad or their own words), the turn carries an explicit override.
  */
-export function bfcPriceLine(ctx: Pick<ConvoContext, "contact" | "campaign" | "history" | "adRef">): string | null {
+export function bfcPriceLine(
+  ctx: Pick<ConvoContext, "contact" | "campaign" | "history" | "adRef"> & Partial<Pick<ConvoContext, "recordedBooking">>,
+): string | null {
   const run: string[] = [];
   for (let i = ctx.history.length - 1; i >= 0 && ctx.history[i]!.direction === "in"; i--) run.unshift(ctx.history[i]!.body);
   if (run.length === 0 || !asksPrice(run.join("\n"))) return null;
@@ -691,7 +693,11 @@ export function bfcPriceLine(ctx: Pick<ConvoContext, "contact" | "campaign" | "h
   // A stated age outside BFC wins over a BFC campaign/ad.
   const isBaby = band === "baby" || (!stated && (said || ad));
   if (!isBaby) return null;
-  return "precio Baby Fight Club: el lead pregunta precio y su programa es Baby Fight Club — aplica la «Excepción Baby Fight Club» del KB EN ESTA respuesta: da la inscripción y la membresía tal cual (sin el reencuadre de planes/promos, sin «lo vemos en la clase de prueba») y sigue agendando con día y hora concretos.";
+  // A parent who asked to enrol gets the figures and the enrol close, not a class offer.
+  const close = wantsEnrolBlock({ history: ctx.history, contact: ctx.contact, recordedBooking: ctx.recordedBooking })
+    ? "y cierra como dice <quiere_inscribirse> (sin ofrecer clase de prueba, día ni horario)."
+    : "y sigue agendando con día y hora concretos.";
+  return `precio Baby Fight Club: el lead pregunta precio y su programa es Baby Fight Club — aplica la «Excepción Baby Fight Club» del KB EN ESTA respuesta: da la inscripción y la membresía tal cual (sin el reencuadre de planes/promos, sin «lo vemos en la clase de prueba») ${close}`;
 }
 
 /** A figure in our copy: "$1,996", "$ 999", "1996 pesos", "999 MXN". */
@@ -1063,7 +1069,8 @@ export function buildContextBlock(
       "- NO le ofrezcas clase de prueba, día ni horario, y no trates \"sin clase de prueba\" como una objeción. Solo si él/ella misma pide venir a probar primero, agenda normal.",
       "- Adulto que nombró plan: confirma en una línea qué incluye y cuánto cuesta y manda SU link de «Inscripción en línea» (en línea, antes de venir, la inscripción de $999 es gratis).",
       "- Adulto que NO nombró plan: si ya dijo cuántas veces por semana entrenará, recomienda UN plan y manda su link; si no, pregunta solo eso. No lo escales solo porque no nombró plan.",
-      "- Escala (escalate_to_human) solo si es para un niño/teen/bebé, ya pagó, pide descuento, factura o domiciliación, quiere 3 clases por semana, o tiene un problema con el cobro.",
+      "- Es para un niño/teen/bebé (no hay link en línea): en ESTA respuesta da las cifras que el KB permite para SU programa (Baby Fight Club: inscripción y membresía; Mini Muay Thai: sus dos cifras; Kids/Teens: el rango), dile que alguien del equipo le escribe por aquí para completar la inscripción, y llama escalate_to_human. No cierres con clase de prueba, día ni horario, ni con \"si quieren conocerla antes\".",
+      "- Escala también (escalate_to_human) si ya pagó, pide descuento, factura o domiciliación, quiere 3 clases por semana, o tiene un problema con el cobro.",
       "</quiere_inscribirse>",
     );
   }
