@@ -782,6 +782,15 @@ export interface CourseConfig {
     regular: Record<"full" | "week" | "day", { long: number; short: number }>;
     /** The landing page charges the presale price itself. false ⇒ a person sends the payment link. */
     payOnline?: boolean;
+    /**
+     * The one exception to "no free class" (services/course.ts coursePresaleFreeTrialDay):
+     * until `date` at `from` (CDMX "YYYY-MM-DD" + "HH:mm" 24 h), a parent who ASKS to
+     * try first may bring the child that day at `from` for a free trial day of the
+     * course, only if a place is left — a person confirms, nothing is booked — and
+     * enrolling after it is the regular price. The bot never offers it on its own.
+     * Absent ⇒ no exception. Off with the presale (kv `course_presale`).
+     */
+    freeTrialDay?: { date: string; from: string };
   };
   /**
    * The free day in REGULAR classes offered to a hesitant course lead

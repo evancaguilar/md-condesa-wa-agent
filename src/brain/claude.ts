@@ -56,7 +56,9 @@ import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
 import {
   activeCourseFor,
   cdmxIsoEpoch,
+  courseFreeTrialSlotNeutral,
   courseNeutralText,
+  coursePlaceConditionNeutral,
   coursePriceBackstop,
   coursePriceNote,
   coursePriceRetryInstruction,
@@ -1847,7 +1849,7 @@ const WEEKDAY_ES = [
  */
 export function guardUnverifiedSlotClaim(
   res: BrainResult,
-  ctx: Pick<ConvoContext, "nowCdmx"> & Partial<Pick<ConvoContext, "contact" | "campaign" | "history">>,
+  ctx: FactGuardCtx,
   /** The booking's own band/age (bookResult): this turn's book_trial already
    *  validated them, and the stored qualification may not carry them yet. */
   booked?: { band?: ProgramBand | null; ageMonths?: number | null },
@@ -1866,7 +1868,11 @@ export function guardUnverifiedSlotClaim(
   // the regular classes) may ALSO name the course's own sessions ("lunes 21 a
   // las 9", "9 am a 2 pm"): those are blanked out, the regular class is judged.
   const liveCourse = courseNow !== null ? activeCourseFor(ctx.campaign?.name, courseNow) : null;
-  const message = liveCourse ? courseNeutralText(res.message, liveCourse) : res.message;
+  // The presale's free trial day (2026-12-19): "el lunes a las 9 am" without
+  // the day of the month is that day too, not a regular class — only for a
+  // lead it applies to (services/course.ts courseFreeTrialSlotNeutral).
+  const courseText = liveCourse ? courseNeutralText(res.message, liveCourse) : res.message;
+  const message = liveCourse && ctx.contact ? courseFreeTrialSlotNeutral({ ...ctx, contact: ctx.contact }, courseText) : courseText;
 
   const todayYmd = ctx.nowCdmx.slice(0, 10);
   const weekdayIdx = weekdayIndex(todayYmd);
@@ -1961,17 +1967,38 @@ export function guardUnverifiedSlotClaim(
   );
 }
 
+/** What the slot and fact guards read of a turn. The course fields are only there on a full ConvoContext (absent = no course exception). */
+type FactGuardCtx = Pick<ConvoContext, "nowCdmx"> &
+  Partial<
+    Pick<
+      ConvoContext,
+      | "contact"
+      | "campaign"
+      | "history"
+      | "courseGate"
+      | "coursePaid"
+      | "courseFreeDay"
+      | "courseTrialFirst"
+      | "coursePresale"
+      | "coursePresaleSold"
+      | "recordedBooking"
+      | "offer"
+    >
+  >;
+
 /**
  * Pure. Fact-guard notes for outgoing copy (brain/fact-guards.ts): capacity
  * talk, and — for adult leads — a two-class combo the grid does not support.
  * Each note starts with "⚠️" so the approval is guarded (never best-bets).
+ *
+ * One exception (2026-12-19, services/course.ts coursePlaceConditionNeutral):
+ * for a course lead the presale's free trial day applies to, a reply that
+ * names that day may carry the place CONDITION («solo si todavía queda
+ * lugar»). A claim that there is or is not a place is still held.
  */
-export function factGuardIssues(
-  message: string,
-  ctx: Pick<ConvoContext, "nowCdmx"> & Partial<Pick<ConvoContext, "contact" | "campaign" | "history">>,
-): string[] {
+export function factGuardIssues(message: string, ctx: FactGuardCtx): string[] {
   const out: string[] = [];
-  const cap = capacityClaim(message);
+  const cap = capacityClaim(ctx.contact ? coursePlaceConditionNeutral({ ...ctx, contact: ctx.contact }, message) : message);
   if (cap) {
     out.push(
       `⚠️ Cupo: el mensaje dice «${cap}». No existe un sistema de cupos — nunca afirmes que hay o que no hay lugar/cupo. Quítalo antes de aprobar.`,
@@ -1990,10 +2017,7 @@ export function factGuardIssues(
 }
 
 /** Send/draft guard over factGuardIssues. */
-export function guardFactClaims(
-  res: BrainResult,
-  ctx: Pick<ConvoContext, "nowCdmx"> & Partial<Pick<ConvoContext, "contact" | "campaign" | "history">>,
-): BrainResult {
+export function guardFactClaims(res: BrainResult, ctx: FactGuardCtx): BrainResult {
   if (res.action !== "send" && res.action !== "draft") return res;
   if (isNoReplySentinel(res.message)) return res;
   const issues = factGuardIssues(res.message, ctx);

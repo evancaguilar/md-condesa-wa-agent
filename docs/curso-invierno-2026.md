@@ -331,3 +331,25 @@ Config `client.mjs → courses[0].presale`; kill switch kv `course_presale` (mis
 > Hola{nombre}, te escribo porque el Curso de Invierno empieza este lunes 21 de diciembre y quedan 5 lugares. Este fin de semana todavía puedes apartar con precio de preventa, 20% menos que el precio normal: el curso completo queda en $6,376 de 9 am a 2 pm o en $4,376 de 9 am a 12 pm. Si después del primer día tu peque no quiere seguir, te devolvemos el 100% de lo que pagaste. Desde el lunes el precio es el normal. Te aparto su lugar?
 
 Staff rule 4 of §6 («la primera hora del lunes 21 es gratis») no longer applies while the switch is on.
+
+### Free trial day on Monday, only on the parent's ask (Evan, 2026-12-19 afternoon; branch `feat/course-free-monday`, NOT live until pushed)
+
+Why: the afternoon blast to course leads gives two ways in — reserve this weekend with the presale price, or come on Monday Dec 21 for a free trial day of the course if a place is left (enrolling after it = the regular price) — and carries the quick reply «Día gratis el lunes». The presale rule above would have answered that button with "no free classes".
+
+Config `courses[0].presale.freeTrialDay: { date: "2026-12-21", from: "09:00" }`. It applies while the presale applies (phase live or over), the family has not paid, and it is before that date and hour (CDMX). Remove the key (+ `npm run build`) to retire it. **No switch of its own**: `course_presale` = "0" turns the presale off and this exception with it (§6 applies again, with its own free first hour).
+
+| When (CDMX) | The parent asks to try first / for a free class / «Día gratis el lunes» |
+|---|---|
+| Sat Dec 19 – Sun Dec 20 | Monday Dec 21 at 9:00 am, a free trial day of the course, only if a place is left; a person confirms; enrolling after it = regular price, so reserving now at the presale price with the guarantee is the safer option |
+| Mon Dec 21 before 9:00 | the same day; enrolling = regular price (the presale ended), the guarantee still applies |
+| From Mon Dec 21 9:00 | as before: no free class, the first-day guarantee |
+
+- The bot never offers it on its own: the presale price stays the goal and the first offer (`coursePresaleLines` is unchanged apart from the two lines below).
+- Nothing is booked and nothing is promised: no `book_trial` (`freeDayBookingError` refuses it and tells the model the same answer), no "te esperamos", no statement that there is or is not a place. The reply says «una persona del equipo te escribe para confirmar» — that phrase hands the chat to the team (#wa-leads task) — with `escalation_reason "día gratis lunes Curso de Invierno"`. **Staff confirm each family by hand.**
+- `<curso>` block (`courseNoFreeClassLine` + `coursePresaleFreeTrialLine` in `src/services/course.ts`): the "no free class" rule names the one exception, and the next line carries it.
+- Outgoing guards (`src/brain/claude.ts`), for a lead the free trial day applies to and nobody else:
+  - capacity guard (`factGuardIssues`): a reply that names that Monday may carry the place **condition** («solo si todavía queda lugar», «siempre que haya cupo» — `coursePlaceConditionNeutral`). A **claim** («todavía hay lugar», «ya no hay lugar») is still held.
+  - slot guard (`guardUnverifiedSlotClaim`): «el lunes a las 9 am» without the day of the month is that trial day, not a regular Kids class (`courseFreeTrialSlotNeutral`). Another hour or another weekday is still judged.
+  - The booking-claim guard is untouched: «te esperamos el lunes» is still held.
+- Not changed: the follow-ups (`copy.presale` once per lead), the residency line of the regular free trial (a course lead with a "does not live in CDMX" signal can still be asked where they live before the answer).
+- Tests: `test/course-presale.test.ts`. Eval cases `course-presale-free-monday-on-ask` (new) and `course-presale-no-trial-class` (its last message no longer asks for a trial): shape validated only, `npm run evals` was NOT run.

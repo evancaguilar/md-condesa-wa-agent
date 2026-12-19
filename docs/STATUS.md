@@ -2,6 +2,16 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-19** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
+### 2026-12-19 (afternoon): Curso de Invierno — free trial day on Monday, only when the parent asks — branch `feat/course-free-monday`, committed locally, **NOT live until pushed**
+
+Why: the afternoon blast tells course leads they can reserve this weekend with the presale price OR come on Monday Dec 21 for a free trial day if a place is left (regular price if they enrol after it), with the quick reply «Día gratis el lunes». The presale rule below would have answered that button with "no free classes".
+
+- Config `courses[0].presale.freeTrialDay: { date: "2026-12-21", from: "09:00" }`. Until Monday 9:00 CDMX, while the presale applies (live or over) and the family has not paid: a parent who asks to try first, asks for a free or trial class, or taps the button is told the child can come that Monday at 9:00 am only if a place is left, that a person from the team writes to confirm (hand-off phrase, `escalation_reason "día gratis lunes Curso de Invierno"`), and that enrolling after that day is the regular price. No `book_trial`, no promise of the place. The bot never offers it on its own: the presale stays the first offer. From Monday 9:00, or without the key: exactly the behavior of the entry below.
+- **No new switch**: `course_presale` = "0" turns the presale off and this exception with it.
+- Two outgoing guards let that one reply through, for that lead only (`src/brain/claude.ts` + `src/services/course.ts`): the capacity guard accepts the place condition («solo si todavía queda lugar»; a claim that there is or is not a place is still held), and the slot guard does not read «el lunes a las 9 am» as a regular Kids class.
+- Staff: every such ask becomes a #wa-leads task; a person confirms the place by hand.
+- Tests: `test/course-presale.test.ts` (+8), 2661 green. Eval cases: new `course-presale-free-monday-on-ask` (the trial ask → the free Monday answer); `course-presale-no-trial-class` now ends on a price question (the parent does not ask → no free class is mentioned). Both validated for shape only: **`npm run evals` was NOT run.** Details: docs/curso-invierno-2026.md §9.
+
 ### 2026-12-19: Curso de Invierno — presale weekend, no free class — pushed to main 2026-12-19 (Evan's OK: "deploy presale")
 
 Why: on Sat Dec 19 the bot offered a course parent a free regular class on Monday Dec 21 (the day the course starts). Evan: no trial class; this weekend 5 places left and a presale price of 20% off; a refund if the child does not like the first day; the regular price from Monday.

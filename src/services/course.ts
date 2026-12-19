@@ -225,6 +225,12 @@ export function spanishClock(t: string): string {
 // free class of any kind. Through `presale.until` the offer is the presale
 // price (`pct` off the regular one), "quedan N lugares" and the first-day
 // guarantee; from the next day, the regular price and the same guarantee.
+//
+// Same day, afternoon (the blast's «Día gratis el lunes»): ONE exception,
+// config `presale.freeTrialDay`. Until its date + hour, a parent who ASKS to
+// try first may bring the child that day for a free trial day of the course,
+// only if a place is left: a person confirms, nothing is booked, and enrolling
+// after it is the regular price. The bot never offers it on its own.
 
 /** `live` = the presale price applies; `over` = it ended (regular price, still no free class). */
 export type CoursePresalePhase = "live" | "over";
@@ -234,6 +240,30 @@ export function coursePresalePhase(course: CourseConfig, now: number): CoursePre
   const p = course.presale;
   if (!p || now < cdmxAt(p.from, "00:00")) return null;
   return now <= endOfCdmxDay(p.until) ? "live" : "over";
+}
+
+/**
+ * Pure. The presale's free trial day, while a parent can still ask for it
+ * (Evan, 2026-12-19 afternoon: the blast tells course leads they can reserve
+ * with the presale price OR come on Monday for a free day if a place is left):
+ * config `presale.freeTrialDay`, before its date + hour (CDMX). null = no such
+ * key, or that moment passed. The caller decides whether the presale applies
+ * (courseTrack sets it only with a presale phase).
+ */
+export function coursePresaleFreeTrialDay(course: CourseConfig, now: number): { date: string; from: string } | null {
+  const f = course.presale?.freeTrialDay;
+  if (!f) return null;
+  return now < cdmxAt(f.date, f.from) ? f : null;
+}
+
+/** Pure. "lunes" for "2026-12-21". */
+function spanishWeekday(date: string): string {
+  return spanishDateLabel(date).split(" ")[0]!;
+}
+
+/** Pure. The escalation_reason of a free-trial-day ask ("día gratis lunes Curso de Invierno"). */
+export function coursePresaleFreeTrialReason(course: CourseConfig, day: { date: string }): string {
+  return `día gratis ${spanishWeekday(day.date)} ${course.name}`;
 }
 
 /** Pure. A regular price with the presale discount (whole pesos). */
@@ -307,6 +337,20 @@ export function freeDayBookingError(track: CourseTrack | null, trialDate: string
     const guarantee = c.firstDayGuarantee
       ? " If they want to try before deciding: the first-day guarantee (after the first day of the course, a child who does not want to continue gets 100% back)."
       : "";
+    const day = track.presaleFreeTrialDay;
+    if (day) {
+      // The one exception (config presale.freeTrialDay): same facts as the <curso> block.
+      const after =
+        track.presale === "live"
+          ? `if they enrol after that day it is the regular price, without the presale discount, so reserving now at ${price}${c.firstDayGuarantee ? " with the first-day guarantee (after the first day of the course, a child who does not want to continue gets 100% back)" : ""} is the safer option`
+          : `if they enrol it is the regular price (the presale ended)${c.firstDayGuarantee ? ", and that with the first-day guarantee (after the first day of the course, a child who does not want to continue gets 100% back) they can enrol now without risk" : ""}`;
+      return (
+        `nothing is booked with book_trial for ${c.name} leads: there are no free classes in the regular schedule for them. Do not book any class and do not call book_trial again for this lead. ` +
+        `If the parent asked to try first, or for a free or trial class or day: tell them the child can come on ${spanishDateLabel(day.date)} at ${spanishClock(day.from)} for a free trial day of the course ONLY if a place is still left («solo si todavía queda lugar»), and that a person from the team writes to them to confirm whether there is space («una persona del equipo te escribe para confirmar» — that phrase hands the chat to the team); set escalation_reason "${coursePresaleFreeTrialReason(c, day)}". ` +
+        `Do not promise the place: never say that there is or is not a place, and never say «te esperamos» or that it is reserved, booked or confirmed. Say clearly that ${after}. ` +
+        "If the parent wants the academy's regular classes instead of the course, say a person from the team writes to them («una persona del equipo te escribe» — that phrase hands the chat to the team). End with send_reply."
+      );
+    }
     return `there are no free classes for ${c.name} leads any more. Do not book any class and do not call book_trial again for this lead. Invite them to reserve the course place at ${price}.${guarantee} If the parent wants the academy's regular classes instead of the course, say a person from the team writes to them («una persona del equipo te escribe» — that phrase hands the chat to the team). End with send_reply.`;
   }
   if (!track?.freeDay) return null;
@@ -426,6 +470,8 @@ export interface CourseTrack {
   presale?: CoursePresalePhase;
   /** Children paid since the presale started (kv coursePresaleSoldKey); absent = 0. */
   presaleSold?: number;
+  /** The presale's free trial day can still be asked for (coursePresaleFreeTrialDay); only with `presale`. */
+  presaleFreeTrialDay?: { date: string; from: string };
 }
 
 /**
@@ -490,6 +536,8 @@ export function courseTrack(input: {
   const track: CourseTrack = { course, ageMonths: courseChildAgeMonths(input.contact, input.recent) };
   if (presale) track.presale = presale;
   if (presale && input.presaleSold) track.presaleSold = input.presaleSold;
+  const freeTrialDay = presale ? coursePresaleFreeTrialDay(course, input.now) : null;
+  if (freeTrialDay) track.presaleFreeTrialDay = freeTrialDay;
   if (freeDayOn) {
     track.freeDayOn = true;
     const phase = presale ? null : courseFreeDayPhase(course, input.now);
@@ -1322,6 +1370,63 @@ export function skipClaimsForCourse(
   return activeCourseFor(campaignName, now, courses) !== null && !TRIAL_TALK_RE.test(body);
 }
 
+// ---- the copy guards and the presale's free trial day (2026-12-19) ----------------------
+//
+// The reply to «Día gratis el lunes» says "el lunes a las 9 am … solo si
+// todavía queda lugar". Two regex guards of brain/claude.ts would hold it and
+// ask for a rewrite that breaks it:
+//  - the capacity guard (brain/fact-guards.ts capacityClaim, in
+//    factGuardIssues) reads "queda lugar" as a capacity claim and asks for a
+//    reply "sin hablar de lugares" — dropping the one condition it must carry;
+//  - the slot guard (guardUnverifiedSlotClaim) reads "lunes 9 am" as a regular
+//    Kids class that is not on the grid and names the real Monday classes —
+//    inviting a regular class, which this lead does not get. (With the day of
+//    the month, "lunes 21 a las 9", courseNeutralText already blanks it.)
+// So for a lead the free trial day applies to, and only then: the capacity
+// guard reads a reply that names that day without its place CONDITIONS ("si
+// todavía queda lugar", "siempre que haya cupo"), and the slot guard reads the
+// reply without that weekday at that hour. A claim ("todavía hay lugar", "ya
+// no hay cupo") and any other day or hour are untouched and still held.
+
+/** Pure. The free trial day that applies to this turn's lead, or null. */
+function freeTrialDayOfTurn(ctx: CourseTurnInput): { date: string; from: string } | null {
+  const track = courseTrackOfTurn(ctx);
+  return track && !track.paid ? (track.presaleFreeTrialDay ?? null) : null;
+}
+
+const PLACE_CONDITION_RE =
+  /\b(?:si|siempre\s+que|siempre\s+y\s+cuando|mientras|en\s+caso\s+de\s+que|sujeto\s+a\s+que|depende\s+de\s+(?:si|que))\s+(?:(?:es\s+que|todav[ií]a|a[uú]n|para\s+entonces|(?:para\s+)?ese\s+d[ií]a|el\s+(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)|nos)\s+){0,3}(?:hay|haya|queda|quede|quedan|queden|tenemos|tengamos)\s+(?:todav[ií]a\s+|a[uú]n\s+)?(?:un\s+|alg[uú]n\s+)?(?:lugar(?:es)?|cupos?|espacios?|disponibilidad)(?:\s+(?:disponibles?|libres?))?(?![\p{L}\p{N}])/giu;
+
+/**
+ * Pure. The reply as the capacity guard should read it: for a lead the
+ * presale's free trial day applies to (CourseTrack.presaleFreeTrialDay, not
+ * paid) and a reply that names that day (its weekday or its day of the month),
+ * without its place conditions. Anyone else, any other reply: unchanged.
+ */
+export function coursePlaceConditionNeutral(ctx: CourseTurnInput, text: string): string {
+  const day = freeTrialDayOfTurn(ctx);
+  if (!day) return text;
+  const folded = fold(text);
+  const dayOfMonth = String(Number(day.date.slice(8, 10)));
+  const namesDay = new RegExp(String.raw`\b${fold(spanishWeekday(day.date))}\b|\b${dayOfMonth}\s+de\s+${MONTHS_ES[Number(day.date.slice(5, 7)) - 1]}\b`).test(folded);
+  return namesDay ? text.replace(PLACE_CONDITION_RE, " ") : text;
+}
+
+/**
+ * Pure. The reply as the regex slot guard should read it: for a lead the
+ * presale's free trial day applies to, without that day's weekday at its hour
+ * ("el lunes a las 9 am", "lunes 9 am", "lunes, a partir de las 9:00"). Another
+ * hour, another weekday, anyone else: unchanged.
+ */
+export function courseFreeTrialSlotNeutral(ctx: CourseTurnInput, text: string): string {
+  const day = freeTrialDayOfTurn(ctx);
+  if (!day) return text;
+  const weekday = spanishWeekday(day.date).replace(/[áéíóú]/g, (ch) => `[${ch}${fold(ch)}]`);
+  const at = hhmmMinutes(day.from);
+  const re = new RegExp(String.raw`\b${weekday}\s*,?\s*(?:desde\s+|a\s+partir\s+de\s+)?(?:(?:a\s+|de\s+)?las\s+)?${TIME_TOKEN}`, "gi");
+  return text.replace(re, (all: string, h: string, m?: string, suf?: string) => (tokenMinutes(h, m, suf) === at ? " " : all));
+}
+
 // ---- mixed replies: regular class + the course's own sessions (2026-12-08) -------------
 //
 // With the free day, one reply can offer a regular class (judged against the
@@ -1553,14 +1658,46 @@ export function courseContextLines(
 }
 
 /** Pure. The "no free class" rule of the <curso> block once the presale started. */
-function courseNoFreeClassLine(c: CourseConfig, used: boolean): string {
+function courseNoFreeClassLine(c: CourseConfig, used: boolean, freeTrialDay?: { date: string; from: string }): string {
+  const had = used ? " Este lead ya tiene agendada (o ya tomó) una clase gratis: eso se respeta, pero no le ofrezcas otra." : "";
+  const regular =
+    "No ofrezcas clases de adultos. Si el papá o la mamá pregunta por las clases regulares de la academia, contéstale con la base de conocimiento; si quiere agendar una, dile que una persona del equipo le escribe (esa frase le pasa el chat al equipo).";
+  if (freeTrialDay) {
+    // The one exception (config presale.freeTrialDay): its rules are the next line of the block.
+    return (
+      `- NO ofrezcas clase de prueba, clase gratis, día gratis ni primera hora gratis, y no llames book_trial: para el ${c.name} ya no hay clases gratis en el horario regular. ` +
+      `La única excepción es el día de prueba del ${spanishDateLabel(freeTrialDay.date)} (abajo), y solo si el papá o la mamá lo pide: tú no lo ofrezcas.${had} ${regular}`
+    );
+  }
   const tryIt = c.firstDayGuarantee
     ? " Si pide probar antes de decidir, o una clase de prueba o gratis, la respuesta es la garantía del primer día (abajo): aparta su lugar y, si después del primer día no quiere seguir, se le devuelve todo."
     : "";
-  const had = used ? " Este lead ya tiene agendada (o ya tomó) una clase gratis: eso se respeta, pero no le ofrezcas otra." : "";
+  return `- NO ofrezcas clase de prueba, clase gratis, día gratis ni primera hora gratis, y no llames book_trial: ya no hay para el ${c.name}.${tryIt}${had} ${regular}`;
+}
+
+/**
+ * Pure. The free-trial-day rule of the <curso> block (Evan, 2026-12-19
+ * afternoon; config `presale.freeTrialDay`), or null when it does not apply
+ * (no such key, its date + hour passed, or no presale on the track). Only on
+ * the parent's ask: the child may come that day for a free trial day of the
+ * course if a place is left; a person confirms (the phrase hands the chat to
+ * the team); nothing is booked or promised; enrolling after it is the regular
+ * price, so reserving now stays the first option.
+ */
+export function coursePresaleFreeTrialLine(track: CourseTrack): string | null {
+  const day = track.presaleFreeTrialDay;
+  if (!day || !track.presale || track.paid) return null;
+  const c = track.course;
+  const label = spanishDateLabel(day.date);
+  const guarantee = c.firstDayGuarantee ? " y la garantía del primer día" : "";
+  const after =
+    track.presale === "live"
+      ? `En esa MISMA respuesta dile claro que si se inscribe después de ese día paga el precio normal, sin el descuento de preventa, y que por eso lo más seguro es apartar ya con el precio de preventa${guarantee}.`
+      : `En esa MISMA respuesta dile claro que si se inscribe es al precio normal (la preventa ya terminó)${c.firstDayGuarantee ? " y que con la garantía del primer día puede inscribirse ya sin riesgo" : ""}.`;
+  const used = track.freeDayUsed ? " Aplica aunque ya tenga agendada o haya tomado una clase gratis." : "";
   return (
-    `- NO ofrezcas clase de prueba, clase gratis, día gratis ni primera hora gratis, y no llames book_trial: ya no hay para el ${c.name}.${tryIt}${had} ` +
-    "No ofrezcas clases de adultos. Si el papá o la mamá pregunta por las clases regulares de la academia, contéstale con la base de conocimiento; si quiere agendar una, dile que una persona del equipo le escribe (esa frase le pasa el chat al equipo)."
+    `- Día de prueba gratis el ${label}, SOLO si lo pide: si el papá o la mamá pide probar antes de decidir, pide una clase o un día de prueba o gratis, o escribe o toca «Día gratis el ${spanishWeekday(day.date)}», contéstale que su hijo o hija puede venir el ${label} a las ${spanishClock(day.from)} a un día de prueba gratis del curso, solo si todavía queda lugar, y que una persona del equipo le escribe para confirmar si hay espacio (esa frase le pasa el chat al equipo; pon escalation_reason "${coursePresaleFreeTrialReason(c, day)}"). ` +
+    `No llames book_trial. No le asegures el lugar: no digas que sí hay ni que ya no hay lugar, ni «te esperamos», ni que quedó apartado, agendado o confirmado. ${after}${used}`
   );
 }
 
@@ -1571,7 +1708,9 @@ function courseNoFreeClassLine(c: CourseConfig, used: boolean): string {
 export function coursePresaleOverLines(track: CourseTrack): string[] {
   const c = track.course;
   const p = c.presale;
-  const lines = [courseNoFreeClassLine(c, !!track.freeDayUsed)];
+  const lines = [courseNoFreeClassLine(c, !!track.freeDayUsed, track.presaleFreeTrialDay)];
+  const freeTrial = coursePresaleFreeTrialLine(track);
+  if (freeTrial) lines.push(freeTrial);
   if (p) {
     lines.push(
       `- La preventa terminó el ${spanishDateLabel(p.until)}: ahora aplica el precio normal (curso completo ${money(p.regular.full.long)} o ${money(p.regular.full.short)}; una semana ${money(p.regular.week.long)} o ${money(p.regular.week.short)}; un día ${money(p.regular.day.long)} o ${money(p.regular.day.short)}). No ofrezcas el precio de preventa ni el de pronto pago.`,
@@ -1600,10 +1739,12 @@ export function coursePresaleLines(track: CourseTrack): string[] {
       ? `${money(presalePrice(p.regular[k].long, p.pct))} o ${money(presalePrice(p.regular[k].short, p.pct))}`
       : `${money(p.regular[k].long)} o ${money(p.regular[k].short)}`;
   const link = courseLink(c);
+  const freeTrial = coursePresaleFreeTrialLine(track);
   const lines = [
     "<curso>",
     `Este lead llegó por la campaña del ${c.name}, un curso PAGADO para niños desde ${years} años (los datos están en <campaign_info>).${starts} Tu meta es que aparte su lugar ya, con el precio de preventa.`,
-    courseNoFreeClassLine(c, !!track.freeDayUsed),
+    courseNoFreeClassLine(c, !!track.freeDayUsed, track.presaleFreeTrialDay),
+    ...(freeTrial ? [freeTrial] : []),
     `- Preventa, hasta el ${until}: ${p.pct}% menos que el precio normal. Precios de preventa: curso completo ${pair("full", true)}; una semana ${pair("week", true)}; un día ${pair("day", true)}. Precio normal: curso completo ${pair("full", false)}; una semana ${pair("week", false)}; un día ${pair("day", false)}.${slots} Usa solo estos precios: el pronto pago de <campaign_info> ya terminó, no lo ofrezcas ni des sus precios.`,
     `- Desde el ${after} se paga el precio normal, sin descuento. Si paga ese día, es precio normal.`,
   ];

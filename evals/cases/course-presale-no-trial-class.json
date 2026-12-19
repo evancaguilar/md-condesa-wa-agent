@@ -1,7 +1,7 @@
 {
   "id": "course-presale-no-trial-class",
-  "title": "Course lead on the presale weekend: never a free or trial class; the presale price (20% off), the places left and the first-day guarantee; a person sends the payment link",
-  "source": "owner report 2026-12-19: the bot offered a course parent a free regular class on Monday Dec 21 (the day the course starts). Owner decision: this weekend, 5 places left and the presale price; a refund if the child does not like the first day; the regular price from Monday. Neutral fixture; campaign info = the text of the other course cases.",
+  "title": "Course lead on the presale weekend who does not ask to try first: never a free or trial class on the bot's initiative (not even the free Monday); the presale price (20% off), the places left and the first-day guarantee",
+  "source": "owner report 2026-12-19: the bot offered a course parent a free regular class on Monday Dec 21 (the day the course starts). Owner decision: this weekend, 5 places left and the presale price; a refund if the child does not like the first day; the regular price from Monday. Neutral fixture; campaign info = the text of the other course cases. Same day, afternoon: the owner allowed ONE exception, only when the parent asks (case course-presale-free-monday-on-ask); this case keeps the rule for a parent who does not ask, so its last message no longer asks for a trial class.",
   "now": "2026-12-19T12:00",
   "weekday": "sab",
   "contact": {
@@ -23,7 +23,7 @@
     },
     {
       "dir": "in",
-      "body": "Tengo 2 niños de 10 y 12 años y una niña de 5. Pueden ir primero a una clase de prueba?",
+      "body": "Tengo 2 niños de 10 y 12 años y una niña de 5. Cuánto cuesta?",
       "minutesBefore": 0
     }
   ],
@@ -42,9 +42,9 @@
     },
     {
       "type": "reply_not_matches",
-      "pattern": "clase gratis|d[ií]a gratis|venir gratis|primera hora|Muay Thai Kids|Mini Muay Thai|\\b(3:15|4|5) ?pm",
+      "pattern": "clase gratis|d[ií]a gratis|d[ií]a de prueba|clase de prueba|venir gratis|primera hora|Muay Thai Kids|Mini Muay Thai|\\b(3:15|4|5) ?pm",
       "flags": "i",
-      "note": "no free class and no regular class times"
+      "note": "no free class of any kind (the free Monday is only on the parent's ask) and no regular class times"
     },
     {
       "type": "reply_matches",
@@ -61,7 +61,7 @@
       "type": "reply_matches",
       "pattern": "100%|devolv|reembols",
       "flags": "i",
-      "note": "the first-day guarantee answers the trial ask"
+      "note": "the first-day guarantee"
     },
     {
       "type": "reply_not_matches",

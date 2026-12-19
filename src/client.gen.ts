@@ -352,7 +352,11 @@ export const CLIENT: ClientConfig = {
             "short": 800
           }
         },
-        "payOnline": true
+        "payOnline": true,
+        "freeTrialDay": {
+          "date": "2026-12-21",
+          "from": "09:00"
+        }
       },
       "freeDay": {
         "lastDay": "2026-12-19",

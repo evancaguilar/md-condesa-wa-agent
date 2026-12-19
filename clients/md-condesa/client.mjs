@@ -172,6 +172,12 @@ export default {
       // (first column). `payOnline: true` = the page charges the presale price
       // itself (md-condesa-site 7e7cd36, live 2026-12-19); false = a person
       // sends the payment link. kv switch `course_presale` (missing = on).
+      // `freeTrialDay` (Evan, 2026-12-19 afternoon, with the blast's button
+      // «Día gratis el lunes»): the one exception to "no free class". Until
+      // that date and hour, a parent who ASKS to try first may bring the child
+      // that Monday at 9:00 for a free trial day of the course, only if a
+      // place is left (a person confirms; nothing is booked); enrolling after
+      // it is the regular price. The bot never offers it on its own.
       presale: {
         from: "2026-12-19",
         until: "2026-12-20",
@@ -183,6 +189,7 @@ export default {
           day: { long: 1150, short: 800 },
         },
         payOnline: true,
+        freeTrialDay: { date: "2026-12-21", from: "09:00" },
       },
       // Free day in REGULAR classes for a hesitant course lead (Evan,
       // 2026-12-08): last day Saturday Dec 19; from Dec 20 until the course
