@@ -137,6 +137,11 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     off: "Mientras el día gratis sigue abierto, el bot vuelve a dar el precio y la página del curso en cuanto sabe la edad y ofrece la clase gratis solo si la familia duda; los seguimientos vuelven a mandar la página y los precios.",
   },
   {
+    key: "course_presale",
+    label: "Curso de Invierno: preventa del último fin de semana, sin clase gratis",
+    off: "El bot vuelve a ofrecer a los papás del curso la clase gratis (o la primera hora gratis del lunes) y deja de ofrecer el precio de preventa y de decir cuántos lugares quedan.",
+  },
+  {
     key: "lead_interest",
     label: "Nivel de interés por oferta",
     off: "El bot deja de calificar el interés de cada lead en cursos, seminarios y campañas (bajo / medio / alto / pagó) y de poner la etiqueta «Interés alto» en Airtable. Lo ya guardado se queda.",

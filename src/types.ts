@@ -527,6 +527,10 @@ export interface ConvoContext {
    *  kv = ON, set by inbound.ts buildBrainContext). ABSENT here = OFF. Only has
    *  effect with courseFreeDay on. */
   courseTrialFirst?: boolean;
+  /** Presale for course leads (services/course.ts coursePresalePhase, kv
+   *  `course_presale`; missing kv = ON, set by inbound.ts buildBrainContext).
+   *  ABSENT here = OFF. */
+  coursePresale?: boolean;
 }
 
 /** See ConvoContext.replySwitches. */

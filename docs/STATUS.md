@@ -1,6 +1,19 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-16** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-19** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### 2026-12-19: Curso de Invierno — presale weekend, no free class — branch `claude/loving-rubin-7eaoc4` (pushed to the branch, NOT merged, NOT deployed; waiting on Evan)
+
+Why: on Sat Dec 19 the bot offered a course parent a free regular class on Monday Dec 21 (the day the course starts). Evan: no trial class; this weekend 5 places left and a presale price of 20% off; a refund if the child does not like the first day; the regular price from Monday.
+
+- `courses[0].presale` in client.mjs (`from` 2026-12-19, `until` 2026-12-20, `pct` 20, `seatsLeft` 5, `regular` prices as on the page, `payOnline: false`). Presale prices are computed (regular × 0.8): full $6,376 / $4,376, week $2,376 / $1,576, day $920 / $640.
+- From `from` on, a course lead has no free-day phase and no trial first (`courseTrack`): no regular free class, no free first hour on Monday. `book_trial` is refused for a course lead (`freeDayBookingError`). A trial ask stays on the course track and is answered with the first-day guarantee.
+- Through Sun Dec 20 the `<curso>` block is `coursePresaleLines`: presale and regular prices, "quedan 5 lugares", the guarantee, regular price from Monday. From Monday `coursePresaleOverLines`: regular price, still no free class.
+- Close while `presale.payOnline` is false: a person sends the payment link at the presale price (`escalation_reason "preventa Curso de Invierno"`), because **the page still charges the regular price and says 10 places**. Set it true once md-condesa-site charges the presale price.
+- Follow-ups: `course_same_day` / `course_next_day` send `copy.presale` once per lead (stop `already_said` when one of our messages already names the presale). No template change.
+- Switch `course_presale` (kv, missing = ON, "0" = off: the free-day / trial-first behavior again).
+- Tests: `test/course-presale.test.ts` (8), 2651 green. Eval case `course-presale-no-trial-class` validated only: **`npm run evals` was NOT run** (no API key in the session).
+- Pending Evan: exact presale prices and rounding, whether siblings' 10% adds to the presale, the follow-up wording, and the page (price + places).
 
 ### 2026-12-17: the entrance video goes out on its own, once per lead — pushed to main 2026-12-17 (Evan's OK)
 

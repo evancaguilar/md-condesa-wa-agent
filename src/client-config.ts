@@ -762,6 +762,25 @@ export interface CourseConfig {
     sameDayTrialFirst?: string;
     /** Trial first: the day-after follow-up = the course page + a free-class clause (no prices). */
     nextDayTrialFirst?: string;
+    /** Presale (`presale` below, live phase): the chat-timed follow-up, sent once per lead. */
+    presale?: string;
+  };
+  /**
+   * Presale before the course starts (services/course.ts coursePresalePhase; kv
+   * switch `course_presale`). From `from` on a course lead gets no free class
+   * of any kind. Through `until`: `pct` off the regular price, "quedan
+   * `seatsLeft` lugares", the first-day guarantee. After `until`: the regular
+   * price. All dates CDMX "YYYY-MM-DD".
+   */
+  presale?: {
+    from: string;
+    until: string;
+    pct: number;
+    seatsLeft?: number;
+    /** Regular prices (MXN): `long` = the longer daily session, `short` = the shorter one. */
+    regular: Record<"full" | "week" | "day", { long: number; short: number }>;
+    /** The landing page charges the presale price itself. false ⇒ a person sends the payment link. */
+    payOnline?: boolean;
   };
   /**
    * The free day in REGULAR classes offered to a hesitant course lead

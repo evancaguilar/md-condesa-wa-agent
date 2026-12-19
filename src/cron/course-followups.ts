@@ -49,6 +49,7 @@ import {
   COURSE_FREE_DAY_KEY,
   COURSE_KINDS,
   COURSE_TRIAL_FIRST_KEY,
+  COURSE_PRESALE_KEY,
   activeCourseFor,
   COURSE_PAID_SIGNAL_KEY,
   COURSE_TEMPLATES_KEY,
@@ -149,6 +150,15 @@ export async function courseFreeDayOn(env: Env): Promise<boolean> {
   }
 }
 
+/** kv `course_presale` (missing = on, "0" = off). A failed read counts as on. */
+export async function coursePresaleOn(env: Env): Promise<boolean> {
+  try {
+    return ((await kvGet(env.DB, COURSE_PRESALE_KEY)) ?? "").trim() !== "0";
+  } catch {
+    return true;
+  }
+}
+
 /** kv `course_trial_first` (missing = on, "0" = off). A failed read counts as on. */
 export async function courseTrialFirstOn(env: Env): Promise<boolean> {
   try {
@@ -220,6 +230,8 @@ export async function courseTrackFor(
   const freeDayOn = !!activeCourseFor(campaignName, now)?.freeDay && (await courseFreeDayOn(env));
   // Trial first only has effect with the free day on: read only then.
   const trialFirstOn = freeDayOn && (await courseTrialFirstOn(env));
+  // The presale switch is read only for a campaign whose course has a presale.
+  const presaleOn = !!activeCourseFor(campaignName, now)?.presale && (await coursePresaleOn(env));
   return courseTrack({
     contact,
     campaignName,
@@ -229,6 +241,7 @@ export async function courseTrackFor(
     paid,
     freeDayOn,
     trialFirstOn,
+    presaleOn,
     ...(opts.freeDayUsed ? { freeDayUsed: true } : {}),
   });
 }

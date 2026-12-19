@@ -119,7 +119,8 @@ export default {
         { label: "6 a 12 años", minMonths: 72, maxMonths: 156 },
         { label: "13 años en adelante", minMonths: 156 },
       ],
-      prices: [7970, 4970, 5470, 3470, 2970, 2250, 1970, 1550, 1150, 950, 800, 650],
+      // The last six are the presale prices (`presale` below: regular − 20%).
+      prices: [7970, 4970, 5470, 3470, 2970, 2250, 1970, 1550, 1150, 950, 800, 650, 6376, 4376, 2376, 1576, 920, 640],
       // Placeholders: {nombre} (" Ana" or ""), {grupo}, {cuando} ("mañana" /
       // "hoy"), {link} (landingUrl + utm_medium=bot). Copy proposed 2026-12-08
       // (docs/curso-invierno-2026.md), pending Evan's OK.
@@ -156,6 +157,30 @@ export default {
         // Day after, page not sent yet: draft pending Evan's OK.
         nextDayTrialFirst:
           "Hola{nombre}, te dejo la página del Curso de Invierno con fotos, videos, fechas y todo lo que incluye: {link} Y si antes quieren conocer la academia, tu peque puede venir un día gratis a una de nuestras clases regulares hasta el sábado 19 de diciembre. Te paso los horarios?",
+        // Presale weekend (`presale` below; draft 2026-12-19, pending Evan's
+        // wording OK). The numbers must match `presale` (unit test).
+        presale:
+          "Hola{nombre}, te escribo porque el Curso de Invierno empieza este lunes 21 de diciembre y quedan 5 lugares. Este fin de semana todavía puedes apartar con precio de preventa, 20% menos que el precio normal: el curso completo queda en $6,376 de 9 am a 2 pm o en $4,376 de 9 am a 12 pm. Si después del primer día tu peque no quiere seguir, te devolvemos el 100% de lo que pagaste. Desde el lunes el precio es el normal. Te aparto su lugar?",
+      },
+      // Last-weekend presale (Evan, 2026-12-19): from `from` on, a course lead
+      // gets NO free class of any kind (regular class, first hour). Through
+      // `until` the offer is the presale price (`pct` off the regular price),
+      // "quedan `seatsLeft` lugares" and the first-day guarantee; from the next
+      // day the regular price. `regular` mirrors the page's config.js `prices`
+      // (first column). `payOnline: false` = the page still charges the regular
+      // price, so a person sends the payment link; set true once the page
+      // charges the presale price. kv switch `course_presale` (missing = on).
+      presale: {
+        from: "2026-12-19",
+        until: "2026-12-20",
+        pct: 20,
+        seatsLeft: 5,
+        regular: {
+          full: { long: 7970, short: 5470 },
+          week: { long: 2970, short: 1970 },
+          day: { long: 1150, short: 800 },
+        },
+        payOnline: false,
       },
       // Free day in REGULAR classes for a hesitant course lead (Evan,
       // 2026-12-08): last day Saturday Dec 19; from Dec 20 until the course

@@ -196,7 +196,7 @@ import {
   withScheduleMarker,
 } from "../services/schedule-image.js";
 import { RESIDENCY_GATE_KEY, dropInPrices } from "../services/residency.js";
-import { COURSE_FOLLOWUPS_KEY, COURSE_FREE_DAY_KEY, COURSE_TRIAL_FIRST_KEY, isCourseLead } from "../services/course.js";
+import { COURSE_FOLLOWUPS_KEY, COURSE_FREE_DAY_KEY, COURSE_PRESALE_KEY, COURSE_TRIAL_FIRST_KEY, isCourseLead } from "../services/course.js";
 import { isEventLead } from "../services/event.js";
 import { detectLanguage } from "../services/lang-detect.js";
 import { setQualification } from "../db/queries.js";
@@ -1125,6 +1125,8 @@ export async function buildBrainContext(
   const courseFreeDay = ((await kvGet(env.DB, COURSE_FREE_DAY_KEY).catch(() => null)) ?? "").trim() !== "0";
   // Trial first for course leads (services/course.ts): missing / unreadable = ON (needs the free day on).
   const courseTrialFirst = ((await kvGet(env.DB, COURSE_TRIAL_FIRST_KEY).catch(() => null)) ?? "").trim() !== "0";
+  // Presale for course leads (services/course.ts): missing / unreadable = ON.
+  const coursePresale = ((await kvGet(env.DB, COURSE_PRESALE_KEY).catch(() => null)) ?? "").trim() !== "0";
   // The course page's paid signal (cron/course-followups.ts): [] when off / none / unreadable.
   const coursePaid = await loadCoursePaid(env, phone, nowSec);
   const windowOpen =
@@ -1217,6 +1219,7 @@ export async function buildBrainContext(
     courseGate,
     courseFreeDay,
     courseTrialFirst,
+    coursePresale,
     ...(coursePaid.length ? { coursePaid } : {}),
   };
 

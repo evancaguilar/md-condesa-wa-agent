@@ -71,6 +71,9 @@ export const COURSE_FREE_DAY_KEY = "course_free_day";
 /** kv kill switch of "trial first" for course leads (missing = on, "0" = off; needs the free day on). */
 export const COURSE_TRIAL_FIRST_KEY = "course_trial_first";
 
+/** kv kill switch of the presale for course leads (missing = on, "0" = off). */
+export const COURSE_PRESALE_KEY = "course_presale";
+
 /** The course follow-up kinds, in send order. */
 export const COURSE_KINDS = ["course_same_day", "course_next_day", "course_early_price", "course_last_call"] as const;
 export type CourseKind = (typeof COURSE_KINDS)[number];
@@ -215,6 +218,47 @@ export function spanishClock(t: string): string {
   return `${h12}:${mm} ${h < 12 ? "am" : "pm"}`;
 }
 
+// ---- the presale (2026-12-19) --------------------------------------------------------
+//
+// Evan, 2026-12-19 (the bot offered a course lead a free regular class on the
+// Monday the course starts): from `presale.from` on, a course lead gets no
+// free class of any kind. Through `presale.until` the offer is the presale
+// price (`pct` off the regular one), "quedan N lugares" and the first-day
+// guarantee; from the next day, the regular price and the same guarantee.
+
+/** `live` = the presale price applies; `over` = it ended (regular price, still no free class). */
+export type CoursePresalePhase = "live" | "over";
+
+/** Pure. The presale phase of a course at `now`; null = no presale in config, or before it starts. */
+export function coursePresalePhase(course: CourseConfig, now: number): CoursePresalePhase | null {
+  const p = course.presale;
+  if (!p || now < cdmxAt(p.from, "00:00")) return null;
+  return now <= endOfCdmxDay(p.until) ? "live" : "over";
+}
+
+/** Pure. A regular price with the presale discount (whole pesos). */
+export function presalePrice(regular: number, pct: number): number {
+  return Math.round((regular * (100 - pct)) / 100);
+}
+
+/** Pure. Every presale price of a course (same order as `regular`: full, week, day × long, short); [] without a presale. */
+export function coursePresalePrices(course: CourseConfig): number[] {
+  const p = course.presale;
+  if (!p) return [];
+  return (["full", "week", "day"] as const).flatMap((k) => [presalePrice(p.regular[k].long, p.pct), presalePrice(p.regular[k].short, p.pct)]);
+}
+
+/** One of OUR messages already told this lead about the presale. */
+export function coursePresaleSaid(recent: readonly CourseMessage[]): boolean {
+  return recent.some((m) => m.direction !== "in" && /\bpreventa\b/i.test(m.body ?? ""));
+}
+
+/** Pure. The presale follow-up text (`copy.presale`), or null without the copy. */
+export function coursePresaleText(course: CourseConfig, name: string): string | null {
+  const tpl = course.copy.presale;
+  return tpl ? fillCourseCopy(tpl, { name, link: courseLink(course) }) : null;
+}
+
 /**
  * Pure. A book_trial for a course-track lead that the free-day rules refuse,
  * as the tool-result reason for the model; null = allowed (or no free day on
@@ -223,6 +267,17 @@ export function spanishClock(t: string): string {
  * offer and a person confirms it.
  */
 export function freeDayBookingError(track: CourseTrack | null, trialDate: string): string | null {
+  if (track?.presale && !track.paid) {
+    const c = track.course;
+    const price =
+      track.presale === "live" && c.presale
+        ? `the presale price (${c.presale.pct}% off, until ${spanishDateLabel(c.presale.until)})`
+        : "the regular price";
+    const guarantee = c.firstDayGuarantee
+      ? " If they want to try before deciding: the first-day guarantee (after the first day of the course, a child who does not want to continue gets 100% back)."
+      : "";
+    return `there are no free classes for ${c.name} leads any more. Do not book any class and do not call book_trial again for this lead. Invite them to reserve the course place at ${price}.${guarantee} If the parent wants the academy's regular classes instead of the course, say a person from the team writes to them («una persona del equipo te escribe» — that phrase hands the chat to the team). End with send_reply.`;
+  }
   if (!track?.freeDay) return null;
   const c = track.course;
   const f = c.freeDay!;
@@ -336,6 +391,8 @@ export interface CourseTrack {
   freeDayUsed?: boolean;
   /** Switch `course_trial_first` on (with the free day on). Mode: courseTrialFirstMode. */
   trialFirst?: boolean;
+  /** The presale started (config + switch `course_presale`): no free-day phase and no trial first on this track. */
+  presale?: CoursePresalePhase;
 }
 
 /**
@@ -375,6 +432,8 @@ export function courseTrack(input: {
   freeDayUsed?: boolean;
   /** kv `course_trial_first` as read by the caller (missing kv = on). Absent here = OFF. Needs freeDayOn. */
   trialFirstOn?: boolean;
+  /** kv `course_presale` as read by the caller (missing kv = on). Absent here = OFF. */
+  presaleOn?: boolean;
 }): CourseTrack | null {
   const courses = input.courses ?? shippedCourses();
   for (const m of input.paid ?? []) {
@@ -389,14 +448,18 @@ export function courseTrack(input: {
   // A free day configured and switched on: a trial ask is answered inside the
   // course track (whatever the phase), so the free-trial drip never takes over.
   const freeDayOn = input.freeDayOn === true && !!course.freeDay;
-  if (courseExit(input.contact, input.recent, course, { keepOnTrialAsk: freeDayOn })) return null;
+  // The presale started: a trial ask is answered inside the course track too
+  // (with the guarantee), and no free-day phase applies.
+  const presale = input.presaleOn === true ? coursePresalePhase(course, input.now) : null;
+  if (courseExit(input.contact, input.recent, course, { keepOnTrialAsk: freeDayOn || !!presale })) return null;
   const track: CourseTrack = { course, ageMonths: courseChildAgeMonths(input.contact, input.recent) };
+  if (presale) track.presale = presale;
   if (freeDayOn) {
     track.freeDayOn = true;
-    const phase = courseFreeDayPhase(course, input.now);
+    const phase = presale ? null : courseFreeDayPhase(course, input.now);
     if (phase) track.freeDay = phase;
     if (input.freeDayUsed) track.freeDayUsed = true;
-    if (input.trialFirstOn === true) track.trialFirst = true;
+    if (input.trialFirstOn === true && !presale) track.trialFirst = true;
   }
   return track;
 }
@@ -419,6 +482,8 @@ export interface CourseTurnInput {
   courseFreeDay?: boolean;
   /** kv `course_trial_first` (ConvoContext.courseTrialFirst): absent = off. */
   courseTrialFirst?: boolean;
+  /** kv `course_presale` (ConvoContext.coursePresale): absent = off. */
+  coursePresale?: boolean;
   /** kv booking_recorded (ConvoContext.recordedBooking): a booking on file. */
   recordedBooking?: unknown;
   /** ConvoContext.offer: stage "attended" = already came to a trial. */
@@ -441,6 +506,7 @@ export function courseTrackOfTurn(ctx: CourseTurnInput): CourseTrack | null {
     freeDayOn: ctx.courseFreeDay === true,
     freeDayUsed: !!ctx.recordedBooking || ctx.offer?.stage?.stage === "attended",
     trialFirstOn: ctx.courseTrialFirst === true,
+    presaleOn: ctx.coursePresale === true,
   });
 }
 
@@ -1011,6 +1077,17 @@ export function courseSendDecision(input: {
   // was sent before (prices, page); day after = the page (+ the free-class
   // clause), or the invitation when the page is already there. Never a second
   // free-day offer from us.
+  // Presale live (2026-12-19): the chat-timed steps carry the presale offer,
+  // once per lead (never after one of our messages already named it).
+  if (track.presale === "live" && (input.kind === "course_same_day" || input.kind === "course_next_day")) {
+    const text = coursePresaleText(track.course, input.name);
+    if (text) {
+      if (tooSoon) return { act: "stop", reason: "too_soon" };
+      if (input.deferred) return { act: "stop", reason: "deferred" };
+      if (coursePresaleSaid(input.recent)) return { act: "stop", reason: "already_said" };
+      return { act: "send", text };
+    }
+  }
   const trialFirst = courseTrialFirstMode(track);
   if (trialFirst && input.kind === "course_same_day") {
     if (tooSoon) return { act: "stop", reason: "too_soon" };
@@ -1388,13 +1465,18 @@ export function courseContextLines(
   now?: number,
 ): string[] {
   if (track.paid) return coursePaidContextLines(track.course, track.paid);
+  if (track.presale === "live" && track.course.presale) return coursePresaleLines(track);
   if (courseTrialFirstMode(track)) return courseTrialFirstLines(track, now);
   const c = track.course;
   const years = Math.round(c.minAgeMonths / 12);
   const lines = [
     "<curso>",
     `Este lead llegó por la campaña del ${c.name}, un curso PAGADO para niños desde ${years} años (los datos están en <campaign_info>). Tu meta es inscribir al niño en el curso.`,
-    ...(track.freeDay ? courseFreeDayLines(track) : ["- NO ofrezcas clase de prueba, día gratis ni clases de adultos. Solo si el papá o la mamá lo pide, contéstale sobre eso."]),
+    ...(track.presale
+      ? coursePresaleOverLines(track)
+      : track.freeDay
+        ? courseFreeDayLines(track)
+        : ["- NO ofrezcas clase de prueba, día gratis ni clases de adultos. Solo si el papá o la mamá lo pide, contéstale sobre eso."]),
     `- Menores de ${years} años no entran al curso: ofrece Baby Fight Club.`,
   ];
   const link = courseLink(c);
@@ -1422,6 +1504,105 @@ export function courseContextLines(
       ? `- Cierre: cuando quiera inscribirse, apartar o pagar, ${page} y dile que ahí puede apartar y pagar en línea; si prefiere, una persona del equipo le ayuda por aquí.`
       : `- Cierre: cuando quiera inscribirse, apartar o pagar, ${page} y dile que una persona del equipo le escribe en unos minutos con el link de pago (esa frase le pasa el chat al equipo; pon escalation_reason "inscripción ${c.name}"). No pidas datos de pago ni prometas un precio distinto al de <campaign_info>.`,
   );
+  lines.push("</curso>");
+  return lines;
+}
+
+/** Pure. The "no free class" rule of the <curso> block once the presale started. */
+function courseNoFreeClassLine(c: CourseConfig, used: boolean): string {
+  const tryIt = c.firstDayGuarantee
+    ? " Si pide probar antes de decidir, o una clase de prueba o gratis, la respuesta es la garantía del primer día (abajo): aparta su lugar y, si después del primer día no quiere seguir, se le devuelve todo."
+    : "";
+  const had = used ? " Este lead ya tiene agendada (o ya tomó) una clase gratis: eso se respeta, pero no le ofrezcas otra." : "";
+  return (
+    `- NO ofrezcas clase de prueba, clase gratis, día gratis ni primera hora gratis, y no llames book_trial: ya no hay para el ${c.name}.${tryIt}${had} ` +
+    "No ofrezcas clases de adultos. Si el papá o la mamá pregunta por las clases regulares de la academia, contéstale con la base de conocimiento; si quiere agendar una, dile que una persona del equipo le escribe (esa frase le pasa el chat al equipo)."
+  );
+}
+
+/**
+ * Pure. The lines that replace the free-day rules after the presale ended
+ * (`over`): no free class, the regular price.
+ */
+export function coursePresaleOverLines(track: CourseTrack): string[] {
+  const c = track.course;
+  const p = c.presale;
+  const lines = [courseNoFreeClassLine(c, !!track.freeDayUsed)];
+  if (p) {
+    lines.push(
+      `- La preventa terminó el ${spanishDateLabel(p.until)}: ahora aplica el precio normal (curso completo ${money(p.regular.full.long)} o ${money(p.regular.full.short)}; una semana ${money(p.regular.week.long)} o ${money(p.regular.week.short)}; un día ${money(p.regular.day.long)} o ${money(p.regular.day.short)}). No ofrezcas el precio de preventa ni el de pronto pago.`,
+    );
+  }
+  return lines;
+}
+
+/**
+ * Pure. The <curso> block while the presale is live (Evan, 2026-12-19): the
+ * goal is to reserve now at the presale price; no free class of any kind; the
+ * first-day guarantee answers "quiero probar"; from the day after `until` the
+ * regular price. Every number comes from config (`presale`).
+ */
+export function coursePresaleLines(track: CourseTrack): string[] {
+  const c = track.course;
+  const p = c.presale!;
+  const years = Math.round(c.minAgeMonths / 12);
+  const until = spanishDateLabel(p.until);
+  const after = spanishDateLabel(cdmxDateStr(endOfCdmxDay(p.until) + 1));
+  const starts = c.startsOn ? ` El curso empieza el ${spanishDateLabel(c.startsOn)}.` : "";
+  const [long, short] = c.sessions?.times.map((t) => `${spanishClock(t.from)} a ${spanishClock(t.until)}`) ?? [];
+  const slots = long && short ? ` El primer precio es de ${long} y el segundo de ${short}.` : "";
+  const pair = (k: "full" | "week" | "day", pre: boolean) =>
+    pre
+      ? `${money(presalePrice(p.regular[k].long, p.pct))} o ${money(presalePrice(p.regular[k].short, p.pct))}`
+      : `${money(p.regular[k].long)} o ${money(p.regular[k].short)}`;
+  const link = courseLink(c);
+  const lines = [
+    "<curso>",
+    `Este lead llegó por la campaña del ${c.name}, un curso PAGADO para niños desde ${years} años (los datos están en <campaign_info>).${starts} Tu meta es que aparte su lugar ya, con el precio de preventa.`,
+    courseNoFreeClassLine(c, !!track.freeDayUsed),
+    `- Preventa, hasta el ${until}: ${p.pct}% menos que el precio normal. Precios de preventa: curso completo ${pair("full", true)}; una semana ${pair("week", true)}; un día ${pair("day", true)}. Precio normal: curso completo ${pair("full", false)}; una semana ${pair("week", false)}; un día ${pair("day", false)}.${slots} Usa solo estos precios: el pronto pago de <campaign_info> ya terminó, no lo ofrezcas ni des sus precios.`,
+    `- Desde el ${after} se paga el precio normal, sin descuento. Si paga ese día, es precio normal.`,
+  ];
+  if (p.seatsLeft) {
+    lines.push(`- Quedan ${p.seatsLeft} lugares: dilo una sola vez, junto con el precio. No digas otro número.`);
+  }
+  lines.push(
+    "- Si no sabes la edad del niño o la niña, pregúntala.",
+    `- Ya con la edad, en la MISMA respuesta: a qué grupo entra, el precio de preventa (empieza por el curso completo y agrega una línea con las opciones más económicas)${p.seatsLeft ? ", cuántos lugares quedan" : ""}${c.firstDayGuarantee ? ", la garantía del primer día" : ""} y pregunta si le apartas su lugar. No preguntes "¿te paso los precios?".`,
+    `- Menores de ${years} años no entran al curso: ofrece Baby Fight Club.`,
+  );
+  if (c.siblingPct) {
+    const keep = 100 - c.siblingPct;
+    lines.push(
+      `- Hermanos: si inscribe a 2 o más hijos de la misma familia, cada uno tiene ${c.siblingPct}% de descuento, además de la preventa. Si menciona 2 o más hijos, díselo aunque no lo pregunte. Haz la cuenta solo si te la pide: precio por niño × ${keep} / 100, por cada niño.`,
+    );
+  }
+  if (c.msiMonths) {
+    lines.push(
+      `- Hay ${c.msiMonths} meses sin intereses con tarjeta de crédito para las primeras familias y son limitados. Nunca digas cuántos quedan.`,
+    );
+  }
+  if (c.firstDayGuarantee) {
+    lines.push(
+      "- Garantía del primer día: si después del primer día del curso su hijo o hija no quiere continuar, le devolvemos el 100% de lo que pagó. Por eso puede apartar ya con precio de preventa, sin riesgo. " +
+        "No la amplíes: aplica solo después del primer día del curso; fuera de eso no hay reembolsos ni reposición de días que el niño falte.",
+    );
+  }
+  if (p.payOnline && c.payOnline && link) {
+    lines.push(
+      `- Página del curso (fotos, videos, fechas, lo que incluye y los precios): ${link} — mándala tal cual, completa, cuando des precios por primera vez, cuando pida fotos, videos o más información, y cuando quiera apartar. No la repitas en cada mensaje.`,
+      "- Cierre: cuando quiera inscribirse, apartar o pagar, mándale la página y dile que ahí puede apartar y pagar en línea con el precio de preventa; si prefiere, una persona del equipo le ayuda por aquí.",
+    );
+  } else {
+    if (link) {
+      lines.push(
+        `- Página del curso (fotos, videos, fechas y lo que incluye): ${link} — mándala tal cual, completa, solo si pide fotos, videos o más información. La página muestra el precio normal: si la mandas, dile que el precio de preventa se lo aplica el equipo en la liga de pago. No la mandes para pagar.`,
+      );
+    }
+    lines.push(
+      `- Cierre: cuando quiera inscribirse, apartar o pagar, confírmale la opción y el precio de preventa y dile que una persona del equipo le escribe en unos minutos con la liga de pago (esa frase le pasa el chat al equipo; pon escalation_reason "preventa ${c.name}"). No pidas datos de pago ni prometas un precio distinto a los de este bloque.`,
+    );
+  }
   lines.push("</curso>");
   return lines;
 }
