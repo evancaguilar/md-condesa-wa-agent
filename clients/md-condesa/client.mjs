@@ -167,9 +167,9 @@ export default {
       // `until` the offer is the presale price (`pct` off the regular price),
       // "quedan `seatsLeft` lugares" and the first-day guarantee; from the next
       // day the regular price. `regular` mirrors the page's config.js `prices`
-      // (first column). `payOnline: false` = the page still charges the regular
-      // price, so a person sends the payment link; set true once the page
-      // charges the presale price. kv switch `course_presale` (missing = on).
+      // (first column). `payOnline: true` = the page charges the presale price
+      // itself (md-condesa-site 7e7cd36, live 2026-12-19); false = a person
+      // sends the payment link. kv switch `course_presale` (missing = on).
       presale: {
         from: "2026-12-19",
         until: "2026-12-20",
@@ -180,7 +180,7 @@ export default {
           week: { long: 2970, short: 1970 },
           day: { long: 1150, short: 800 },
         },
-        payOnline: false,
+        payOnline: true,
       },
       // Free day in REGULAR classes for a hesitant course lead (Evan,
       // 2026-12-08): last day Saturday Dec 19; from Dec 20 until the course

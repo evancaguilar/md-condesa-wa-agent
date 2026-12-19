@@ -312,7 +312,7 @@ Muy pronto te mandamos más información por aquí. Si tienes cualquier duda, es
 Template body: docs/templates.md §21 (NOT submitted yet; one fixed wording, "tu peque").
 
 
-## 9. Presale weekend, no free class (Evan, 2026-12-19; branch `claude/loving-rubin-7eaoc4`, NOT merged)
+## 9. Presale weekend, no free class (Evan, 2026-12-19; live)
 
 Evan: the bot must not offer course leads a trial class for Monday. This weekend: 5 places left, presale price = 20% off the regular price. If on Monday they do not love it, a refund (the first-day guarantee). Paying on Monday = the regular price.
 
@@ -325,7 +325,7 @@ Config `client.mjs → courses[0].presale`; kill switch kv `course_presale` (mis
 
 - "Quedan 5 lugares" is said once, with the price (`presale.seatsLeft`; it does not count down: edit the number and build).
 - A parent who wants to try first gets the first-day guarantee, never a class.
-- Close: a person sends the payment link at the presale price (`presale.payOnline: false`). The page (`md-condesa-site/curso-de-invierno/config.js`) still charges the regular price and shows `seatsLeft: 10`; when it charges the presale price, set `payOnline: true` and the page is the close again.
+- Close: the page (`presale.payOnline: true`); it charges the presale price until Sun Dec 20 23:59:59 CDMX and shows 5 places (`md-condesa-site/curso-de-invierno/config.js`: `prices` second column, `prontoPagoEnds`, `seatsLeft`). With `payOnline: false` a person sends the payment link instead.
 - Follow-up `copy.presale` (draft, pending Evan's wording OK), sent once by `course_same_day` or `course_next_day`:
 
 > Hola{nombre}, te escribo porque el Curso de Invierno empieza este lunes 21 de diciembre y quedan 5 lugares. Este fin de semana todavía puedes apartar con precio de preventa, 20% menos que el precio normal: el curso completo queda en $6,376 de 9 am a 2 pm o en $4,376 de 9 am a 12 pm. Si después del primer día tu peque no quiere seguir, te devolvemos el 100% de lo que pagaste. Desde el lunes el precio es el normal. Te aparto su lugar?

@@ -102,8 +102,10 @@ test("track: the presale replaces the free day and trial first; switch off or be
   assert.equal(asked?.presale, "live");
 });
 
-test("<curso> live: no free class, presale and regular prices, 5 places, the guarantee, a person sends the link", () => {
-  const block = courseContextLines(trackAt(at(19, 12))!, at(19, 12)).join("\n");
+test("<curso> live: no free class, presale and regular prices, 5 places, the guarantee; the page or a person closes", () => {
+  // The page not charging the presale price: a person sends the payment link.
+  const byHand = { ...COURSE, presale: { ...COURSE.presale!, payOnline: false } };
+  const block = courseContextLines({ ...trackAt(at(19, 12))!, course: byHand }, at(19, 12)).join("\n");
   assert.match(block, /^<curso>/);
   assert.match(block, /NO ofrezcas clase de prueba, clase gratis, día gratis ni primera hora gratis, y no llames book_trial/);
   assert.match(block, /Preventa, hasta el domingo 20 de diciembre: 20% menos que el precio normal/);
@@ -122,9 +124,10 @@ test("<curso> live: no free class, presale and regular prices, 5 places, the gua
     assert.ok(!early.includes(n), `${n} is an early price`);
   }
   assert.doesNotMatch(block, /a más tardar el sábado 19|Agéndala con book_trial|primera hora del curso es gratis/);
-  // The page charges the presale price itself: the page is the close.
-  const online = { ...COURSE, presale: { ...COURSE.presale!, payOnline: true } };
-  const paidOnline = courseContextLines({ ...trackAt(at(19, 12))!, course: online }, at(19, 12)).join("\n");
+  // As shipped: the page charges the presale price itself, so the page is the close.
+  assert.equal(COURSE.presale!.payOnline, true);
+  const paidOnline = courseContextLines(trackAt(at(19, 12))!, at(19, 12)).join("\n");
+  assert.match(paidOnline, /mdcondesa\.com\/curso-de-invierno\//);
   assert.match(paidOnline, /ahí puede apartar y pagar en línea con el precio de preventa/);
   assert.doesNotMatch(paidOnline, /liga de pago/);
 });
