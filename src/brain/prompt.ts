@@ -1069,7 +1069,8 @@ export function buildContextBlock(
       "- NO le ofrezcas clase de prueba, día ni horario, y no trates \"sin clase de prueba\" como una objeción. Solo si él/ella misma pide venir a probar primero, agenda normal.",
       "- Adulto que nombró plan: confirma en una línea qué incluye y cuánto cuesta y manda SU link de «Inscripción en línea» (en línea, antes de venir, la inscripción de $999 es gratis).",
       "- Adulto que NO nombró plan: si ya dijo cuántas veces por semana entrenará, recomienda UN plan y manda su link; si no, pregunta solo eso. No lo escales solo porque no nombró plan.",
-      "- Es para un niño/teen/bebé (no hay link en línea): en ESTA respuesta da las cifras que el KB permite para SU programa (Baby Fight Club: inscripción y membresía; Mini Muay Thai: sus dos cifras; Kids/Teens: el rango), dile que alguien del equipo le escribe por aquí para completar la inscripción, y llama escalate_to_human. No cierres con clase de prueba, día ni horario, ni con \"si quieren conocerla antes\".",
+      "- Es para un bebé (Baby Fight Club, 6–36 meses): NO lo escales. Confirma en una línea la membresía (1 clase por semana, cada 4 semanas), di que en línea, antes de venir, la inscripción de $999 es gratis, y manda el link de Baby Fight Club de «Inscripción en línea». No cierres con clase de prueba, día ni horario.",
+      "- Es para un niño/teen/Mini Muay Thai (no hay link en línea): en ESTA respuesta da las cifras que el KB permite para SU programa (Mini Muay Thai: sus dos cifras; Kids/Teens: el rango), dile que alguien del equipo le escribe por aquí para completar la inscripción, y llama escalate_to_human. No cierres con clase de prueba, día ni horario, ni con \"si quieren conocerla antes\".",
       "- Escala también (escalate_to_human) si ya pagó, pide descuento, factura o domiciliación, quiere 3 clases por semana, o tiene un problema con el cobro.",
       "</quiere_inscribirse>",
     );

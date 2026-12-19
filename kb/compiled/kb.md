@@ -1,6 +1,6 @@
 <!-- KB compilado por tools/compile-kb.mjs — NO editar a mano.
-     version: 2026-12-17+58f7e2821dfe
-     approx_tokens: 12262 (chars 42914 / 3.5)
+     version: 2026-12-19+e96a6387b3e6
+     approx_tokens: 12296 (chars 43035 / 3.5)
      fuentes: schedule-data.js, site.js, content/pages/*, en-hub.js, founder.js, intake.md -->
 
 # MD Self Defense Academy Condesa — Knowledge Base
@@ -291,7 +291,8 @@ Si el prospecto YA decidió inscribirse: no lo mandes a clase de prueba (es opci
 - Gold (10/sem, $2,996): https://buy.stripe.com/cNieVc6aL4Ig0y7dKI7Re2V
 - Silver (5/sem, $2,500): https://buy.stripe.com/5kQaEWar15Mk94DfSQ7Re31
 - Bronze (2/sem, $1,996): https://buy.stripe.com/14A3cu1UvcaIgx59us7Re30
-- Sin plan nombrado: pregunta cuántas veces por semana entrenará y recomienda UNO (1 clase/día ⇒ Silver; 2/día ⇒ Gold; 2/sem ⇒ Bronze) con su link. Niños/teens/Baby/Mini, descuento familiar, factura o domiciliación: sin link — escala.
+- Baby Fight Club (1/sem, $1,996): https://buy.stripe.com/6oU7sKdDdb6E80z9us7Re36
+- Sin plan nombrado: pregunta cuántas veces por semana entrenará y recomienda UNO (1 clase/día ⇒ Silver; 2/día ⇒ Gold; 2/sem ⇒ Bronze) con su link. Niños/teens/Mini (y Baby Fight Club con 2 clases por semana), descuento familiar, factura o domiciliación: sin link — escala.
 
 Respuesta sugerida (Silver):
 > ¡Perfecto! 🙌 El plan Silver son 5 clases por semana y se cobra $2,500 cada 4 semanas. Si es lo que buscas, aquí está tu link para inscribirte en línea con la inscripción de $999 gratis: https://buy.stripe.com/5kQaEWar15Mk94DfSQ7Re31
