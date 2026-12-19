@@ -346,7 +346,7 @@ export function freeDayBookingError(track: CourseTrack | null, trialDate: string
           : `if they enrol it is the regular price (the presale ended)${c.firstDayGuarantee ? ", and that with the first-day guarantee (after the first day of the course, a child who does not want to continue gets 100% back) they can enrol now without risk" : ""}`;
       return (
         `nothing is booked with book_trial for ${c.name} leads: there are no free classes in the regular schedule for them. Do not book any class and do not call book_trial again for this lead. ` +
-        `If the parent asked to try first, or for a free or trial class or day: tell them the child can come on ${spanishDateLabel(day.date)} at ${spanishClock(day.from)} for a free trial day of the course ONLY if a place is still left («solo si todavía queda lugar»), and that a person from the team writes to them to confirm whether there is space («una persona del equipo te escribe para confirmar» — that phrase hands the chat to the team); set escalation_reason "${coursePresaleFreeTrialReason(c, day)}". ` +
+        `If the parent asked to try first, or for a free or trial class or day: tell them the child can come on ${spanishDateLabel(day.date)} at ${spanishClock(day.from)} to try the opening hour of the course for free («la primera hora del curso») ONLY if a place is still left («solo si todavía queda lugar»); only that opening hour is free, not the whole day (staying the full day means enrolling), and that a person from the team writes to them to confirm whether there is space («una persona del equipo te escribe para confirmar» — that phrase hands the chat to the team); set escalation_reason "${coursePresaleFreeTrialReason(c, day)}". ` +
         `Do not promise the place: never say that there is or is not a place, and never say «te esperamos» or that it is reserved, booked or confirmed. Say clearly that ${after}. ` +
         "If the parent wants the academy's regular classes instead of the course, say a person from the team writes to them («una persona del equipo te escribe» — that phrase hands the chat to the team). End with send_reply."
       );
@@ -1666,7 +1666,7 @@ function courseNoFreeClassLine(c: CourseConfig, used: boolean, freeTrialDay?: { 
     // The one exception (config presale.freeTrialDay): its rules are the next line of the block.
     return (
       `- NO ofrezcas clase de prueba, clase gratis, día gratis ni primera hora gratis, y no llames book_trial: para el ${c.name} ya no hay clases gratis en el horario regular. ` +
-      `La única excepción es el día de prueba del ${spanishDateLabel(freeTrialDay.date)} (abajo), y solo si el papá o la mamá lo pide: tú no lo ofrezcas.${had} ${regular}`
+      `La única excepción es la primera hora gratis del ${spanishDateLabel(freeTrialDay.date)} (abajo), y solo si el papá o la mamá lo pide: tú no lo ofrezcas.${had} ${regular}`
     );
   }
   const tryIt = c.firstDayGuarantee
@@ -1696,8 +1696,8 @@ export function coursePresaleFreeTrialLine(track: CourseTrack): string | null {
       : `En esa MISMA respuesta dile claro que si se inscribe es al precio normal (la preventa ya terminó)${c.firstDayGuarantee ? " y que con la garantía del primer día puede inscribirse ya sin riesgo" : ""}.`;
   const used = track.freeDayUsed ? " Aplica aunque ya tenga agendada o haya tomado una clase gratis." : "";
   return (
-    `- Día de prueba gratis el ${label}, SOLO si lo pide: si el papá o la mamá pide probar antes de decidir, pide una clase o un día de prueba o gratis, o escribe o toca «Día gratis el ${spanishWeekday(day.date)}», contéstale que su hijo o hija puede venir el ${label} a las ${spanishClock(day.from)} a un día de prueba gratis del curso, solo si todavía queda lugar, y que una persona del equipo le escribe para confirmar si hay espacio (esa frase le pasa el chat al equipo; pon escalation_reason "${coursePresaleFreeTrialReason(c, day)}"). ` +
-    `No llames book_trial. No le asegures el lugar: no digas que sí hay ni que ya no hay lugar, ni «te esperamos», ni que quedó apartado, agendado o confirmado. ${after}${used}`
+    `- Primera hora gratis el ${label}, SOLO si lo pide: si el papá o la mamá pide probar antes de decidir, pide una clase o un día de prueba o gratis, o escribe o toca «Día gratis el ${spanishWeekday(day.date)}», contéstale que su hijo o hija puede venir el ${label} a las ${spanishClock(day.from)} a probar gratis la primera hora del curso, solo si todavía queda lugar, y que una persona del equipo le escribe para confirmar si hay espacio (esa frase le pasa el chat al equipo; pon escalation_reason "${coursePresaleFreeTrialReason(c, day)}"). ` +
+    `Dile claro que lo gratis es SOLO esa primera hora, no el día completo: para quedarse el día completo tiene que inscribirse${c.firstDayGuarantee ? " (con la garantía del primer día: si después de ese día no quiere seguir, se le devuelve el 100%)" : ""}. No llames book_trial. No le asegures el lugar: no digas que sí hay ni que ya no hay lugar, ni «te esperamos», ni que quedó apartado, agendado o confirmado. ${after}${used}`
   );
 }
 

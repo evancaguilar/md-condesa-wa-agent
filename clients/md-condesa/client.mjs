@@ -178,6 +178,7 @@ export default {
       // that Monday at 9:00 for a free trial day of the course, only if a
       // place is left (a person confirms; nothing is booked); enrolling after
       // it is the regular price. The bot never offers it on its own.
+      // Only the first hour of that Monday is free, not the whole day (Evan, same day 17:00).
       presale: {
         from: "2026-12-19",
         until: "2026-12-20",

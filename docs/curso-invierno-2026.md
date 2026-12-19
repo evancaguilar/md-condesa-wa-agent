@@ -336,7 +336,7 @@ Staff rule 4 of §6 («la primera hora del lunes 21 es gratis») no longer appli
 
 Why: the afternoon blast to course leads gives two ways in — reserve this weekend with the presale price, or come on Monday Dec 21 for a free trial day of the course if a place is left (enrolling after it = the regular price) — and carries the quick reply «Día gratis el lunes». The presale rule above would have answered that button with "no free classes".
 
-Config `courses[0].presale.freeTrialDay: { date: "2026-12-21", from: "09:00" }`. It applies while the presale applies (phase live or over), the family has not paid, and it is before that date and hour (CDMX). Remove the key (+ `npm run build`) to retire it. **No switch of its own**: `course_presale` = "0" turns the presale off and this exception with it (§6 applies again, with its own free first hour).
+Config `courses[0].presale.freeTrialDay: { date: "2026-12-21", from: "09:00" }`. It applies while the presale applies (phase live or over), the family has not paid, and it is before that date and hour (CDMX). Remove the key (+ `npm run build`) to retire it. **No switch of its own**: `course_presale` = "0" turns the presale off and this exception with it (§6 applies again, with its own free first hour). **Corrected 2026-12-19 17:00 (Evan): only the FIRST HOUR of the course on Monday (from 9:00) is free, not the whole day; staying the full day means enrolling (first-day guarantee applies).**
 
 | When (CDMX) | The parent asks to try first / for a free class / «Día gratis el lunes» |
 |---|---|

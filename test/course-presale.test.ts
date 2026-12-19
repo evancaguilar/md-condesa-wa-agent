@@ -297,17 +297,17 @@ test("<curso> live with the free trial day: the presale still leads; the free Mo
   assert.match(block, /Preventa, hasta el domingo 20 de diciembre: 20% menos que el precio normal/);
   // Still no free class on the bot's initiative and no book_trial.
   assert.match(block, /NO ofrezcas clase de prueba, clase gratis, día gratis ni primera hora gratis, y no llames book_trial: para el Curso de Invierno ya no hay clases gratis en el horario regular\./);
-  assert.match(block, /La única excepción es el día de prueba del lunes 21 de diciembre \(abajo\), y solo si el papá o la mamá lo pide: tú no lo ofrezcas\./);
+  assert.match(block, /La única excepción es la primera hora gratis del lunes 21 de diciembre \(abajo\), y solo si el papá o la mamá lo pide: tú no lo ofrezcas\./);
   assert.doesNotMatch(block, LEGACY_NO_FREE);
   // The exception: one line, right after the "no free class" rule and before the presale prices.
-  const i = lines.findIndex((l) => l.startsWith("- Día de prueba gratis el lunes 21 de diciembre, SOLO si lo pide:"));
+  const i = lines.findIndex((l) => l.startsWith("- Primera hora gratis el lunes 21 de diciembre, SOLO si lo pide:"));
   assert.equal(i, 3);
   assert.match(lines[2]!, /^- NO ofrezcas clase de prueba/);
   assert.match(lines[4]!, /^- Preventa, hasta el/);
   const line = lines[i]!;
   assert.equal(line, coursePresaleFreeTrialLine(trackAt(at(19, 15))!));
   assert.match(line, /pide probar antes de decidir, pide una clase o un día de prueba o gratis, o escribe o toca «Día gratis el lunes»/);
-  assert.match(line, /puede venir el lunes 21 de diciembre a las 9:00 am a un día de prueba gratis del curso, solo si todavía queda lugar/);
+  assert.match(line, /puede venir el lunes 21 de diciembre a las 9:00 am a probar gratis la primera hora del curso, solo si todavía queda lugar/);
   assert.match(line, /una persona del equipo le escribe para confirmar si hay espacio \(esa frase le pasa el chat al equipo; pon escalation_reason "día gratis lunes Curso de Invierno"\)/);
   assert.match(line, /No llames book_trial\. No le asegures el lugar/);
   assert.match(line, /si se inscribe después de ese día paga el precio normal, sin el descuento de preventa, y que por eso lo más seguro es apartar ya con el precio de preventa y la garantía del primer día\./);
@@ -321,7 +321,7 @@ test("<curso> live with the free trial day: the presale still leads; the free Mo
   // Through the brain context (the switch on).
   const ctx = { contact: contact() as Contact, campaign: { name: CAMPAIGN } as never, history: KIDS as never, nowCdmx: "2026-12-19T15:00", courseGate: true, coursePaid: [], courseFreeDay: true, courseTrialFirst: true };
   assert.ok(courseLines({ ...ctx, coursePresale: true }).includes(line));
-  assert.doesNotMatch(courseLines(ctx).join("\n"), /Día de prueba gratis el lunes/);
+  assert.doesNotMatch(courseLines(ctx).join("\n"), /Primera hora gratis el lunes/);
 });
 
 test("<curso> over, Monday before 9:00: the free trial day on the ask, at the regular price; no presale price", () => {
@@ -329,7 +329,7 @@ test("<curso> over, Monday before 9:00: the free trial day on the ask, at the re
   const lines = block.split("\n");
   assert.match(lines[2]!, /^- NO ofrezcas clase de prueba, clase gratis, día gratis ni primera hora gratis, y no llames book_trial: para el Curso de Invierno ya no hay clases gratis en el horario regular\./);
   const line = lines[3]!;
-  assert.match(line, /^- Día de prueba gratis el lunes 21 de diciembre, SOLO si lo pide:/);
+  assert.match(line, /^- Primera hora gratis el lunes 21 de diciembre, SOLO si lo pide:/);
   assert.match(line, /solo si todavía queda lugar, y que una persona del equipo le escribe para confirmar si hay espacio/);
   assert.match(line, /escalation_reason "día gratis lunes Curso de Invierno"/);
   assert.match(line, /No llames book_trial\./);
@@ -364,7 +364,7 @@ test("<curso> after Monday 9:00, and without the key: exactly the block of befor
 test("book_trial with the free trial day: still refused; the model is told the free Monday, the hand-off and the price after", () => {
   const live = freeDayBookingError(trackAt(at(19, 15)), "2026-12-21")!;
   assert.match(live, /^nothing is booked with book_trial for Curso de Invierno leads: there are no free classes in the regular schedule for them\. Do not book any class and do not call book_trial again for this lead\./);
-  assert.match(live, /If the parent asked to try first, or for a free or trial class or day: tell them the child can come on lunes 21 de diciembre at 9:00 am for a free trial day of the course ONLY if a place is still left \(«solo si todavía queda lugar»\)/);
+  assert.match(live, /If the parent asked to try first, or for a free or trial class or day: tell them the child can come on lunes 21 de diciembre at 9:00 am to try the opening hour of the course for free \(«la primera hora del curso»\) ONLY if a place is still left \(«solo si todavía queda lugar»\)/);
   assert.match(live, /«una persona del equipo te escribe para confirmar» — that phrase hands the chat to the team\); set escalation_reason "día gratis lunes Curso de Invierno"/);
   assert.match(live, /Do not promise the place/);
   assert.match(live, /if they enrol after that day it is the regular price, without the presale discount, so reserving now at the presale price \(20% off, until domingo 20 de diciembre\) with the first-day guarantee .* is the safer option/);
@@ -374,7 +374,7 @@ test("book_trial with the free trial day: still refused; the model is told the f
   assert.equal(freeDayBookingError(trackAt(at(19, 15)), "2026-12-19"), live);
   // Monday before 9:00 (presale over): the same offer, the regular price.
   const over = freeDayBookingError(trackAt(at(21, 8)), "2026-12-21")!;
-  assert.match(over, /can come on lunes 21 de diciembre at 9:00 am for a free trial day of the course ONLY if a place is still left/);
+  assert.match(over, /can come on lunes 21 de diciembre at 9:00 am to try the opening hour of the course for free \(«la primera hora del curso»\) ONLY if a place is still left/);
   assert.match(over, /if they enrol it is the regular price \(the presale ended\), and that with the first-day guarantee .* they can enrol now without risk/);
   assert.doesNotMatch(over, /presale price|safer option|first hour/);
   // From Monday 9:00, and without the key: the text of before.
@@ -398,7 +398,7 @@ test("book_trial with the free trial day: still refused; the model is told the f
 
 const PHONE = "5215500000002";
 const FREE_MONDAY_REPLY =
-  "Claro que sí 🙌 Tu peque puede venir el lunes 21 de diciembre a las 9:00 am a un día de prueba gratis del curso, solo si todavía queda lugar. Una persona del equipo te escribe para confirmar si hay espacio. " +
+  "Claro que sí 🙌 Tu peque puede venir el lunes 21 de diciembre a las 9:00 am a probar gratis la primera hora del curso, solo si todavía queda lugar. Una persona del equipo te escribe para confirmar si hay espacio. " +
   "Ojo: si se inscribe después de ese día paga el precio normal, sin el descuento de preventa. Por eso lo más seguro es apartar ya con el precio de preventa y la garantía del primer día: si después del primer día no quiere seguir, te devolvemos el 100%.";
 
 function turnCtx(nowCdmx: string, over: Partial<ConvoContext> = {}): ConvoContext {
