@@ -869,6 +869,12 @@ export async function kvIncrementIfBelow(
   return (res.meta.changes ?? 0) > 0;
 }
 
+/** Atomic: adds `n` to a kv counter (missing / garbage rows start at 0). */
+export async function kvAdd(db: D1Database, key: string, n: number): Promise<void> {
+  await db.prepare(`INSERT OR IGNORE INTO kv(key, value) VALUES(?1, '0')`).bind(key).run();
+  await db.prepare(`UPDATE kv SET value = CAST(value AS INTEGER) + CAST(?2 AS INTEGER) WHERE key = ?1`).bind(key, n).run();
+}
+
 /** Gives a kvIncrementIfBelow claim back (never below zero). */
 export async function kvDecrement(db: D1Database, key: string): Promise<void> {
   await db

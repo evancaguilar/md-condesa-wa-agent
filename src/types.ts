@@ -531,6 +531,9 @@ export interface ConvoContext {
    *  `course_presale`; missing kv = ON, set by inbound.ts buildBrainContext).
    *  ABSENT here = OFF. */
   coursePresale?: boolean;
+  /** Children paid on the course page since the presale started (kv
+   *  `course_presale_sold:<key>`, services/course.ts presaleSeatsLeft). Absent = 0. */
+  coursePresaleSold?: number;
 }
 
 /** See ConvoContext.replySwitches. */

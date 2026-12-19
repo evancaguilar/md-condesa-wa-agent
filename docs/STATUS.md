@@ -12,9 +12,10 @@ Why: on Sat Dec 19 the bot offered a course parent a free regular class on Monda
 - Close: the page (`presale.payOnline: true`). md-condesa-site 7e7cd36 (live 2026-12-19) charges the presale price through Sun Dec 20 23:59:59 CDMX and shows 5 places; it reuses the early-price mechanism (`prices` second column + `prontoPagoEnds`). With `payOnline: false` a person sends the payment link (`escalation_reason "preventa Curso de Invierno"`).
 - Follow-ups: `course_same_day` / `course_next_day` send `copy.presale` once per lead (stop `already_said` when one of our messages already names the presale). No template change.
 - Switch `course_presale` (kv, missing = ON, "0" = off: the free-day / trial-first behavior again).
-- Tests: `test/course-presale.test.ts` (8), 2651 green. Eval case `course-presale-no-trial-class` validated only: **`npm run evals` was NOT run** (no API key in the session).
+- Tests: `test/course-presale.test.ts` (9) + one DB case in `test/course-paid-confirm.test.ts`, 2653 green. Eval case `course-presale-no-trial-class` validated only: **`npm run evals` was NOT run** (no API key in the session).
 - Workers Builds deployed the commit from the branch push, before the push to main (`/health` rev matched it): a pushed branch is NOT a safe parking place for this worker.
-- Pending Evan: confirm the unrounded prices, siblings' 10% on top of the presale, and the follow-up wording. `seatsLeft` (bot and page) does not count down.
+- Evan confirmed 2026-12-19: unrounded prices, siblings' 10% on top of the presale, the follow-up wording.
+- **Places count down** (Evan, 2026-12-19): each paid signal that arrives while the presale is live adds its children to kv `course_presale_sold:invierno-2026` (never a PRUEBA payment, once per payment id). The bot says `seatsLeft` minus that count (`presaleSeatsLeft`); at zero it names no number and never says the course is full. Public `GET /api/course/sold?course=<key>` → `{ok, sold}` (a count only); the page reads it through its own `/api/invierno/lugares` and shows the same number, hiding the line at zero. The checkout itself is not limited by the count. To correct the count by hand: set that kv row in the D1 console.
 
 ### 2026-12-17: the entrance video goes out on its own, once per lead — pushed to main 2026-12-17 (Evan's OK)
 

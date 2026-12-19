@@ -44,6 +44,9 @@ import { INDEX_SQL } from "../src/db/indexes.js";
 import { WindowClosedError } from "../src/services/wa.js";
 import { cdmxToEpoch } from "../src/cron/time.js";
 import type { Env } from "../src/types.js";
+import { coursePresaleSoldKey } from "../src/services/course.js";
+import { coursePresaleSold } from "../src/cron/course-followups.js";
+import { handleCourseSold } from "../src/routes/course-paid.js";
 import type { TemplateCatalog } from "../src/services/blast-templates.js";
 
 const PHONE = "5215500000001";
@@ -436,4 +439,32 @@ test("send: Meta refused it (definite) ⇒ throws for a retry, claim released; a
   assert.ok(s.kv(coursePaidConfirmSentKey("pay-001")), "never a second copy");
   assert.equal(notes.length, 1);
   assert.match(notes[0]!, /pudo no salir/);
+});
+
+// ---- presale places (2026-12-19): a payment during the presale counts its children --------------
+
+test("presale count: a payment while the presale is live adds its children once; before, after and PRUEBA add nothing", async () => {
+  const s = setup();
+  const key = coursePresaleSoldKey(COURSE.key);
+  // Before the presale (Dec 15): nothing.
+  await recordCoursePaid(s.env, input({ paymentId: "pay-a" }), s.deps, at(15, 12));
+  assert.equal(s.kv(key), null);
+  // Saturday Dec 19: two children, then the same payment again (duplicate), then one child.
+  await recordCoursePaid(s.env, input({ paymentId: "pay-b", children: 2 }), s.deps, at(19, 12));
+  assert.equal(s.kv(key), "2");
+  assert.deepEqual(await recordCoursePaid(s.env, input({ paymentId: "pay-b", children: 2 }), s.deps, at(19, 12, 1)), { duplicate: true });
+  assert.equal(s.kv(key), "2");
+  await recordCoursePaid(s.env, input({ paymentId: "pay-c" }), s.deps, at(20, 23));
+  assert.equal(s.kv(key), "3");
+  assert.equal(await coursePresaleSold(s.env, COURSE.key), 3);
+  // A test payment and a Monday payment: not counted.
+  await recordCoursePaid(s.env, input({ paymentId: "pay-d", option: "PRUEBA — Curso completo" }), s.deps, at(20, 12));
+  await recordCoursePaid(s.env, input({ paymentId: "pay-e" }), s.deps, at(21, 9));
+  assert.equal(s.kv(key), "3");
+  // The public route: a count, 404 for a course it does not know, GET only.
+  const sold = async (k: string) => (k === COURSE.key ? coursePresaleSold(s.env, k) : null);
+  const ok = await handleCourseSold("GET", COURSE.key, sold);
+  assert.deepEqual(await ok.json(), { ok: true, sold: 3 });
+  assert.equal((await handleCourseSold("GET", "otro", sold)).status, 404);
+  assert.equal((await handleCourseSold("POST", COURSE.key, sold)).status, 405);
 });

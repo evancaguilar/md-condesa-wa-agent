@@ -776,6 +776,7 @@ export interface CourseConfig {
     from: string;
     until: string;
     pct: number;
+    /** Places left when the presale started; the bot subtracts the children paid since (kv `course_presale_sold:<key>`). */
     seatsLeft?: number;
     /** Regular prices (MXN): `long` = the longer daily session, `short` = the shorter one. */
     regular: Record<"full" | "week" | "day", { long: number; short: number }>;

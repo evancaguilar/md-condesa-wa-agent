@@ -32,6 +32,27 @@ import { markInterestPaid } from "../services/lead-interest-db.js";
 
 export const COURSE_PAID_PATH = "/api/course/paid";
 export const COURSE_PAID_MAX_BODY = 8 * 1024;
+/** GET, public: how many children paid since the course's presale started, so the page can count its places down. */
+export const COURSE_SOLD_PATH = "/api/course/sold";
+
+/**
+ * GET /api/course/sold?course=<key> → {ok:true, sold:N}. Public and read-only
+ * (the page shows "N lugares disponibles" = its own number minus `sold`); a
+ * count only, never a name or a phone. Unknown course ⇒ 404; a failed read ⇒ sold 0.
+ */
+export async function handleCourseSold(
+  method: string,
+  courseKey: string | null,
+  sold: (courseKey: string) => Promise<number | null>,
+): Promise<Response> {
+  if (method !== "GET") return json({ ok: false, error: "method_not_allowed" }, 405);
+  const key = courseKey ?? "";
+  const n = /^[a-z0-9-]{1,40}$/.test(key) ? await sold(key).catch(() => 0) : null;
+  if (n === null) return json({ ok: false, error: "courseKey" }, 404);
+  return new Response(JSON.stringify({ ok: true, sold: n }), {
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60" },
+  });
+}
 
 export interface CoursePaidRouteDeps {
   /** env.COURSE_PAID_SECRET. */

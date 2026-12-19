@@ -20,6 +20,8 @@ import {
   coursePresalePhase,
   coursePresalePrices,
   coursePresaleText,
+  presaleSeatsLeft,
+  seatsPhrase,
   courseSendDecision,
   courseTrack,
   courseTrialFirstMode,
@@ -112,7 +114,7 @@ test("<curso> live: no free class, presale and regular prices, 5 places, the gua
   assert.match(block, /curso completo \$6,376 o \$4,376; una semana \$2,376 o \$1,576; un día \$920 o \$640/);
   assert.match(block, /Precio normal: curso completo \$7,970 o \$5,470/);
   assert.match(block, /Desde el lunes 21 de diciembre se paga el precio normal/);
-  assert.match(block, /Quedan 5 lugares/);
+  assert.match(block, /Lugares: quedan 5 lugares\. Dilo una sola vez/);
   assert.match(block, /Garantía del primer día: .*le devolvemos el 100%/);
   assert.match(block, /una persona del equipo le escribe en unos minutos con la liga de pago/);
   assert.match(block, /escalation_reason "preventa Curso de Invierno"/);
@@ -195,4 +197,31 @@ test("follow-ups: the chat-timed steps carry the presale once; never a free-clas
     lastInbound: at(19, 11),
   });
   assert.match((off as { text: string }).text, /día gratis/);
+});
+
+test("places count down with the children paid since the presale started; at zero the bot names no number", () => {
+  assert.equal(presaleSeatsLeft(COURSE), 5);
+  assert.equal(presaleSeatsLeft(COURSE, 2), 3);
+  assert.equal(presaleSeatsLeft(COURSE, 4), 1);
+  assert.equal(presaleSeatsLeft(COURSE, 5), null);
+  assert.equal(presaleSeatsLeft(COURSE, 9), null);
+  assert.equal(seatsPhrase(1), "queda 1 lugar");
+  // The follow-up text.
+  assert.match(coursePresaleText(COURSE, "", 0)!, /empieza este lunes 21 de diciembre y quedan 5 lugares\. Este fin/);
+  assert.match(coursePresaleText(COURSE, "", 3)!, /y quedan 2 lugares\./);
+  assert.match(coursePresaleText(COURSE, "", 4)!, /y queda 1 lugar\./);
+  const none = coursePresaleText(COURSE, "", 5)!;
+  assert.match(none, /empieza este lunes 21 de diciembre\. Este fin/);
+  assert.doesNotMatch(none, /quedan? \d|\{/);
+  // The <curso> block and the follow-up decision read the track's count.
+  const track = (sold: number) => courseTrack({ contact: contact(), campaignName: CAMPAIGN, recent: KIDS, now: at(19, 12), freeDayOn: true, presaleOn: true, presaleSold: sold })!;
+  assert.match(courseContextLines(track(3), at(19, 12)).join("\n"), /Lugares: quedan 2 lugares\./);
+  const zero = courseContextLines(track(5), at(19, 12)).join("\n");
+  assert.match(zero, /No digas cuántos lugares quedan ni que el curso está lleno/);
+  assert.doesNotMatch(zero, /quedan \d|queda 1/);
+  const sent = courseSendDecision({ kind: "course_same_day", track: track(3), name: "", recent: KIDS, now: at(19, 13), deferred: false, lastCourseSendTs: null, lastInbound: at(19, 11) });
+  assert.match((sent as { text: string }).text, /quedan 2 lugares/);
+  // Through the brain context.
+  const ctx = { contact: contact() as Contact, campaign: { name: CAMPAIGN } as never, history: KIDS as never, nowCdmx: "2026-12-19T12:00", courseGate: true, coursePaid: [], coursePresale: true, coursePresaleSold: 1 };
+  assert.match(courseLines(ctx).join("\n"), /Lugares: quedan 4 lugares\./);
 });

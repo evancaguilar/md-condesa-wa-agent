@@ -7,7 +7,9 @@ import { handleAdminApi } from "./routes/admin-api.js";
 import { handleGoogleClickBeacon } from "./routes/google-click.js";
 import { handleCuestionario } from "./routes/cuestionario.js";
 import { HOOK_PATH, handleEnrolledHook, makeEnrolledHookDeps } from "./routes/airtable-hooks.js";
-import { COURSE_PAID_PATH, handleCoursePaid, makeCoursePaidDeps } from "./routes/course-paid.js";
+import { COURSE_PAID_PATH, COURSE_SOLD_PATH, handleCoursePaid, handleCourseSold, makeCoursePaidDeps } from "./routes/course-paid.js";
+import { coursePresaleSold } from "./cron/course-followups.js";
+import { CLIENT } from "./client.gen.js";
 import { getCronDeps, runCron, setCronDeps } from "./cron/dispatcher.js";
 import { followupWriter, runBrainTurn, runOverrideChecks } from "./pipeline/inbound.js";
 import { turnRunnerClass } from "./pipeline/turn-runner.js";
@@ -252,6 +254,11 @@ export default {
 
     // Course page paid signal (routes/course-paid.ts, docs/curso-invierno-2026.md):
     // md-condesa-site → bot, Bearer COURSE_PAID_SECRET, after an approved payment.
+    if (pathname === COURSE_SOLD_PATH) {
+      return handleCourseSold(req.method, new URL(req.url).searchParams.get("course"), async (key) =>
+        (CLIENT.courses ?? []).some((c) => c.key === key && c.presale) ? coursePresaleSold(env, key) : null,
+      );
+    }
     if (pathname === COURSE_PAID_PATH) {
       return withInfraAlert(env, ctx, "course_paid", () => handleCoursePaid(req, makeCoursePaidDeps(env)));
     }

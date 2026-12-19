@@ -196,7 +196,16 @@ import {
   withScheduleMarker,
 } from "../services/schedule-image.js";
 import { RESIDENCY_GATE_KEY, dropInPrices } from "../services/residency.js";
-import { COURSE_FOLLOWUPS_KEY, COURSE_FREE_DAY_KEY, COURSE_PRESALE_KEY, COURSE_TRIAL_FIRST_KEY, isCourseLead } from "../services/course.js";
+import {
+  COURSE_FOLLOWUPS_KEY,
+  COURSE_FREE_DAY_KEY,
+  COURSE_PRESALE_KEY,
+  COURSE_TRIAL_FIRST_KEY,
+  activeCourseFor,
+  coursePresaleSoldKey,
+  isCourseLead,
+  parsePresaleSold,
+} from "../services/course.js";
 import { isEventLead } from "../services/event.js";
 import { detectLanguage } from "../services/lang-detect.js";
 import { setQualification } from "../db/queries.js";
@@ -1139,6 +1148,11 @@ export async function buildBrainContext(
     const camp = await getCampaign(env.DB, fresh.campaign_id);
     if (camp) campaign = { name: camp.name, info: camp.info };
   }
+  // Presale places: children paid on the course page since it started (0 when none / unreadable).
+  const presaleCourse = coursePresale ? activeCourseFor(campaign?.name, nowSec) : null;
+  const coursePresaleSold = presaleCourse?.presale
+    ? parsePresaleSold(await kvGet(env.DB, coursePresaleSoldKey(presaleCourse.key)).catch(() => null))
+    : 0;
 
   // The clicked ad's own text rides along even when it isn't mapped to any
   // campaign, so the brain can still infer program/audience from the creative.
@@ -1220,6 +1234,7 @@ export async function buildBrainContext(
     courseFreeDay,
     courseTrialFirst,
     coursePresale,
+    ...(coursePresaleSold ? { coursePresaleSold } : {}),
     ...(coursePaid.length ? { coursePaid } : {}),
   };
 

@@ -157,15 +157,17 @@ export default {
         // Day after, page not sent yet: draft pending Evan's OK.
         nextDayTrialFirst:
           "Hola{nombre}, te dejo la página del Curso de Invierno con fotos, videos, fechas y todo lo que incluye: {link} Y si antes quieren conocer la academia, tu peque puede venir un día gratis a una de nuestras clases regulares hasta el sábado 19 de diciembre. Te paso los horarios?",
-        // Presale weekend (`presale` below; draft 2026-12-19, pending Evan's
-        // wording OK). The numbers must match `presale` (unit test).
+        // Presale weekend (`presale` below; Evan's OK 2026-12-19). {lugares} =
+        // " y quedan N lugares" (presale.seatsLeft minus the children paid
+        // since), or nothing at zero. The prices must match `presale` (unit test).
         presale:
-          "Hola{nombre}, te escribo porque el Curso de Invierno empieza este lunes 21 de diciembre y quedan 5 lugares. Este fin de semana todavía puedes apartar con precio de preventa, 20% menos que el precio normal: el curso completo queda en $6,376 de 9 am a 2 pm o en $4,376 de 9 am a 12 pm. Si después del primer día tu peque no quiere seguir, te devolvemos el 100% de lo que pagaste. Desde el lunes el precio es el normal. Te aparto su lugar?",
+          "Hola{nombre}, te escribo porque el Curso de Invierno empieza este lunes 21 de diciembre{lugares}. Este fin de semana todavía puedes apartar con precio de preventa, 20% menos que el precio normal: el curso completo queda en $6,376 de 9 am a 2 pm o en $4,376 de 9 am a 12 pm. Si después del primer día tu peque no quiere seguir, te devolvemos el 100% de lo que pagaste. Desde el lunes el precio es el normal. Te aparto su lugar?",
       },
       // Last-weekend presale (Evan, 2026-12-19): from `from` on, a course lead
       // gets NO free class of any kind (regular class, first hour). Through
       // `until` the offer is the presale price (`pct` off the regular price),
-      // "quedan `seatsLeft` lugares" and the first-day guarantee; from the next
+      // "quedan N lugares" (`seatsLeft` minus the children paid on the page
+      // since, kv `course_presale_sold:<key>`) and the first-day guarantee; from the next
       // day the regular price. `regular` mirrors the page's config.js `prices`
       // (first column). `payOnline: true` = the page charges the presale price
       // itself (md-condesa-site 7e7cd36, live 2026-12-19); false = a person

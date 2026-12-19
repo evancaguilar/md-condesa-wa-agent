@@ -248,15 +248,46 @@ export function coursePresalePrices(course: CourseConfig): number[] {
   return (["full", "week", "day"] as const).flatMap((k) => [presalePrice(p.regular[k].long, p.pct), presalePrice(p.regular[k].short, p.pct)]);
 }
 
+/** kv counter: children paid on the course page while the presale is live (cron/course-followups.ts recordCoursePaid). */
+export function coursePresaleSoldKey(courseKey: string): string {
+  return `course_presale_sold:${courseKey}`;
+}
+
+/** Pure. A kv counter value → a whole number ≥ 0 (missing / garbage = 0). */
+export function parsePresaleSold(raw: string | null | undefined): number {
+  const n = Math.floor(Number(raw ?? ""));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/**
+ * Pure. The places the bot may name: `presale.seatsLeft` minus the children
+ * paid since the presale started. null = say no number (no `seatsLeft` in
+ * config, or the count reached zero: the bot never says a made-up number and
+ * never says the course is full on its own).
+ */
+export function presaleSeatsLeft(course: CourseConfig, sold = 0): number | null {
+  const start = course.presale?.seatsLeft;
+  if (!start) return null;
+  const left = start - Math.max(0, Math.floor(sold));
+  return left >= 1 ? left : null;
+}
+
+/** Pure. "quedan 4 lugares" / "queda 1 lugar". */
+export function seatsPhrase(n: number): string {
+  return n === 1 ? "queda 1 lugar" : `quedan ${n} lugares`;
+}
+
 /** One of OUR messages already told this lead about the presale. */
 export function coursePresaleSaid(recent: readonly CourseMessage[]): boolean {
   return recent.some((m) => m.direction !== "in" && /\bpreventa\b/i.test(m.body ?? ""));
 }
 
-/** Pure. The presale follow-up text (`copy.presale`), or null without the copy. */
-export function coursePresaleText(course: CourseConfig, name: string): string | null {
+/** Pure. The presale follow-up text (`copy.presale`), or null without the copy. `sold` = children paid since the presale started. */
+export function coursePresaleText(course: CourseConfig, name: string, sold = 0): string | null {
   const tpl = course.copy.presale;
-  return tpl ? fillCourseCopy(tpl, { name, link: courseLink(course) }) : null;
+  if (!tpl) return null;
+  const left = presaleSeatsLeft(course, sold);
+  return fillCourseCopy(tpl, { name, link: courseLink(course), seats: left === null ? "" : ` y ${seatsPhrase(left)}` });
 }
 
 /**
@@ -393,6 +424,8 @@ export interface CourseTrack {
   trialFirst?: boolean;
   /** The presale started (config + switch `course_presale`): no free-day phase and no trial first on this track. */
   presale?: CoursePresalePhase;
+  /** Children paid since the presale started (kv coursePresaleSoldKey); absent = 0. */
+  presaleSold?: number;
 }
 
 /**
@@ -434,6 +467,8 @@ export function courseTrack(input: {
   trialFirstOn?: boolean;
   /** kv `course_presale` as read by the caller (missing kv = on). Absent here = OFF. */
   presaleOn?: boolean;
+  /** Children paid since the presale started (kv coursePresaleSoldKey). */
+  presaleSold?: number;
 }): CourseTrack | null {
   const courses = input.courses ?? shippedCourses();
   for (const m of input.paid ?? []) {
@@ -454,6 +489,7 @@ export function courseTrack(input: {
   if (courseExit(input.contact, input.recent, course, { keepOnTrialAsk: freeDayOn || !!presale })) return null;
   const track: CourseTrack = { course, ageMonths: courseChildAgeMonths(input.contact, input.recent) };
   if (presale) track.presale = presale;
+  if (presale && input.presaleSold) track.presaleSold = input.presaleSold;
   if (freeDayOn) {
     track.freeDayOn = true;
     const phase = presale ? null : courseFreeDayPhase(course, input.now);
@@ -484,6 +520,8 @@ export interface CourseTurnInput {
   courseTrialFirst?: boolean;
   /** kv `course_presale` (ConvoContext.coursePresale): absent = off. */
   coursePresale?: boolean;
+  /** kv coursePresaleSoldKey (ConvoContext.coursePresaleSold): absent = 0. */
+  coursePresaleSold?: number;
   /** kv booking_recorded (ConvoContext.recordedBooking): a booking on file. */
   recordedBooking?: unknown;
   /** ConvoContext.offer: stage "attended" = already came to a trial. */
@@ -507,6 +545,7 @@ export function courseTrackOfTurn(ctx: CourseTurnInput): CourseTrack | null {
     freeDayUsed: !!ctx.recordedBooking || ctx.offer?.stage?.stage === "attended",
     trialFirstOn: ctx.courseTrialFirst === true,
     presaleOn: ctx.coursePresale === true,
+    ...(ctx.coursePresaleSold ? { presaleSold: ctx.coursePresaleSold } : {}),
   });
 }
 
@@ -611,8 +650,13 @@ export function courseLink(course: CourseConfig, medium: "bot" | "template" = "b
 }
 
 /** Pure. Fills {nombre} / {grupo} / {cuando} / {link}. */
-export function fillCourseCopy(tpl: string, vars: { name?: string; group?: string; when?: string; link?: string }): string {
+export function fillCourseCopy(
+  tpl: string,
+  vars: { name?: string; group?: string; when?: string; link?: string; seats?: string },
+): string {
   return tpl
+    .split("{lugares}")
+    .join(vars.seats ?? "")
     .split("{nombre}")
     .join(vars.name ? ` ${vars.name}` : "")
     .split("{grupo}")
@@ -705,7 +749,7 @@ export function courseCopyProblems(course: CourseConfig): string[] {
     if (typeof text !== "string") continue;
     for (const p of pricesInText(text)) if (!course.prices.includes(p)) out.push(`${key}: $${p} no está en prices`);
     for (const ph of text.match(/\{[^}]*\}/g) ?? []) {
-      if (!["{nombre}", "{grupo}", "{cuando}", "{link}"].includes(ph)) out.push(`${key}: marcador desconocido ${ph}`);
+      if (!["{nombre}", "{grupo}", "{cuando}", "{link}", "{lugares}"].includes(ph)) out.push(`${key}: marcador desconocido ${ph}`);
     }
     if (text.includes("{link}") && !course.landingUrl) out.push(`${key}: usa {link} pero no hay landingUrl`);
   }
@@ -1080,7 +1124,7 @@ export function courseSendDecision(input: {
   // Presale live (2026-12-19): the chat-timed steps carry the presale offer,
   // once per lead (never after one of our messages already named it).
   if (track.presale === "live" && (input.kind === "course_same_day" || input.kind === "course_next_day")) {
-    const text = coursePresaleText(track.course, input.name);
+    const text = coursePresaleText(track.course, input.name, track.presaleSold ?? 0);
     if (text) {
       if (tooSoon) return { act: "stop", reason: "too_soon" };
       if (input.deferred) return { act: "stop", reason: "deferred" };
@@ -1563,12 +1607,15 @@ export function coursePresaleLines(track: CourseTrack): string[] {
     `- Preventa, hasta el ${until}: ${p.pct}% menos que el precio normal. Precios de preventa: curso completo ${pair("full", true)}; una semana ${pair("week", true)}; un día ${pair("day", true)}. Precio normal: curso completo ${pair("full", false)}; una semana ${pair("week", false)}; un día ${pair("day", false)}.${slots} Usa solo estos precios: el pronto pago de <campaign_info> ya terminó, no lo ofrezcas ni des sus precios.`,
     `- Desde el ${after} se paga el precio normal, sin descuento. Si paga ese día, es precio normal.`,
   ];
-  if (p.seatsLeft) {
-    lines.push(`- Quedan ${p.seatsLeft} lugares: dilo una sola vez, junto con el precio. No digas otro número.`);
-  }
+  const seats = presaleSeatsLeft(c, track.presaleSold ?? 0);
+  lines.push(
+    seats === null
+      ? "- No digas cuántos lugares quedan ni que el curso está lleno. Si pregunta por lugares, dile que una persona del equipo le confirma (esa frase le pasa el chat al equipo)."
+      : `- Lugares: ${seatsPhrase(seats)}. Dilo una sola vez, junto con el precio. No digas otro número.`,
+  );
   lines.push(
     "- Si no sabes la edad del niño o la niña, pregúntala.",
-    `- Ya con la edad, en la MISMA respuesta: a qué grupo entra, el precio de preventa (empieza por el curso completo y agrega una línea con las opciones más económicas)${p.seatsLeft ? ", cuántos lugares quedan" : ""}${c.firstDayGuarantee ? ", la garantía del primer día" : ""} y pregunta si le apartas su lugar. No preguntes "¿te paso los precios?".`,
+    `- Ya con la edad, en la MISMA respuesta: a qué grupo entra, el precio de preventa (empieza por el curso completo y agrega una línea con las opciones más económicas)${seats === null ? "" : ", cuántos lugares quedan"}${c.firstDayGuarantee ? ", la garantía del primer día" : ""} y pregunta si le apartas su lugar. No preguntes "¿te paso los precios?".`,
     `- Menores de ${years} años no entran al curso: ofrece Baby Fight Club.`,
   );
   if (c.siblingPct) {

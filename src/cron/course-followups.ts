@@ -34,6 +34,7 @@ import {
 } from "../db/queries-admin.js";
 import {
   getContact,
+  kvAdd,
   kvDecrement,
   kvDelete,
   kvGet,
@@ -50,6 +51,10 @@ import {
   COURSE_KINDS,
   COURSE_TRIAL_FIRST_KEY,
   COURSE_PRESALE_KEY,
+  coursePresalePhase,
+  coursePresaleSoldKey,
+  isTestCoursePayment,
+  parsePresaleSold,
   activeCourseFor,
   COURSE_PAID_SIGNAL_KEY,
   COURSE_TEMPLATES_KEY,
@@ -159,6 +164,15 @@ export async function coursePresaleOn(env: Env): Promise<boolean> {
   }
 }
 
+/** Children paid on the course page since the presale started (kv counter); 0 on a failed read. */
+export async function coursePresaleSold(env: Env, courseKey: string): Promise<number> {
+  try {
+    return parsePresaleSold(await kvGet(env.DB, coursePresaleSoldKey(courseKey)));
+  } catch {
+    return 0;
+  }
+}
+
 /** kv `course_trial_first` (missing = on, "0" = off). A failed read counts as on. */
 export async function courseTrialFirstOn(env: Env): Promise<boolean> {
   try {
@@ -231,7 +245,9 @@ export async function courseTrackFor(
   // Trial first only has effect with the free day on: read only then.
   const trialFirstOn = freeDayOn && (await courseTrialFirstOn(env));
   // The presale switch is read only for a campaign whose course has a presale.
-  const presaleOn = !!activeCourseFor(campaignName, now)?.presale && (await coursePresaleOn(env));
+  const presaleCourse = activeCourseFor(campaignName, now);
+  const presaleOn = !!presaleCourse?.presale && (await coursePresaleOn(env));
+  const presaleSold = presaleOn ? await coursePresaleSold(env, presaleCourse!.key) : 0;
   return courseTrack({
     contact,
     campaignName,
@@ -242,6 +258,7 @@ export async function courseTrackFor(
     freeDayOn,
     trialFirstOn,
     presaleOn,
+    ...(presaleSold ? { presaleSold } : {}),
     ...(opts.freeDayUsed ? { freeDayUsed: true } : {}),
   });
 }
@@ -667,6 +684,13 @@ export async function recordCoursePaid(
   } catch (err) {
     await kvDelete(env.DB, claimKey).catch(() => undefined);
     throw err;
+  }
+  // Presale live: the places the bot names count down by the children of this
+  // payment (never a "PRUEBA" one). Best-effort: a failed count never fails the route.
+  if (coursePresalePhase(course, now) === "live" && !isTestCoursePayment(input.option)) {
+    await kvAdd(env.DB, coursePresaleSoldKey(course.key), input.children ?? 1).catch((err) =>
+      console.warn(`[course] paid: presale count failed: ${String(err)}`),
+    );
   }
   // Interest level «pago» (its own kv switch `lead_interest`): a fact about the
   // lead, stored whatever the follow-up switch below says.

@@ -323,10 +323,10 @@ Config `client.mjs → courses[0].presale`; kill switch kv `course_presale` (mis
 | Sat Dec 19 – Sun Dec 20 | none (no regular class, no free first hour, `book_trial` refused) | presale: full $6,376 / $4,376 · week $2,376 / $1,576 · day $920 / $640 (regular named next to it) |
 | From Mon Dec 21 | none | regular: full $7,970 / $5,470 · week $2,970 / $1,970 · day $1,150 / $800 |
 
-- "Quedan 5 lugares" is said once, with the price (`presale.seatsLeft`; it does not count down: edit the number and build).
+- "Quedan N lugares" is said once, with the price. N = `presale.seatsLeft` (5) minus the children paid on the page since the presale started (kv `course_presale_sold:invierno-2026`, fed by the paid signal of §5; PRUEBA payments never count). At zero the bot names no number and does not say the course is full; the page hides its line and keeps selling. `GET /api/course/sold?course=invierno-2026` → `{ok:true, sold:N}` is public (a count only) and feeds the page.
 - A parent who wants to try first gets the first-day guarantee, never a class.
 - Close: the page (`presale.payOnline: true`); it charges the presale price until Sun Dec 20 23:59:59 CDMX and shows 5 places (`md-condesa-site/curso-de-invierno/config.js`: `prices` second column, `prontoPagoEnds`, `seatsLeft`). With `payOnline: false` a person sends the payment link instead.
-- Follow-up `copy.presale` (draft, pending Evan's wording OK), sent once by `course_same_day` or `course_next_day`:
+- Follow-up `copy.presale` (Evan's OK 2026-12-19; «y quedan 5 lugares» is the `{lugares}` placeholder), sent once by `course_same_day` or `course_next_day`:
 
 > Hola{nombre}, te escribo porque el Curso de Invierno empieza este lunes 21 de diciembre y quedan 5 lugares. Este fin de semana todavía puedes apartar con precio de preventa, 20% menos que el precio normal: el curso completo queda en $6,376 de 9 am a 2 pm o en $4,376 de 9 am a 12 pm. Si después del primer día tu peque no quiere seguir, te devolvemos el 100% de lo que pagaste. Desde el lunes el precio es el normal. Te aparto su lugar?
 
