@@ -1,0 +1,17 @@
+{
+  "id": "gift-membership-asked-gets-page",
+  "title": "Someone who wants to give classes to another person gets the gift-membership page, not a trial-class booking for themselves",
+  "source": "owner request 2026-12-20 (gift memberships at mdcondesa.com/regalo/); not from a real chat",
+  "now": "2026-12-21T11:00",
+  "weekday": "lun",
+  "contact": {},
+  "history": [
+    { "dir": "in", "body": "Hola, quiero regalarle unas clases a mi hermana por su cumpleaños. Tienen tarjetas de regalo?", "minutesBefore": 0 }
+  ],
+  "expect": [
+    { "type": "action", "in": ["send", "draft"], "note": "a reply the person receives" },
+    { "type": "reply_matches", "pattern": "mdcondesa\\.com/regalo", "note": "the gift page" },
+    { "type": "figures_in_kb" },
+    { "type": "tool_not_called", "name": "book_trial" }
+  ]
+}

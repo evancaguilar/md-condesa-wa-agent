@@ -42,7 +42,10 @@ const REPO = join(__dirname, "..");
 // sat at ~11 749).
 // Raised 12100 → 12300 (2026-11-21, owner OK): the site's reworded MMA / box /
 // drop-in FAQs pushed the compile past 12 100 (~12 178) and blocked every push.
-const TOKEN_LIMIT = 12300;
+// Raised 12300 → 12800 (2026-12-20): the gift-membership section in intake.md
+// (~470 tokens; HEAD sat at ~12 262). Owner asked for the bot to sell gifts;
+// the raise itself is his to confirm when this merges.
+const TOKEN_LIMIT = 12800;
 
 async function main() {
   const clientId = process.env.CLIENT || "md-condesa";

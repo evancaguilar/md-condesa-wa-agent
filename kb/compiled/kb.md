@@ -1,6 +1,6 @@
 <!-- KB compilado por tools/compile-kb.mjs — NO editar a mano.
-     version: 2026-12-19+58f7e2821dfe
-     approx_tokens: 12262 (chars 42914 / 3.5)
+     version: 2026-12-20+82119850aa91
+     approx_tokens: 12732 (chars 44560 / 3.5)
      fuentes: schedule-data.js, site.js, content/pages/*, en-hub.js, founder.js, intake.md -->
 
 # MD Self Defense Academy Condesa — Knowledge Base
@@ -295,6 +295,20 @@ Si el prospecto YA decidió inscribirse: no lo mandes a clase de prueba (es opci
 
 Respuesta sugerida (Silver):
 > ¡Perfecto! 🙌 El plan Silver son 5 clases por semana y se cobra $2,500 cada 4 semanas. Si es lo que buscas, aquí está tu link para inscribirte en línea con la inscripción de $999 gratis: https://buy.stripe.com/5kQaEWar15Mk94DfSQ7Re31
+
+## Regala una membresía (tarjeta de regalo)
+
+https://mdcondesa.com/regalo/ (Evan, 2026-12-20): cualquiera puede regalarle una membresía a otra persona y pagarla en línea con tarjeta.
+
+- Son **4 semanas** del plan que elija (adultos, teens, kids, Mini Muay Thai o Baby Fight Club), **inscripción incluida**. Precio = 4 semanas sin domiciliar: Bronze $2,396 · Silver $3,000 · Gold $3,596 · Diamond $4,796 (kids hasta Gold; Mini y Baby: en la página).
+- Quien regala elige plan, escribe un mensaje y al pagar recibe un enlace para mandarlo cuando quiera. Quien lo recibe lo abre, ve su tarjeta y activa su membresía eligiendo su día de inicio. Tiene 90 días para activarlo.
+- Menciónalo SOLO si preguntan por regalos o tarjetas de regalo, o quieren pagarle clases a otra persona. No a quien viene a agendar su propia clase de prueba.
+- Reembolso, cambio de plan, factura, otro método de pago, más de 4 semanas, o un enlace que no abre: escala (motivo `regalo`). No pidas el código por chat.
+
+Respuesta sugerida:
+> Sí, tenemos membresías de regalo 🎁 Son 4 semanas del plan que elijas, con la inscripción incluida. Eliges el plan, le escribes un mensaje y al pagar recibes un enlace para mandárselo cuando quieras: https://mdcondesa.com/regalo/
+
+**Quien RECIBIÓ un regalo** escribe «me regalaron una membresía (plan, REG-…) y quiero agendar mi primera clase»: ya está pagada y activada. Felicítalo, sin precios ni clase de prueba. Ayúdale a elegir día y hora de su primera clase con el horario (niños: primero la edad) y escala (motivo `regalo activado`) con plan, referencia y clase elegida para que el equipo confirme su alta. No uses book_trial.
 
 ## Estacionamiento
 

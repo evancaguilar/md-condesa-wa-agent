@@ -1,6 +1,16 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-19** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-20** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### 2026-12-20: gift memberships in the knowledge base — branch `claude/vigilant-turing-m4r0hc`, committed, **NOT live until merged; merge the site first**
+
+Why: the site gets a gift-membership page (`mdcondesa.com/regalo/`, md-condesa-site same branch name) and Evan wants the bot to know it and sell it.
+
+- `intake.md` § «Regala una membresía»: 4 weeks of any plan at the one-payment price (the «Sin domiciliar» column), enrolment included, 90 days to activate, the page link, when to mention it (only when someone asks about gifts or wants to pay for another person's classes), and what to do when a recipient writes «me regalaron una membresía (plan, REG-…)»: congratulate, help pick the first class, hand off with reason `regalo activado` so the team confirms the alta. No `book_trial` for a recipient.
+- KB token limit 12 300 → 12 800 (`tools/compile-kb.mjs`): HEAD sat at ~12 262 and the section is ~470 tokens. **Evan to confirm the raise.**
+- No code change: no tool, guard or cron knows about gifts. The site does the sale, the Airtable table «Regalos» (`tblyJB3J4FOGYeym5`) is the record, Slack tells the team to create the membership when a gift is activated.
+- Eval case `gift-membership-asked-gets-page` validated for shape only: **`npm run evals` was NOT run** (no API key in the session). Run it before merging.
+- Order: the site branch must be live before this one, otherwise the bot sends a link that 404s.
 
 ### 2026-12-19 (afternoon): Curso de Invierno — free trial day on Monday, only when the parent asks — branch `feat/course-free-monday`, committed locally, **NOT live until pushed**
 
