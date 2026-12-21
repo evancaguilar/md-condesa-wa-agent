@@ -1,6 +1,14 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-19** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-21** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### 2026-12-21: a promise that a person will write stays open until a person writes — branch `claude/project-thread-aibaqp` (PR, NOT merged; a pushed branch may already be served, see 2026-12-19 note)
+
+Why: a lead was told twice (one staff-edited draft, one auto-send) that "la persona del equipo te va a escribir". She thanked, the bot said "¡Felices fiestas!" back, and the chat left «Esperando respuesta»: the walk counted the bot's goodbye as the answer. The #wa-leads note had gone out at DRAFT time («El bot le va a decir… (borrador en Aprobar)»), read as an FYI, and also fired for drafts later discarded or replaced; the auto-sent promise itself only posted «Enviada automáticamente». Week of Dec 14–21: 10 chats with that promise; two waited 12 h+ overnight.
+
+- **Queue** (`src/services/unanswered.ts` `owedPromise` / `withOwedPromise`, `unanswered-db.ts` step 1b): a chat with a live hand-off marker is re-read even when the bot spoke last. The newest BOT promise (reply text or promo hand-off ack) with no staff message (`out_human` / `out_human_echo`) after it keeps the chat listed as 🤝 PROMESA, waiting since the promise. Bot replies never settle it; a staff message, «Ya lo atendí» (now also stamps kv `promise_done:<phone>`) or «Reactivar seguimiento» (cleared marker) does. A marker the tail covers with no promise in it (discarded / replaced draft) owes nothing; a marker older than the 12-message tail with no staff message stands in for the promise. Urgent rows already repeat in #wa-leads and #evan-alerts every 2 h (08:00–21:30). One more kv IN query per computation (six statements, no scans).
+- **Slack card** (`postPromiseTask` / `claimPromiseTask` in `src/services/slack.ts`, text in `pipeline/handoff.ts`): posted when the promise REACHED the lead — `deliverOrDraft` (direct send) and `runPostSendEffects` (approve / edit / auto-send). Names the lead, quotes the promising sentence, links the chat, button «🙋 Yo le escribo» (verb `promise_claim`, first click wins, card shows the owner). A second promise within 24 h edits the same card (no new @here). No card for students / bajas, or when a staff edit removed the promise. The draft-time note is gone; the owner's private-class alert is unchanged. kv `promise_task:<phone>`.
+- Tests: `test/unanswered.test.ts` (+5, the chat replayed), `test/handoff.test.ts`, new `test/promise-task-2026-12-21.test.ts`; 2672 green. No prompt / KB / brain change (evals not needed).
 
 ### 2026-12-19 (afternoon): Curso de Invierno — free trial day on Monday, only when the parent asks — branch `feat/course-free-monday`, committed locally, **NOT live until pushed**
 

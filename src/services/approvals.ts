@@ -40,7 +40,9 @@ import {
   markWindowClosedCard,
   postApprovalThreadNote,
   postStaleApproveWarning,
+  postPromiseTask,
 } from "../services/slack.js";
+import { promisesHumanContact } from "../pipeline/handoff.js";
 import { DEFAULT_APPROVALS, timeoutPolicy } from "./slack-timeouts.js";
 import { editedSendIssue, lateSendIssue, staleDateLabel } from "./stale-dates.js";
 import { CLIENT } from "../client.gen.js";
@@ -260,6 +262,21 @@ async function claimAndSend(
   return { ok: true };
 }
 
+/** The lead's newest message (for the 🤝 card). "" when unknown. Never throws. */
+async function lastInboundBody(env: Env, phone: string): Promise<string> {
+  try {
+    const r = await env.DB.prepare(
+      `SELECT body FROM messages INDEXED BY idx_messages_phone_ts
+       WHERE phone = ?1 AND direction = 'in' ORDER BY ts DESC LIMIT 1`,
+    )
+      .bind(phone)
+      .first<{ body: string | null }>();
+    return r?.body ?? "";
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Everything that must happen after an approval's draft actually reached the
  * lead, whoever pushed it out: booking video for a booking-origin draft, nudge
@@ -303,6 +320,10 @@ export async function runPostSendEffects(
   // Bot reply landed → arm/re-arm the lead-nudge drip (no-op unless the contact
   // is a lead with no active booking/override, under the cap).
   await armNudges(env, phone);
+  // The text that went out tells the lead a person will write → the 🤝 task
+  // in #wa-leads now, whoever pushed it out (pipeline/handoff.ts, 2026-12-21).
+  // A staff edit that drops the promise posts nothing. Never throws.
+  if (promisesHumanContact(sentText)) await postPromiseTask(env, phone, sentText, await lastInboundBody(env, phone));
   // Slice 4: a booking-origin draft already wrote Airtable inside the brain's
   // tool loop; anything else that CLAIMS a booking did not, so audit it.
   // Never throws, always awaited (Workers kill floating promises).

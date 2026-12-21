@@ -180,7 +180,7 @@ import {
 } from "../services/booking-core.js";
 import { armNudges, BOOKING_KINDS, cancelNudges } from "../cron/nudges.js";
 import { loadCoursePaid } from "../cron/course-followups.js";
-import { asksPrivateClass, promiseOwnerAlertText, promiseTaskText, routeHandoffSource } from "./handoff.js";
+import { asksPrivateClass, promiseOwnerAlertText, promisesHumanContact, routeHandoffSource } from "./handoff.js";
 import { applyHandoff } from "../services/handoff-hold.js";
 import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
 import { BOOKING_LEAD_KIND, bookingLeadMessage, bookingLeadMeta } from "../services/booking-lead-time.js";
@@ -1441,10 +1441,13 @@ async function routeResult(
       text: handoffSource === "promise" ? promised : (escReason ?? ""),
       postNote: (t, meta) => ports.slack.postNote(t, { kind: "followup", meta }),
     });
+    // The #wa-leads 🤝 task is NOT posted here any more (2026-12-21): a draft
+    // can still be discarded or replaced, and «El bot le va a decir…
+    // (borrador en Aprobar)» read as a note about a draft. It goes out when
+    // the promise actually reaches the lead: deliverOrDraft below, or
+    // runPostSendEffects (approve / edit / auto-send).
     if (handoffSource === "promise" && held.fresh) {
-      const lastIn = [...history].reverse().find((m) => m.direction === "in");
       try {
-        await taskNote(ports.slack, promiseTaskText(phone, promised, lastIn?.body ?? "", result.action === "draft"));
         // Private classes also alert the owner (owner rule, 2026-11-10).
         if (history.slice(-8).some((m) => m.direction === "in" && asksPrivateClass(m.body))) {
           await alertNote(ports.slack, promiseOwnerAlertText(phone), {
@@ -1919,6 +1922,12 @@ async function deliverOrDraft(
   // no override, and under the rolling cap — so booking-confirmation sends and
   // student/opted-out contacts are no-ops.
   await armNudges(env, ctx.phone);
+  // The reply told the lead a person will write: that is a task for the team
+  // now, not when it was drafted (pipeline/handoff.ts, 2026-12-21). Never throws.
+  if (ports.slack.postPromiseTask && ctx.contact.status !== "student" && promisesHumanContact(message)) {
+    const lastIn = [...history].reverse().find((m) => m.direction === "in");
+    await ports.slack.postPromiseTask(ctx.phone, message, lastIn?.body ?? "").catch(() => {});
+  }
   return true;
 }
 
