@@ -9,6 +9,7 @@ import { handleCuestionario } from "./routes/cuestionario.js";
 import { HOOK_PATH, handleEnrolledHook, makeEnrolledHookDeps } from "./routes/airtable-hooks.js";
 import { COURSE_PAID_PATH, COURSE_SOLD_PATH, handleCoursePaid, handleCourseSold, makeCoursePaidDeps } from "./routes/course-paid.js";
 import { coursePresaleSold } from "./cron/course-followups.js";
+import { ONLINE_ENROL_PATH, handleOnlineEnrol, makeOnlineEnrolDeps } from "./routes/online-enrol.js";
 import { CLIENT } from "./client.gen.js";
 import { getCronDeps, runCron, setCronDeps } from "./cron/dispatcher.js";
 import { followupWriter, runBrainTurn, runOverrideChecks } from "./pipeline/inbound.js";
@@ -261,6 +262,12 @@ export default {
     }
     if (pathname === COURSE_PAID_PATH) {
       return withInfraAlert(env, ctx, "course_paid", () => handleCoursePaid(req, makeCoursePaidDeps(env)));
+    }
+    // Online membership sign-up (routes/online-enrol.ts, docs/airtable-enrolled-hook.md):
+    // md-condesa-site → bot, same Bearer COURSE_PAID_SECRET, just before the
+    // site marks the lead "Se inscribió"; stores the freshness marker only.
+    if (pathname === ONLINE_ENROL_PATH) {
+      return withInfraAlert(env, ctx, "online_enrol", () => handleOnlineEnrol(req, makeOnlineEnrolDeps(env)));
     }
 
     // Admin dashboard: SPA shell + JSON API (W3 owns the handler bodies).

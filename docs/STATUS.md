@@ -1,6 +1,16 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-19** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-21** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### 2026-12-21: online sign-ups get the welcome + student kit — branch `claude/project-thread-ukn7ca`, committed locally, **NOT pushed / NOT deployed**
+
+Why: a lead saw the ad, took the free trial, then paid his membership on the website days later. The site now marks the Leads record "Se inscribió" itself after an approved online payment, but the enrolled reaction is age-gated (trial between 1 day ahead and 14 days old), so someone with no trial date or an older one would get no welcome and no QR + responsiva.
+
+- **Route** `POST /api/enrolment/online` (`src/routes/online-enrol.ts`, wired in `src/index.ts` next to the course paid signal): `Authorization: Bearer <COURSE_PAID_SECRET>` (deliberately the same secret the site already holds; unset ⇒ 503). Body `{"recordId":"rec…","ref":"INS-XXXXXXXXXX"}` (`^rec[A-Za-z0-9]{14}$`, `^INS-[A-F0-9]{10}$`). Effect: kv `online_enrol:<recordId>` = now (epoch s), idempotent; `200 {ok:true}`. Sends nothing, touches no contact. The site calls it just BEFORE marking the lead.
+- **processResult** (`reactToResult`, enrolled branch only): a marker ≤ 48 h old makes the enrolment fresh even with a missing or old trial date (pure `enrolledReactionFresh`, `src/services/online-enrol.ts`). Everything else unchanged: opt-out still wins, `resultado:` marker and lock untouched, no change to no-show / attended. A kv read failure falls back to the age window.
+- **Switch** `online_enrol_welcome` (kv, missing = ON, "0" = off ⇒ marker still stored, nothing reads it); in `/admin/api/switches`.
+- Tests: `test/online-enrol-2026-12-21.test.ts` (11: route, freshness, processResult with/without marker, stale, opt-out). Docs: docs/airtable-enrolled-hook.md "Online sign-ups".
+- **Evan:** nothing to set on the Worker (the secret exists). Site side: md-condesa-site `/inscripcion/` must call the route before it marks "Se inscribió". Not live until pushed.
 
 ### 2026-12-19 (afternoon): Curso de Invierno — free trial day on Monday, only when the parent asks — branch `feat/course-free-monday`, committed locally, **NOT live until pushed**
 
