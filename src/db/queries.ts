@@ -596,7 +596,7 @@ export async function cancelReminderRowsForRecord(
     .prepare(
       `UPDATE followups SET status = 'cancelled'
        WHERE phone = ?1 AND status = 'scheduled' AND (
-         (kind IN ('trial_confirm', 'day_before', 'same_day')
+         (kind IN ('trial_confirm', 'day_before', 'same_day', 'directions_video')
             AND (airtable_record_id = ?2 OR airtable_record_id LIKE ?3))
          OR (?4 = 1 AND kind = 'no_show_hoy' AND note LIKE ?5))`,
     )
@@ -867,6 +867,12 @@ export async function kvIncrementIfBelow(
     .bind(key, limit)
     .run();
   return (res.meta.changes ?? 0) > 0;
+}
+
+/** Atomic: adds `n` to a kv counter (missing / garbage rows start at 0). */
+export async function kvAdd(db: D1Database, key: string, n: number): Promise<void> {
+  await db.prepare(`INSERT OR IGNORE INTO kv(key, value) VALUES(?1, '0')`).bind(key).run();
+  await db.prepare(`UPDATE kv SET value = CAST(value AS INTEGER) + CAST(?2 AS INTEGER) WHERE key = ?1`).bind(key, n).run();
 }
 
 /** Gives a kvIncrementIfBelow claim back (never below zero). */

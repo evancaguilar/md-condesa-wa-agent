@@ -190,9 +190,34 @@ pre.base{white-space:pre-wrap;word-break:break-word;background:var(--panel2);bor
 .chatshell .composer{margin-top:8px;flex:none}
 .pausebanner{background:rgba(240,177,64,.12);border:1px solid var(--amber,#f0b140);color:var(--amber,#f0b140);
   border-radius:10px;padding:8px 12px;font-size:13px;display:flex;align-items:center;gap:10px;justify-content:space-between;margin-bottom:8px;flex:none}
+/* Status strips above the transcript stay ONE line each at every width (they
+   used to wrap into half the window in a narrow pane and hide the chat):
+   the notice is cut with … and a click on it shows the whole text; the ad
+   card is collapsed to its first line until clicked. */
+.pausebanner{padding:5px 6px 5px 12px;margin-bottom:6px;line-height:1.3}
+.pausebanner>span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.pausebanner.open>span{white-space:normal;overflow:visible}
+.pausebanner .btn{flex:none;white-space:nowrap}
+.adcard{margin-bottom:6px;cursor:pointer}
+.adcard>div{min-width:0;flex:1}
+#adCard:not(.open) .adcard img,#adCard:not(.open) .adl3,#adCard:not(.open) .adl4{display:none}
+#adCard:not(.open) .adcard>div{display:flex;gap:6px;white-space:nowrap}
+#adCard:not(.open) .adl1{flex:none}
+#adCard:not(.open) .adl2{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.adcard::after{content:"▾";flex:none;opacity:.6}
+#adCard.open .adcard::after{content:"▴"}
 .pendcard{border:1px solid var(--amber,#f0b140);border-radius:12px;padding:10px 12px;margin:8px 0;background:rgba(240,177,64,.07);flex:none}
 .pendcard .lbl{font-size:11px;font-weight:700;color:var(--amber,#f0b140);margin-bottom:4px}
-#pendWrap{max-height:42dvh;overflow-y:auto;flex:none}
+/* The conversation always keeps room: the draft cards shrink and scroll
+   before the transcript does, and the trial-class card is one line. */
+#pendWrap{max-height:42dvh;overflow-y:auto;flex:0 1 auto;min-height:90px}
+#pendWrap:empty{min-height:0}
+.chatshell .transcript{min-height:160px}
+#trialCancelWrap{flex:none}
+#trialCancelWrap .pendcard{display:flex;align-items:center;gap:8px;margin:6px 0;padding:5px 6px 5px 12px}
+#trialCancelWrap .lbl{flex:1;min-width:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#trialCancelWrap .row{margin:0!important;flex:none}
+#trialCancelWrap .btn{white-space:nowrap}
 .pendcard .pbody{max-height:26dvh;overflow-y:auto}
 .lrow.unread .nm::before{content:"●";color:var(--gold);margin-right:6px;font-size:11px;vertical-align:1px}
 .lrow.unread .pv{color:var(--text);font-weight:600}
@@ -297,7 +322,6 @@ pre.base{white-space:pre-wrap;word-break:break-word;background:var(--panel2);bor
   /* status strips sit above the transcript, one line each */
   .chattop,#adCard,#pauseBanner,#trialCancelWrap{order:-1}
   .pausebanner{padding:6px 6px 6px 12px;margin-bottom:6px;font-size:13px;line-height:1.3}
-  .pausebanner>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-width:0}
   .pausebanner .btn{flex:none;white-space:nowrap;min-height:40px}
   .adcard{margin-bottom:6px;padding:6px 10px;cursor:pointer}
   .adcard>div{min-width:0;flex:1}
@@ -308,7 +332,7 @@ pre.base{white-space:pre-wrap;word-break:break-word;background:var(--panel2);bor
   .adcard::after{content:"▾";flex:none;opacity:.6}
   #adCard.open .adcard::after{content:"▴"}
   #trialCancelWrap .pendcard{display:flex;align-items:center;gap:8px;margin:0 0 6px;padding:6px 6px 6px 12px}
-  #trialCancelWrap .lbl{flex:1;min-width:0;margin:0;font-size:12px;line-height:1.3}
+  #trialCancelWrap .lbl{flex:1;min-width:0;margin:0;font-size:12px;line-height:1.3;white-space:normal}
   #trialCancelWrap .row{margin:0!important;flex:none}
   #trialCancelWrap .btn{min-height:40px;white-space:nowrap}
   /* the keyboard takes half the screen: drop the context strips, keep the conversation */
@@ -718,7 +742,7 @@ async function setTrainingWheels(on){
 }
 
 // ---------- CHATS (live inbox) ----------
-var chatsCache={items:[],openPhone:null,firstLoad:true,etag:null,etagAt:0,q:"",searchItems:null,searchSeq:0,filter:(function(){try{return localStorage.getItem("md_chatfilter")||"all";}catch(e){return "all";}})()};
+var chatsCache={items:[],openPhone:null,firstLoad:true,etag:null,etagAt:0,q:"",searchItems:null,searchSeq:0,tagFilter:[],allTags:[],tagsAt:0,filter:(function(){try{return localStorage.getItem("md_chatfilter")||"all";}catch(e){return "all";}})()};
 var chatState={phone:null,lastTs:0,seen:{},lastDay:"",pendKey:"",schedKey:"",laterToken:null,contact:null,windowOpen:true,tick:0,sending:false};
 
 function readMap(){ try{ return JSON.parse(localStorage.getItem("md_read")||"{}"); }catch(e){ return {}; } }
@@ -794,6 +818,7 @@ VIEWS.chats=function(){
       toast(e&&(e.status===404||e.status===400)?"No hay chat con ese número":"No se pudo abrir el chat","err");
     }).then(function(){ loadChats(); });
   } else { loadChats(); }
+  loadAllTags(false);
   startPoll(chatsTick,5000);
 };
 function wireChatSearch(){
@@ -808,16 +833,21 @@ function wireChatSearch(){
     if(e.key==="Escape"){ inp.value=""; runChatSearch(""); }
   };
 }
+// Search text and / or tag filter: both are answered by the server (the 100
+// chats in memory are not the whole list). No text and no tags = the inbox.
+function chatsFiltered(){ return !!chatsCache.q || chatsCache.tagFilter.length>0; }
 async function runChatSearch(raw){
   var q=(raw||"").trim();
   chatsCache.q=q;
-  if(!q){ chatsCache.searchItems=null; renderChatList(); return; }
+  var tags=chatsCache.tagFilter.join(",");
   var seq=++chatsCache.searchSeq;
+  if(!q && !tags){ chatsCache.searchItems=null; renderChatList(); return; }
+  chatsCache.searchItems=null; renderChatList();
   var data;
-  try{ data=await api("/conversations?limit=100&offset=0&q="+encodeURIComponent(q)); }
-  catch(e){ return; }
-  // Stale response (user kept typing, or cleared) — drop it.
-  if(seq!==chatsCache.searchSeq || chatsCache.q!==q) return;
+  try{ data=await api("/conversations?limit=100&offset=0"+(q?"&q="+encodeURIComponent(q):"")+(tags?"&tags="+encodeURIComponent(tags):"")); }
+  catch(e){ if(seq===chatsCache.searchSeq){ chatsCache.searchItems=[]; renderChatList(); } return; }
+  // Stale response (user kept typing, or changed the tags) — drop it.
+  if(seq!==chatsCache.searchSeq || chatsCache.q!==q || chatsCache.tagFilter.join(",")!==tags) return;
   chatsCache.searchItems=data.items||[];
   renderChatList();
 }
@@ -825,16 +855,49 @@ function renderChatFilters(){
   var bar=el("chatFilters"); if(!bar) return;
   var me=state.me&&state.me.user?state.me.user:"";
   var opts=[{id:"all",l:"Todos"},{id:"mine",l:"Míos"},{id:"unassigned",l:"Sin asignar"},{id:"unread",l:"No leídos"},{id:"hiconf",l:"🤖 IA segura"},{id:"iareview",l:"🔍 Revisar IA"}];
+  var on=chatsCache.tagFilter, onKeys=on.map(tagKeyOf);
+  var rest=(chatsCache.allTags||[]).filter(function(t){ return onKeys.indexOf(tagKeyOf(t.tag))<0; });
+  var tagHtml=on.map(function(t){
+    return '<span class="chip on" data-tagoff="'+esc(t)+'" title="Quitar del filtro">🏷️ '+esc(t)+' ✕</span>';
+  }).join("");
+  tagHtml+='<select class="field sm" id="tagFilterSel" title="Filtrar por etiqueta. Elige varias para combinar (deben tener todas)." style="width:auto;margin:0;min-height:32px;padding:5px 9px;flex:none">'
+    +'<option value="" selected>🏷️ '+(on.length?"+ etiqueta":"Etiquetas")+'…</option>'
+    +rest.map(function(t){ return '<option value="'+esc(t.tag)+'">'+esc(t.tag)+' ('+t.n+')</option>'; }).join("")
+    +(rest.length?"":'<option value="" disabled>'+((chatsCache.allTags||[]).length?"No hay más etiquetas":"Todavía no hay etiquetas")+'</option>')
+    +'</select>';
   bar.innerHTML=opts.map(function(o){
     return '<span class="chip'+(chatsCache.filter===o.id?" on":"")+'" data-f="'+o.id+'">'+o.l+'</span>';
-  }).join("");
-  qa("#chatFilters .chip").forEach(function(c){
+  }).join("")+tagHtml;
+  qa("#chatFilters .chip[data-tagoff]").forEach(function(c){
+    c.onclick=function(){ setTagFilter(chatsCache.tagFilter.filter(function(t){ return t!==c.getAttribute("data-tagoff"); })); };
+  });
+  if(el("tagFilterSel")) el("tagFilterSel").onchange=function(){
+    var v=el("tagFilterSel").value; if(v) setTagFilter(chatsCache.tagFilter.concat([v]));
+  };
+  qa("#chatFilters .chip[data-f]").forEach(function(c){
     c.onclick=function(){
       chatsCache.filter=c.getAttribute("data-f");
       try{ localStorage.setItem("md_chatfilter",chatsCache.filter); }catch(e){}
       renderChatFilters(); renderChatList();
     };
   });
+}
+// Tags (services/tags.ts). Same key as the server: lowercase, no accents.
+function tagKeyOf(t){ return String(t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim(); }
+var TAG_LEVELS=["Interés alto","Interés medio","Pagó"];
+function tagChipClass(t){ var k=tagKeyOf(t); return k==="interes alto"?" gold":k==="pago"?" green":k==="interes medio"?" blue":""; }
+function tagChipIcon(t){ var k=tagKeyOf(t); return k==="interes alto"?"🔥":k==="pago"?"✅":k==="interes medio"?"🙂":"🏷️"; }
+function setTagFilter(tags){
+  chatsCache.tagFilter=tags.slice(0,6);
+  renderChatFilters();
+  runChatSearch(chatsCache.q);
+}
+async function loadAllTags(force){
+  if(!force && chatsCache.tagsAt && (Date.now()-chatsCache.tagsAt)<5*60*1000) return;
+  chatsCache.tagsAt=Date.now();
+  try{ var r=await api("/tags"); chatsCache.allTags=r.tags||[]; }catch(e){ return; }
+  renderChatFilters();
+  if(chatState.phone && el("convoActions")) renderChatHeader();
 }
 function chatsTick(){
   chatState.tick++;
@@ -876,7 +939,7 @@ function chatFilterFn(c,rm){
   // CRM-only contacts (Airtable sync, resets) have no messages — hide them
   // from the inbox, EXCEPT while searching (a web-form booker like this must
   // still be findable by name/phone). They join the inbox on their first message.
-  if(!c.lastTs) return !!chatsCache.q;
+  if(!c.lastTs) return chatsFiltered();
   var me=state.me&&state.me.user?state.me.user:"";
   if(chatsCache.filter==="mine") return (c.assignedTo||null)===me;
   if(chatsCache.filter==="unassigned") return !c.assignedTo;
@@ -890,7 +953,7 @@ function chatFilterFn(c,rm){
 function renderChatList(){
   var list=el("chatList"); if(!list) return;
   var rm=readMap();
-  var searching=!!chatsCache.q;
+  var searching=chatsFiltered();
   if(searching && chatsCache.searchItems===null){
     list.innerHTML='<div class="loading"><span class="spin"></span></div>';
     return;
@@ -898,7 +961,7 @@ function renderChatList(){
   var source=searching?chatsCache.searchItems:chatsCache.items;
   var items=source.filter(function(c){ return chatFilterFn(c,rm); });
   if(!items.length){
-    list.innerHTML='<div class="card muted">'+(searching?"Sin resultados para «"+esc(chatsCache.q)+"».":(chatsCache.items.length?"Nada con este filtro.":"Sin conversaciones todavía."))+'</div>';
+    list.innerHTML='<div class="card muted">'+(searching?"Sin resultados para "+esc([chatsCache.q?"«"+chatsCache.q+"»":""].concat(chatsCache.tagFilter.map(function(t){return "🏷️ "+t;})).filter(Boolean).join(" + "))+".":(chatsCache.items.length?"Nada con este filtro.":"Sin conversaciones todavía."))+'</div>';
     return;
   }
   var keepScroll=list.scrollTop;
@@ -908,7 +971,7 @@ function renderChatList(){
     var unread=isUnread(c,rm)?" unread":"";
     return '<button class="lrow'+sel+unread+'" data-phone="'+esc(c.phone)+'">'
       +'<div class="top"><span class="nm">'+esc(nameOr(c.name,c.phone))+'</span><span class="tm">'+esc(relTime(c.lastTs))+'</span></div>'
-      +'<div class="pv">'+esc((searching&&c.matchBody)||c.lastBody||(c.lastTs?"":"(sin mensajes — contacto del CRM)"))+'</div>'
+      +'<div class="pv">'+esc((chatsCache.q&&c.matchBody)||c.lastBody||(c.lastTs?"":"(sin mensajes — contacto del CRM)"))+'</div>'
       +(chips?'<div class="chips" style="margin-top:6px">'+chips+'</div>':"")
       +'</button>';
   }).join("");
@@ -926,47 +989,37 @@ function declineChip(m){
   var title="Seguimiento automático detenido"+(m.text?": «"+String(m.text).slice(0,120)+"»":"");
   return '<span class="chip" title="'+esc(title)+'">⏸ Sin seguimiento'+(when?' · '+esc(when):'')+(src?' · '+esc(src):'')+'</span>';
 }
-// Interest level per offer (services/lead-interest.ts): one chip per offer the
-// lead has a level for, e.g. «🔥 Interés alto · Curso de Invierno». The reasons
-// are the chip's tooltip.
-var INTEREST_CHIP={alto:["🔥","Interés alto","gold"],pago:["✅","Pagó","green"],medio:["🙂","Interés medio","blue"],bajo:["·","Interés bajo",""]};
-function interestChips(rows){
-  if(!rows||!rows.length) return "";
-  return rows.map(function(r){
-    var k=INTEREST_CHIP[r.level]; if(!k) return "";
-    var title=(r.reasons||[]).join("; ");
-    var pk=(r.peak && r.peak!==r.level && INTEREST_CHIP[r.peak])?INTEREST_CHIP[r.peak][1]:"";
-    if(pk) title+=(title?" · ":"")+"llegó a: "+pk;
-    return ' <span class="chip'+(k[2]?' '+k[2]:'')+'" title="'+esc(title)+'">'+k[0]+' '+k[1]+' · '+esc(r.offerLabel||"")+(r.manual?' ✍️':'')+'</span>';
+// Tags on the open chat (services/tags.ts): the bot's (offer + level, from
+// what the lead wrote) and the ones a person adds. ✕ takes one off; the
+// «🏷️ Etiqueta…» select in the action row puts one on (or a new one).
+function tagChips(tags){
+  return (tags||[]).map(function(t){
+    return ' <span class="chip'+tagChipClass(t)+'">'+tagChipIcon(t)+' '+esc(t)
+      +' <span data-tagrm="'+esc(t)+'" title="Quitar etiqueta" style="cursor:pointer;opacity:.7;padding-left:3px">✕</span></span>';
   }).join("");
 }
-// Manual level (owner + staff): one select in the chat's action row, a group
-// per offer. The value is "<level>|<offerKey>"; "auto" hands the offer back to
-// the bot. A manual level shows ✍️ on its chip and the bot leaves it alone.
-var INTEREST_LEVELS=[["alto","🔥 Alto"],["medio","🙂 Medio"],["bajo","· Bajo"],["pago","✅ Pagó"]];
-function interestSelectHtml(offers,rows){
-  if(!offers||!offers.length) return "";
-  var by={}; (rows||[]).forEach(function(r){ by[r.offerKey]=r; });
-  var opts='<option value="" selected>🔥 Interés…</option>';
-  offers.forEach(function(o){
-    var cur=by[o.key];
-    opts+='<optgroup label="'+esc(o.label)+'">';
-    INTEREST_LEVELS.forEach(function(l){
-      var on=cur && cur.level===l[0];
-      opts+='<option value="'+esc(l[0]+"|"+o.key)+'">'+(on?"✓ ":"")+esc(l[1])+'</option>';
-    });
-    if(cur && cur.manual) opts+='<option value="'+esc("auto|"+o.key)+'">↩️ Automático (que decida el bot)</option>';
-    opts+='</optgroup>';
+function tagSelectHtml(tags){
+  var have=(tags||[]).map(tagKeyOf);
+  var seen={}, names=[];
+  TAG_LEVELS.concat((chatsCache.allTags||[]).map(function(t){ return t.tag; })).forEach(function(t){
+    var k=tagKeyOf(t); if(!k||seen[k]||have.indexOf(k)>=0) return; seen[k]=1; names.push(t);
   });
-  return '<select class="field sm" id="interestSel" title="Cambiar el nivel de interés a mano" style="width:auto;margin-top:0;min-height:36px;padding:7px 11px">'+opts+'</select>';
+  var opts='<option value="" selected>🏷️ Etiqueta…</option>';
+  names.forEach(function(t){ opts+='<option value="'+esc(t)+'">'+tagChipIcon(t)+' '+esc(t)+'</option>'; });
+  opts+='<option value="__new__">➕ Nueva etiqueta…</option>';
+  return '<select class="field sm" id="tagSel" title="Poner una etiqueta a este chat" style="width:auto;margin-top:0;min-height:36px;padding:7px 11px">'+opts+'</select>';
 }
-async function setInterest(phone,value){
-  var i=value.indexOf("|"); if(i<0) return;
+async function editTag(phone,body){
   try{
-    var r=await api("/conversations/"+encodeURIComponent(phone)+"/interest",{method:"POST",body:{level:value.slice(0,i),offerKey:value.slice(i+1)}});
-    if(chatState.phone===phone){ chatState.interest=r.interest||[]; chatState.interestOffers=r.offers||[]; renderChatHeader(); }
-    toast(value.slice(0,i)==="auto"?"Interés: de vuelta en automático":"Nivel de interés guardado","ok");
-  }catch(e){ toast("No se pudo guardar el nivel de interés","err"); }
+    var r=await api("/conversations/"+encodeURIComponent(phone)+"/tags",{method:"POST",body:body});
+    if(chatState.phone===phone){ chatState.tags=r.tags||[]; renderChatHeader(); }
+    [chatsCache.items||[], chatsCache.searchItems||[]].forEach(function(arr){
+      arr.forEach(function(c){ if(c.phone===phone) c.tags=r.tags||[]; });
+    });
+    renderChatList();
+    loadAllTags(true);
+    toast(body.add?"Etiqueta puesta":"Etiqueta quitada","ok");
+  }catch(e){ toast("No se pudo guardar la etiqueta","err"); }
 }
 function convoChips(c){
   var out=[];
@@ -982,6 +1035,11 @@ function convoChips(c){
   if((c.hiConfCount||0)>0) out.push('<span class="chip">🤖 '+c.hiConfCount+'</span>');
   if(c.assignedTo) out.push('<span class="chip blue">@'+esc(c.assignedTo)+'</span>');
   if(c.campaignName) out.push('<span class="chip blue">📣 '+esc(c.campaignName)+'</span>');
+  // Tags; the campaign's own tag would repeat the pill above.
+  (c.tags||[]).forEach(function(t){
+    if(c.campaignName && tagKeyOf(t)===tagKeyOf(c.campaignName)) return;
+    out.push('<span class="chip'+tagChipClass(t)+'">'+tagChipIcon(t)+' '+esc(t)+'</span>');
+  });
   return out.join("");
 }
 
@@ -1163,7 +1221,7 @@ async function detailTick(full){
   chatState.campaignName=d.campaignName||null;
   chatState.declined=d.declined||null;
   if(d.handoff!==undefined) chatState.handoff=d.handoff||null; // full loads only
-  if(d.interest!==undefined){ chatState.interest=d.interest||[]; chatState.interestOffers=d.interestOffers||[]; } // full loads only
+  if(d.tags!==undefined){ chatState.tags=d.tags||[]; } // full loads only
   renderChatHeader(d.now);
   appendMessages(d.messages||[], full);
   renderPendingCards(d.pending||[]);
@@ -1206,7 +1264,10 @@ function renderChatHeader(nowSec){
   var assigned=c.assigned_to||null;
   head.innerHTML=(isMobile?'<button class="backbtn mobile-only" id="chatBack">←</button>':'')
     +'<div style="min-width:0"><div style="font-weight:800;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(nameOr(c.name,c.phone))+'</div>'
-    +'<div class="muted sm">'+chanChip(c.phone)+' '+esc(fmtPhone(c.phone))+(assigned?' · @'+esc(assigned):'')+(chatState.declined?' '+declineChip(chatState.declined):'')+interestChips(chatState.interest)+'</div></div>';
+    +'<div class="muted sm">'+chanChip(c.phone)+' '+esc(fmtPhone(c.phone))+(assigned?' · @'+esc(assigned):'')+(chatState.declined?' '+declineChip(chatState.declined):'')+tagChips(chatState.tags)+'</div></div>';
+  qa("#chatHead [data-tagrm]").forEach(function(x){
+    x.onclick=function(){ editTag(chatState.phone,{remove:x.getAttribute("data-tagrm")}); };
+  });
   if(el("chatBack")) el("chatBack").onclick=backToChatList;
   var now= nowSec || Math.floor(Date.now()/1000);
   var paused=c.human_override_until && (c.human_override_until*1 > now);
@@ -1226,6 +1287,10 @@ function renderChatHeader(nowSec){
     if(banner.__html!==bhtml){
       banner.__html=bhtml;
       banner.innerHTML=bhtml;
+      qa("#pauseBanner .pausebanner>span").forEach(function(sp){
+        sp.title="Toca para ver todo el aviso";
+        sp.onclick=function(){ sp.parentNode.classList.toggle("open"); };
+      });
       if(el("bannerResume")) el("bannerResume").onclick=function(){ resumeConvo(chatState.phone); };
       if(el("bannerReactivate")) el("bannerReactivate").onclick=function(){ reactivateFollowup(chatState.phone); };
     }
@@ -1277,7 +1342,7 @@ function renderChatHeader(nowSec){
     if(paused) html+='<button class="btn green sm" id="resumeBtn">▶ Reanudar</button>';
     else html+='<button class="btn sm" id="pauseBtn">⏸ Pausar bot</button>';
     html+=assignSelectHtml(assigned);
-    html+=interestSelectHtml(chatState.interestOffers, chatState.interest);
+    html+=tagSelectHtml(chatState.tags);
     html+='<button class="btn sm" id="unreadBtn">📩 No leído</button>';
     if(c.status!=="student") html+='<button class="btn gold sm" id="studentBtn">🎓 Alumno</button>';
     if(c.status==="opted_out") html+='<button class="btn sm" id="optoutBtn">↩️ Quitar baja</button>';
@@ -1307,9 +1372,10 @@ function renderChatHeader(nowSec){
       if(el("assignSel")) el("assignSel").onchange=function(){
         assignConvo(chatState.phone, el("assignSel").value||null);
       };
-      if(el("interestSel")) el("interestSel").onchange=function(){
-        var v=el("interestSel").value; el("interestSel").value="";
-        if(v) setInterest(chatState.phone, v);
+      if(el("tagSel")) el("tagSel").onchange=function(){
+        var v=el("tagSel").value; el("tagSel").value="";
+        if(v==="__new__"){ v=(window.prompt("Nombre de la etiqueta (máx. 40 letras):")||"").trim(); }
+        if(v) editTag(chatState.phone,{add:v});
       };
     }
   }

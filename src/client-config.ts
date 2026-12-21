@@ -585,6 +585,9 @@ export interface ClientConfig {
   metaAudiences?: MetaAudiencesConfig;
   /** Prerecorded hosted clips staff send by link (dashboard 📹 Videos). */
   savedVideos?: SavedVideo[];
+  /** The "cómo llegar" clip sent automatically around a trial booking
+   *  (src/services/directions-video.ts). Absent ⇒ nothing is sent. */
+  directionsVideo?: DirectionsVideoConfig;
   /** Which extended drip steps each engagement class gets (src/cron/nudge-policy.ts).
    *  Absent ⇒ every lead gets the full chain (legacy). */
   nudgePolicy?: NudgePolicyConfig;
@@ -657,6 +660,20 @@ export interface NudgeCeilingConfig {
   firstDay?: number;
 }
 
+/** Which saved clip shows the way in, and the caption it travels with. */
+export interface DirectionsVideoConfig {
+  /** `id` of a `savedVideos` row. */
+  videoId: string;
+  /** Caption when the clip goes by link (24h window open). */
+  captionEs: string;
+  captionEn?: string;
+  /** Body of the `como_llegar_es` / `_en` template (closed window): the clip
+   *  is its VIDEO header, {{1}} = first name. A copy change needs a new
+   *  template name + Meta review (cron/template-seed-directions.ts). */
+  templateEs?: string;
+  templateEn?: string;
+}
+
 /** A prerecorded clip hosted on the client's site, sent by link (WA `video.link`). */
 export interface SavedVideo {
   /** Stable slug (route body `id`, message meta `savedVideo`). */
@@ -726,6 +743,10 @@ export interface CourseConfig {
   msiMonths?: number;
   /** The landing page can take the payment itself. false ⇒ a person sends the payment link. */
   payOnline?: boolean;
+  /** The landing page's first-day guarantee: after the course's FIRST day, a child who does not
+   *  want to continue gets 100% of what was paid back. Nothing broader (no other refunds or
+   *  make-up days). The brain's <curso> block carries it (services/course.ts courseGuaranteeLine). */
+  firstDayGuarantee?: boolean;
   /** Every price (MXN) the copy may quote. */
   prices: number[];
   /** Follow-up copy. Placeholders: {nombre} (" Ana" or ""), {grupo}, {cuando} ("mañana" | "hoy"),
@@ -760,6 +781,35 @@ export interface CourseConfig {
     sameDayTrialFirst?: string;
     /** Trial first: the day-after follow-up = the course page + a free-class clause (no prices). */
     nextDayTrialFirst?: string;
+    /** Presale (`presale` below, live phase): the chat-timed follow-up, sent once per lead. */
+    presale?: string;
+  };
+  /**
+   * Presale before the course starts (services/course.ts coursePresalePhase; kv
+   * switch `course_presale`). From `from` on a course lead gets no free class
+   * of any kind. Through `until`: `pct` off the regular price, "quedan
+   * `seatsLeft` lugares", the first-day guarantee. After `until`: the regular
+   * price. All dates CDMX "YYYY-MM-DD".
+   */
+  presale?: {
+    from: string;
+    until: string;
+    pct: number;
+    /** Places left when the presale started; the bot subtracts the children paid since (kv `course_presale_sold:<key>`). */
+    seatsLeft?: number;
+    /** Regular prices (MXN): `long` = the longer daily session, `short` = the shorter one. */
+    regular: Record<"full" | "week" | "day", { long: number; short: number }>;
+    /** The landing page charges the presale price itself. false ⇒ a person sends the payment link. */
+    payOnline?: boolean;
+    /**
+     * The one exception to "no free class" (services/course.ts coursePresaleFreeTrialDay):
+     * until `date` at `from` (CDMX "YYYY-MM-DD" + "HH:mm" 24 h), a parent who ASKS to
+     * try first may bring the child that day at `from` for a free trial day of the
+     * course, only if a place is left — a person confirms, nothing is booked — and
+     * enrolling after it is the regular price. The bot never offers it on its own.
+     * Absent ⇒ no exception. Off with the presale (kv `course_presale`).
+     */
+    freeTrialDay?: { date: string; from: string };
   };
   /**
    * The free day in REGULAR classes offered to a hesitant course lead
@@ -786,6 +836,18 @@ export interface CourseConfig {
   templates?: Partial<Record<CourseTemplateKey, CourseTemplate>>;
   /** Button labels every course template carries (plus the opt-out quick reply). */
   templateButtons?: { reserve: string; page: string };
+  /**
+   * The WhatsApp confirmation to the parent after the site's paid signal
+   * (cron/course-followups.ts, followups kind `course_paid_confirm`; kv switch
+   * `course_paid_confirm`). Absent ⇒ no confirmation.
+   */
+  paidConfirm?: {
+    /** UTILITY template (Spanish), ONE body variable {{1}} = the option text. Used when the 24 h window is closed or there is no chat. */
+    template: string;
+    /** Free-form text (open window). Placeholder {opcion}; must contain ": {opcion}" and
+     *  "tu peque la va a pasar" (2+ children ⇒ "tus peques la van a pasar"; unit test). */
+    text: string;
+  };
 }
 
 /**

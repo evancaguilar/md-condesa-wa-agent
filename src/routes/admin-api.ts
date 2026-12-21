@@ -306,6 +306,8 @@ import { parseLeadDays } from "../services/booking-lead-time.js";
 import { isReleaseSwitch, loadSwitchStates, RELEASE_SWITCHES, switchNote } from "../services/switches.js";
 import { backfillInterest, interestForPhone, listInterest, setInterestManual } from "../services/lead-interest-db.js";
 import { isInterestLevel, offerOptions } from "../services/lead-interest.js";
+import { carryInterestIntoTags, editTags, ensureTags, listTags, tagsForPhone, tagsForPhones } from "../services/tags-db.js";
+import { parseTagFilter, tagKey } from "../services/tags.js";
 
 // Overlay hard cap (estimated tokens). A resulting overlay above this is rejected
 // so the second cached system block stays small.
@@ -894,6 +896,11 @@ export async function handleAdminApi(
     return json({ error: "method_not_allowed" }, 405);
   }
 
+  // ---- tags in use, with counts (the Chats filter + the editor's suggestions) ----
+  if (path === "/admin/api/tags" && method === "GET") {
+    await carryInterestIntoTags(env.DB);
+    return json({ tags: await listTags(env.DB) });
+  }
   // ---- interest level per offer (services/lead-interest.ts) ----
   // GET ?offer=<key>&level=<bajo|medio|alto|pago>&limit= → counts per offer
   // and, with `offer`, that offer's leads (newest first). Read-only.
@@ -1058,7 +1065,7 @@ export async function handleAdminApi(
     });
   }
   const convoMatch = path.match(
-    /^\/admin\/api\/conversations\/([^/]+)(\/(pause|resume|status|reset|send|assign|interest|read|unread|send-media|send-video|send-later|cancel-trial|booking\/parse|booking|reactivate))?$/,
+    /^\/admin\/api\/conversations\/([^/]+)(\/(pause|resume|status|reset|send|assign|interest|tags|read|unread|send-media|send-video|send-later|cancel-trial|booking\/parse|booking|reactivate))?$/,
   );
   if (convoMatch) {
     const phone = decodeURIComponent(convoMatch[1]!);
@@ -1089,6 +1096,18 @@ export async function handleAdminApi(
     }
     if (sub === "assign" && method === "POST") {
       return handleAssign(req, env, phone);
+    }
+    // Tags on a chat (services/tags-db.ts): owner and staff add / remove.
+    if (sub === "tags" && method === "POST") {
+      const body = await readJson<{ add?: unknown; remove?: unknown }>(req);
+      const r = await editTags(
+        env.DB,
+        phone,
+        { add: body?.add, remove: body?.remove, by: session.displayName || session.user },
+        nowSec(),
+      );
+      if (!r.ok) return json({ error: "Etiqueta no válida." }, 400);
+      return json({ ok: true, tags: r.tags });
     }
     // Manual interest level (services/lead-interest-db.ts): owner and staff.
     // {offerKey, level: bajo|medio|alto|pago|"auto"}. Writes one D1 row and
@@ -2041,13 +2060,39 @@ async function handleConversationsList(env: Env, url: URL): Promise<Response> {
   // got last time: when nothing the list renders has changed we answer with a
   // handful of index reads instead of the full query (D1 rows-read budget).
   // Search results are never short-circuited (q changes the result set).
-  const clientEtag = q ? null : url.searchParams.get("etag");
+  // Tag filter (?tags=a,b = carries ALL of them); never short-circuited either.
+  const tagKeys = parseTagFilter(url.searchParams.get("tags"));
+  const filtered = !!q || tagKeys.length > 0;
+  const clientEtag = filtered ? null : url.searchParams.get("etag");
   await ensureIndexes(env.DB);
-  const etag = q ? null : await conversationsEtag(env.DB);
+  const etag = filtered ? null : await conversationsEtag(env.DB);
   if (clientEtag && etag && clientEtag === etag) {
     return json({ unchanged: true, etag, now: nowSec() });
   }
-  const rows = await listConversations(env.DB, limit, offset, q);
+  const tagsReady = filtered ? await ensureTags(env.DB) : false;
+  let rows: Awaited<ReturnType<typeof listConversations>>;
+  if (tagKeys.length > 0) {
+    rows = tagsReady ? await listConversations(env.DB, limit, offset, q, { keys: tagKeys }) : [];
+  } else {
+    rows = await listConversations(env.DB, limit, offset, q);
+    // The search box also finds chats by tag name ("interes alto").
+    const like = q ? tagKey(q) : "";
+    if (like.length >= 3 && tagsReady && offset === 0) {
+      try {
+        const byTag = await listConversations(env.DB, limit, 0, null, { like });
+        const have = new Set(rows.map((r) => r.phone));
+        rows = [...rows, ...byTag.filter((r) => !have.has(r.phone))]
+          .sort((a, b) => (b.lastTs ?? 0) - (a.lastTs ?? 0))
+          .slice(0, limit);
+      } catch (err) {
+        console.warn("[tags] search by tag failed", String(err));
+      }
+    }
+  }
+  const tagMap = await tagsForPhones(
+    env.DB,
+    rows.map((r) => r.phone),
+  );
   const now = nowSec();
   // Template sends are stored as `[template:<name>]`; show what the lead saw
   // (texts are kv-cached per template name; fail-soft to the placeholder).
@@ -2073,6 +2118,7 @@ async function handleConversationsList(env: Env, url: URL): Promise<Response> {
     name: r.name,
     status: r.status,
     declined: declined.get(r.phone) ?? null,
+    tags: tagMap.get(r.phone) ?? [],
     lastBody: previewOf(r.lastBody, r.name),
     lastTs: r.lastTs,
     lastDirection: r.lastDirection,
@@ -2234,9 +2280,9 @@ async function interestForPanel(
   phone: string,
   campaignId: number | null,
   campaignName: string | null,
-): Promise<{ interest: Awaited<ReturnType<typeof interestForPhone>>; interestOffers: ReturnType<typeof offerOptions> }> {
+): Promise<{ interest: Awaited<ReturnType<typeof interestForPhone>>; interestOffers: ReturnType<typeof offerOptions>; tags: string[] }> {
   const interest = await interestForPhone(env.DB, phone);
-  return { interest, interestOffers: offerOptions({ campaignId, campaignName, now: nowSec() }, interest) };
+  return { interest, interestOffers: offerOptions({ campaignId, campaignName, now: nowSec() }, interest), tags: await tagsForPhone(env.DB, phone) };
 }
 
 async function armedTrialRows(

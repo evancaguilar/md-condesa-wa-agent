@@ -888,6 +888,30 @@ Button (URL): **Ver mi primera clase** / **See my first class** →
 (bfc); `{{1}}` = the signed token. No footer. Bodies are generated from
 client.mjs copy — a copy change needs a new seed key + Meta re-review.
 
+## 21. curso_invierno_inscripcion_es — Utility (Curso de Invierno payment confirmation) — NOT submitted yet
+
+The parent's confirmation after the course page's paid signal when the 24 h
+window is closed or the phone never wrote to the bot
+(src/cron/course-followups.ts processCoursePaidConfirm; open window ⇒ the same
+text free-form from `courses[0].paidConfirm.text`). Name in
+`courses[0].paidConfirm.template`. Language `es`. No buttons, no footer. The
+code sends it only once Meta lists it APPROVED; until then a closed-window
+parent gets nothing and ops_log says to write by hand. **Not submitted by the
+worker** — submit by hand (WhatsApp Manager or the blast template endpoint).
+Templates can't branch, so it keeps "tu peque" for any number of children.
+
+**ES (`curso_invierno_inscripcion_es`)** — `{{1}}` = the option (+ ", N niños" when 2+; the course name when the site sent no option)
+> ¡Hola! Te escribimos de MD Condesa 🙌 Recibimos tu pago y tu inscripción al Curso de Invierno está confirmada: {{1}}.
+>
+> ¡Qué gusto que se sumen! 🥋 Nos emociona muchísimo recibirlos y estamos seguros de que tu peque la va a pasar increíble.
+>
+> Dónde: Av. México 49, 1er piso, Col. Hipódromo, frente al Parque México.
+> Qué llevar: ropa deportiva, un snack, botella de agua y chanclas para ir al baño. Se entrena descalzo.
+>
+> Muy pronto te mandamos más información por aquí. Si tienes cualquier duda, escríbenos.
+
+Sample `{{1}}`: "Curso completo 9 am – 2 pm".
+
 ---
 
 # Blast templates (bulk sends, docs/blasts.md) — Marketing
@@ -934,3 +958,25 @@ expiry rule applies: 21:00 CDMX same day).
 Suggested first three (copy TBD by Evan): a monthly promo (adults), a kids /
 Baby Fight Club invitation, and a "te esperamos de vuelta" reactivation for
 leads who never booked.
+
+---
+
+## 19. como_llegar — Utility (VIDEO header) — submitted by the worker 2026-12-17
+
+The entrance clip for a trial lead who has not confirmed on the day of the
+class and whose 24h window is closed (src/services/directions-video.ts). The
+clip is the template's **video header**: it plays in the chat, it is not a
+link. Meta reviews the template with the sample video the worker uploads
+(src/cron/template-seed-directions.ts → Resumable Upload API); at send time
+the header takes the hosted mp4 by link (`savedVideos` row named in
+`directionsVideo.videoId`). Copy lives in client.mjs `directionsVideo.templateEs/En`;
+a copy change needs a new template name + seed key + review.
+
+**ES (`como_llegar_es`)**
+> [VIDEO] Hola {{1}}, hoy es tu clase de prueba en MD Condesa 🥋 Te dejo este video para que llegues sin perderte. Estamos en Av. México 49, 1er piso, frente al Parque México, arriba de Santas Conchas.
+
+**EN (`como_llegar_en`)**
+> [VIDEO] Hi {{1}}, your trial class at MD Condesa is today 🥋 Here's a video so you find us easily. We're at Av. México 49, 1st floor, across from Parque México, above Santas Conchas.
+
+Variables: {{1}} name. No buttons.
+

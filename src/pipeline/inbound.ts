@@ -110,6 +110,7 @@ import { skipAcknowledgementTurn } from "./ack-gate.js";
 import { compileSafetyPatterns, matchesSafety } from "./safety.js";
 import { sendText, WindowClosedError } from "../services/send.js";
 import { afterBookingConfirmed, personalizeBookingConfirmation } from "../services/cuestionario.js";
+import { isSameDayConfirm, sendDirectionsVideo } from "../services/directions-video.js";
 import {
   bookingSlot,
   burstHasQuestion,
@@ -197,7 +198,16 @@ import {
   withScheduleMarker,
 } from "../services/schedule-image.js";
 import { RESIDENCY_GATE_KEY, dropInPrices } from "../services/residency.js";
-import { COURSE_FOLLOWUPS_KEY, COURSE_FREE_DAY_KEY, COURSE_TRIAL_FIRST_KEY, isCourseLead } from "../services/course.js";
+import {
+  COURSE_FOLLOWUPS_KEY,
+  COURSE_FREE_DAY_KEY,
+  COURSE_PRESALE_KEY,
+  COURSE_TRIAL_FIRST_KEY,
+  activeCourseFor,
+  coursePresaleSoldKey,
+  isCourseLead,
+  parsePresaleSold,
+} from "../services/course.js";
 import { isEventLead } from "../services/event.js";
 import { detectLanguage } from "../services/lang-detect.js";
 import { setQualification } from "../db/queries.js";
@@ -819,27 +829,32 @@ export async function processInbound(
   // goes on to the brain exactly as before.
   let reschedule = false;
   try {
-    const reminders = await trialReminderRows(env.DB, msg.phone);
+    const reminderRows = await trialReminderRows(env.DB, msg.phone);
     const reminderReply = classifyReminderReply({
       body,
       kind: msg.kind,
-      reminders,
+      reminders: reminderRows,
       now: nowSec,
     });
     const qrOn = trialQrEnabled();
     const affirmative =
       qrOn &&
       reminderReply === null &&
-      typedAffirmativeConfirms({ enabled: qrOn, body, kind: msg.kind, reminders, lastOutboundTs, now: nowSec });
+      typedAffirmativeConfirms({ enabled: qrOn, body, kind: msg.kind, reminders: reminderRows, lastOutboundTs, now: nowSec });
     if (
       (reminderReply === "confirm" || affirmative) &&
       qrOn &&
       (await reconfirmWithTrialQr(env, msg.phone, {
-        recordId: reminderRecordId(reminders, nowSec),
+        recordId: reminderRecordId(reminderRows, nowSec),
         caption: trialQrReconfirmCaption(contact.lang, greetingName(contact.name), CLIENT.copy),
         nowSec,
       }))
     ) {
+      // Same as the plain confirm below: a day-of «Ahí estaré» also gets the
+      // entrance clip (once per lead, never throws), right after the QR.
+      if (reminderReply === "confirm" && isSameDayConfirm(reminderRows, nowSec)) {
+        await sendDirectionsVideo(env, msg.phone, "confirm");
+      }
       console.log(`[inbound] reminder confirm from ${msg.phone}; QR sent, no brain turn`);
       return;
     }
@@ -853,6 +868,9 @@ export async function processInbound(
           if (!(err instanceof WindowClosedError)) throw err;
         }
       }
+      // Day-of confirmation → the entrance clip, once per lead (the tap
+      // opened the 24h window; never throws).
+      if (isSameDayConfirm(reminderRows, nowSec)) await sendDirectionsVideo(env, msg.phone, "confirm");
       console.log(`[inbound] reminder confirm from ${msg.phone}; no brain turn`);
       return;
     }
@@ -1148,6 +1166,8 @@ export async function buildBrainContext(
   const courseFreeDay = ((await kvGet(env.DB, COURSE_FREE_DAY_KEY).catch(() => null)) ?? "").trim() !== "0";
   // Trial first for course leads (services/course.ts): missing / unreadable = ON (needs the free day on).
   const courseTrialFirst = ((await kvGet(env.DB, COURSE_TRIAL_FIRST_KEY).catch(() => null)) ?? "").trim() !== "0";
+  // Presale for course leads (services/course.ts): missing / unreadable = ON.
+  const coursePresale = ((await kvGet(env.DB, COURSE_PRESALE_KEY).catch(() => null)) ?? "").trim() !== "0";
   // The course page's paid signal (cron/course-followups.ts): [] when off / none / unreadable.
   const coursePaid = await loadCoursePaid(env, phone, nowSec);
   const windowOpen =
@@ -1160,6 +1180,11 @@ export async function buildBrainContext(
     const camp = await getCampaign(env.DB, fresh.campaign_id);
     if (camp) campaign = { name: camp.name, info: camp.info };
   }
+  // Presale places: children paid on the course page since it started (0 when none / unreadable).
+  const presaleCourse = coursePresale ? activeCourseFor(campaign?.name, nowSec) : null;
+  const coursePresaleSold = presaleCourse?.presale
+    ? parsePresaleSold(await kvGet(env.DB, coursePresaleSoldKey(presaleCourse.key)).catch(() => null))
+    : 0;
 
   // The clicked ad's own text rides along even when it isn't mapped to any
   // campaign, so the brain can still infer program/audience from the creative.
@@ -1240,6 +1265,8 @@ export async function buildBrainContext(
     courseGate,
     courseFreeDay,
     courseTrialFirst,
+    coursePresale,
+    ...(coursePresaleSold ? { coursePresaleSold } : {}),
     ...(coursePaid.length ? { coursePaid } : {}),
   };
 
@@ -1689,8 +1716,15 @@ async function routeResult(
     if (qualUpdate) {
       try {
         const fresh = await getContact(env.DB, phone);
-        const merged = mergeQualUpdate(parseQualification(fresh ?? ctx.contact), qualUpdate);
+        const before = parseQualification(fresh ?? ctx.contact);
+        const merged = mergeQualUpdate(before, qualUpdate);
         if (merged) await setQualification(env.DB, phone, JSON.stringify(merged));
+        // The child's name told after a booking made without it (2026-12-15):
+        // onto the CRM row too (fill-if-empty, services/lead-sync.ts). syncLead
+        // never throws.
+        if (merged && qualUpdate.child_name && qualUpdate.child_name !== before.child_name) {
+          await syncLead(env, phone, "child_name_updated");
+        }
       } catch (err) {
         console.error("[routeResult] qualification update failed", phone, err);
       }

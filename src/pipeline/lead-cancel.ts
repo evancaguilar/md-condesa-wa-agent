@@ -23,7 +23,7 @@ export type LeadCancelIntent = "cancel" | "reschedule";
 
 /** The pre-class rows a cancellation retires (the reminders + the first
  *  no-show touch armed with the booking). */
-export const TRIAL_CANCEL_KINDS = ["trial_confirm", "day_before", "same_day", "no_show_hoy"] as const;
+export const TRIAL_CANCEL_KINDS = ["trial_confirm", "day_before", "same_day", "directions_video", "no_show_hoy"] as const;
 
 /** Lowercase, accents stripped, punctuation → space (ñ → n). */
 function norm(text: string): string {

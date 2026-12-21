@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS pending_approvals(
 
 CREATE TABLE IF NOT EXISTS followups(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  phone TEXT, kind TEXT,             -- trial_confirm|day_before|same_day|attendance_check|no_show_1|no_show_d3|reengage_7d|post_trial_d0|post_trial_d2|post_trial_d5|nudge_1h|nudge_6h|nudge_8h|nudge_d2|nudge_d3|nudge_d4|nudge_d5|nudge_d7|course_same_day|course_next_day|course_early_price|course_last_call|student_kit|custom
+  phone TEXT, kind TEXT,             -- trial_confirm|day_before|same_day|attendance_check|no_show_1|no_show_d3|reengage_7d|post_trial_d0|post_trial_d2|post_trial_d5|nudge_1h|nudge_6h|nudge_8h|nudge_d2|nudge_d3|nudge_d4|nudge_d5|nudge_d7|course_same_day|course_next_day|course_early_price|course_last_call|course_paid_confirm|student_kit|custom
                                      -- NOTE: `kind` has no CHECK constraint, so new kinds (2026-09-21: no_show_d3, post_trial_*) need NO migration.
   due_at INTEGER, status TEXT DEFAULT 'scheduled', -- scheduled|sent|cancelled|skipped_optout | blast rows also: paused|failed (docs/blasts.md)
   airtable_record_id TEXT, note TEXT, created_at INTEGER,
@@ -197,3 +197,23 @@ CREATE TABLE IF NOT EXISTS lead_interest(
   PRIMARY KEY (phone, offer_key)
 );
 CREATE INDEX IF NOT EXISTS idx_lead_interest_offer ON lead_interest(offer_key, level, updated_at);
+
+-- ---- contact_tags: tags on a contact (2026-12-16) ----
+-- Created BY THE WORKER on first use (services/tags-db.ts ensureTags, kv guard
+-- migr_contact_tags_2026_12_16); mirrored here for fresh installs. One row per
+-- (phone, tag key); tag_key = lowercase, no accents. source = bot | manual;
+-- removed = 1 is a tombstone (a person took the bot's tag off: the bot does
+-- not put it back).
+
+CREATE TABLE IF NOT EXISTS contact_tags(
+  phone TEXT NOT NULL,
+  tag_key TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'bot',
+  set_by TEXT,
+  removed INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (phone, tag_key)
+);
+CREATE INDEX IF NOT EXISTS idx_contact_tags_key ON contact_tags(tag_key, removed, phone);

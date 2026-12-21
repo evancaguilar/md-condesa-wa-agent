@@ -21,6 +21,7 @@
 // idx_messages_phone_ts, one primary-key read of lead_interest, at most one
 // two kv reads and one 3-kind followups lookup; a write only when the level moves.
 
+import { syncBotTags } from "./tags-db.js";
 import type { Env } from "../types.js";
 import { CLIENT } from "../client.gen.js";
 import { getContact, kvGet, recentMessages } from "../db/queries.js";
@@ -198,6 +199,8 @@ async function gradePhone(env: Env, phone: string, opts: GradeOpts): Promise<Gra
     declinedText: decline?.text ?? null,
   });
   const change = interestChange(prev, offer, verdict);
+  // Tags follow the level (services/tags.ts): the offer tag + one level tag.
+  if (opts.write) await syncBotTags(env.DB, phone, offer.label, change.level, Math.floor(Date.now() / 1000));
   if (!change.write) {
     return { offer, level: change.level, reasons: prev?.reasons ?? [], changed: false, previous: prev?.level ?? null, tag: null };
   }
@@ -241,6 +244,7 @@ export async function markInterestPaid(env: Env, phone: string, offer: InterestO
     if (prev?.level === "pago") return;
     const change = levelChange(prev, offer, "pago", ["pagó en la página"]);
     await writeRow(env.DB, phone, offer, change, null, now);
+    await syncBotTags(env.DB, phone, offer.label, "pago", now);
     await moveCrmTag(env, phone, change.tagAdd, change.tagRemove);
   } catch (err) {
     if (!missingTable(err)) console.warn("[lead-interest] paid mark failed", phone, String(err));

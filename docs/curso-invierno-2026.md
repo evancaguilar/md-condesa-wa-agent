@@ -139,7 +139,7 @@ Unknown fields are ignored; a known field with the wrong type is a 400. Body ≤
 
 **Retry guidance.** The call is idempotent on `paymentId`, so retrying (or calling from both `/api/invierno/pagar` and `/api/invierno/webhook` for the same payment) is safe: the second call answers `duplicate:true` and does nothing. Never block or fail the family's checkout on this call: run it in `waitUntil` after the payment is approved, with a 5 s timeout, and retry on network errors / 5xx / 503 up to 3 times (1 s, 5 s, 30 s). The Mercado Pago webhook is the natural safety net: calling it there too (after the existing `saveSignup`) covers a failed call from `/pagar`.
 
-**What the bot does.** Matches the phone to an existing chat (exact 521 / 52 shapes, then last 10 digits); stores kv `course_paid:<courseKey>:<phone>`; cancels the phone's scheduled course steps and free-trial drip nudges; posts ONE line to #wa-leads (last 4 digits, option, amount; never the name). From then on, while the course runs: no course step or drip nudge is armed or sent (stop `course_paid`), and the brain's `<curso>` block says the family already paid (logistics only; payment, invoices, changes, another child → a person). An unknown phone still gets the marker and the note; no contact is created and nothing is sent to the parent. `contacts.status` is not changed.
+**What the bot does.** Matches the phone to an existing chat (exact 521 / 52 shapes, then last 10 digits); stores kv `course_paid:<courseKey>:<phone>`; cancels the phone's scheduled course steps and free-trial drip nudges; posts ONE line to #wa-leads (last 4 digits, option, amount; never the name). From then on, while the course runs: no course step or drip nudge is armed or sent (stop `course_paid`), and the brain's `<curso>` block says the family already paid (logistics only; payment, invoices, changes, another child → a person). An unknown phone still gets the marker and the note; no contact is created. Since 2026-12-15 the parent gets a WhatsApp confirmation, queued here and sent by the cron (§8). `contacts.status` is not changed.
 
 **Today (site `origin/main`)** nothing calls the bot: `functions/api/invierno/pagar.js` `onRequestPost` charges (`createPayment`), saves the Airtable rows (`saveSignup`) and posts to `INVIERNO_SLACK_WEBHOOK` (`notifySlack`); `functions/api/invierno/webhook.js` re-reads the payment and re-saves on a missed write. Both have the parent's phone at that point (`order.parent.phone`, from the form, normalized by `normPhone` in `functions/_lib/agendar.js` to 10 digits or `+<digits>`; the webhook unpacks it from the payment's `metadata.invierno`). The site change is one helper, called in both places with `{ phone: order.parent.phone, courseKey: "invierno-2026", paymentId: String(p.id), amount: p.transaction_amount, option: describe(order), children: order.kids.length }`.
 
@@ -268,3 +268,88 @@ WHERE id = 17;
 ```
 
 (The third UPDATE replaces only the unique opening of bullet 3 above; the rest of that bullet is unchanged.) The replay fixtures of the course cases carry the resulting text, reconstructed from this doc and the quoted live lines (not a D1 copy).
+
+## 7. Review fixes 2026-12-15 (branch `fix/course-review-1215`, NOT pushed)
+
+1. **First-day guarantee.** `courses[0].firstDayGuarantee: true` (client.mjs). Every `<curso>` block (normal and trial first) carries one line (`courseGuaranteeLine`): after the course's FIRST day, a child who does not want to continue ⇒ 100% back; use it when the parent hesitates ("quiero ver si le gusta", "lo consulto con mi pareja", price doubts, or wants the free class first but the early price ends before it) ⇒ they can reserve now without risk. Nothing broader: no other refunds, no make-up days.
+2. **Booking never waits for a name** (all bookings, not only the course). `book_trial` books with the name the lead gave, else the WhatsApp profile name; the child's name is optional and asked AFTER the confirmation («¿Cómo se llama tu peque, para avisarle al coach?»); when it arrives (`send_reply.child_name`) it is written to the Leads row («Nombre Del Niñ@», fill-if-empty). A reply that holds a concrete slot while asking for a name («Les aparto mañana a las 4 pm. ¿Me confirmas tu nombre…?») now gets the one corrective booking call (`holdsSlotForName`, brain/booking-retry.ts). persona.md / intake.md lines that asked names first were rewritten (no new rules).
+3. **Soft deferral delays, it does not stop** (course steps only; the adult drip is unchanged). "Lo voy a consultar con mi esposo", "sí me encantaría, mañana los contacto", "te confirmo", "mañana te aviso": no same-day step (stop `course_soft_deferred`); the day-after step goes no sooner than 20 h after the parent's message (08:00 if that lands at night); `course_early_price` / `course_last_call` keep their day (held to the 20 h mark only while it still falls that same day before 20:30). A brain `lead_declined` on such a message is read as a soft deferral for the course steps (`courseSoftDecline`); "no me interesa", "está caro", a complaint or an opt-out still stop everything. A dated deferral ("en enero", "la próxima semana") keeps the old behaviour.
+4. **No «aparta tu lugar» before the free class.** While the booked free class is still ahead (booking reminder rows scheduled, or the chat booking marker's slot not started) every course step, the dated ones included, closes with `course_free_day_booked` («tiene su clase gratis agendada y aún no llega»). After the class the post-class course copy and the dated steps go as before.
+
+No new kill switch: `course_followups` / `course_free_day` still turn the course steps off. Tests: `test/course-review-1215.test.ts` (+ two tests in `test/course-free-day.test.ts` updated). Eval case: `kid-picks-day-booked-without-name` (validated only, not run).
+
+### Campaign #17 text — POLÍTICAS (Evan applies after the deploy)
+
+Replace «POLÍTICAS: no hay reembolsos ni reposición de días que el niño falte…» with:
+
+```
+POLÍTICAS: Garantía del primer día: si después del primer día del curso tu hijo o hija no quiere continuar, te devolvemos el 100% de lo que pagaste. Fuera de eso no hay reembolsos ni reposición de días que el niño falte.
+```
+
+## 8. WhatsApp confirmation when a payment arrives (2026-12-15, branch `fix/course-review-1215`, NOT pushed)
+
+The thank-you page promises «Te escribimos por WhatsApp para confirmar». Now the bot does:
+
+1. The paid signal (§5), when it is new and the option does not start with «PRUEBA», queues ONE row `course_paid_confirm` per payment id (due now; 08:00 CDMX if it arrives during quiet hours). The route itself sends nothing and its answer is unchanged.
+2. The 5-minute cron sends it. Open 24 h window (the parent wrote less than 23 h 45 min ago) ⇒ the free-form text below; window closed or the phone never wrote to the bot ⇒ the template `curso_invierno_inscripcion_es` with `{{1}}` = the option. A template Meta has not APPROVED ⇒ nothing sent, one ops_log note («Escríbele a mano»).
+3. Once per payment id (kv `course_paid_confirm_sent:<paymentId>`). A second child paid apart = a second payment = a second confirmation.
+4. Opt-out stops it. A decline, a hand-off, the `course_paid` stop and the paid cancel do not.
+5. **Switch** `course_paid_confirm` (missing = on, "0" = off).
+
+Text (Evan's wording; config `courses[0].paidConfirm.text`). `{opcion}` = the site's option, plus ", N niños" when 2+; with 2+ children "tus peques la van a pasar increíble"; with no option the ": {opcion}" clause is dropped:
+
+```
+¡Hola! Te escribimos de MD Condesa 🙌 Recibimos tu pago y tu inscripción al Curso de Invierno está confirmada: {opcion}.
+
+¡Qué gusto que se sumen! 🥋 Nos emociona muchísimo recibirlos y estamos seguros de que tu peque la va a pasar increíble.
+
+Dónde: Av. México 49, 1er piso, Col. Hipódromo, frente al Parque México.
+Qué llevar: ropa deportiva, un snack, botella de agua y chanclas para ir al baño. Se entrena descalzo.
+
+Muy pronto te mandamos más información por aquí. Si tienes cualquier duda, escríbenos.
+```
+
+Template body: docs/templates.md §21 (NOT submitted yet; one fixed wording, "tu peque").
+
+
+## 9. Presale weekend, no free class (Evan, 2026-12-19; live)
+
+Evan: the bot must not offer course leads a trial class for Monday. This weekend: 5 places left, presale price = 20% off the regular price. If on Monday they do not love it, a refund (the first-day guarantee). Paying on Monday = the regular price.
+
+Config `client.mjs → courses[0].presale`; kill switch kv `course_presale` (missing = ON, "0" = off: §6 applies again).
+
+| When (CDMX) | Free class | Price the bot gives |
+|---|---|---|
+| Sat Dec 19 – Sun Dec 20 | none (no regular class, no free first hour, `book_trial` refused) | presale: full $6,376 / $4,376 · week $2,376 / $1,576 · day $920 / $640 (regular named next to it) |
+| From Mon Dec 21 | none | regular: full $7,970 / $5,470 · week $2,970 / $1,970 · day $1,150 / $800 |
+
+- "Quedan N lugares" is said once, with the price. N = `presale.seatsLeft` (5) minus the children paid on the page since the presale started (kv `course_presale_sold:invierno-2026`, fed by the paid signal of §5; PRUEBA payments never count). At zero the bot names no number and does not say the course is full; the page hides its line and keeps selling. `GET /api/course/sold?course=invierno-2026` → `{ok:true, sold:N}` is public (a count only) and feeds the page.
+- A parent who wants to try first gets the first-day guarantee, never a class.
+- Close: the page (`presale.payOnline: true`); it charges the presale price until Sun Dec 20 23:59:59 CDMX and shows 5 places (`md-condesa-site/curso-de-invierno/config.js`: `prices` second column, `prontoPagoEnds`, `seatsLeft`). With `payOnline: false` a person sends the payment link instead.
+- Follow-up `copy.presale` (Evan's OK 2026-12-19; «y quedan 5 lugares» is the `{lugares}` placeholder), sent once by `course_same_day` or `course_next_day`:
+
+> Hola{nombre}, te escribo porque el Curso de Invierno empieza este lunes 21 de diciembre y quedan 5 lugares. Este fin de semana todavía puedes apartar con precio de preventa, 20% menos que el precio normal: el curso completo queda en $6,376 de 9 am a 2 pm o en $4,376 de 9 am a 12 pm. Si después del primer día tu peque no quiere seguir, te devolvemos el 100% de lo que pagaste. Desde el lunes el precio es el normal. Te aparto su lugar?
+
+Staff rule 4 of §6 («la primera hora del lunes 21 es gratis») no longer applies while the switch is on.
+
+### Free trial day on Monday, only on the parent's ask (Evan, 2026-12-19 afternoon; branch `feat/course-free-monday`, NOT live until pushed)
+
+Why: the afternoon blast to course leads gives two ways in — reserve this weekend with the presale price, or come on Monday Dec 21 for a free trial day of the course if a place is left (enrolling after it = the regular price) — and carries the quick reply «Día gratis el lunes». The presale rule above would have answered that button with "no free classes".
+
+Config `courses[0].presale.freeTrialDay: { date: "2026-12-21", from: "09:00" }`. It applies while the presale applies (phase live or over), the family has not paid, and it is before that date and hour (CDMX). Remove the key (+ `npm run build`) to retire it. **No switch of its own**: `course_presale` = "0" turns the presale off and this exception with it (§6 applies again, with its own free first hour). **Corrected 2026-12-19 17:00 (Evan): only the FIRST HOUR of the course on Monday (from 9:00) is free, not the whole day; staying the full day means enrolling (first-day guarantee applies).**
+
+| When (CDMX) | The parent asks to try first / for a free class / «Día gratis el lunes» |
+|---|---|
+| Sat Dec 19 – Sun Dec 20 | Monday Dec 21 at 9:00 am, a free trial day of the course, only if a place is left; a person confirms; enrolling after it = regular price, so reserving now at the presale price with the guarantee is the safer option |
+| Mon Dec 21 before 9:00 | the same day; enrolling = regular price (the presale ended), the guarantee still applies |
+| From Mon Dec 21 9:00 | as before: no free class, the first-day guarantee |
+
+- The bot never offers it on its own: the presale price stays the goal and the first offer (`coursePresaleLines` is unchanged apart from the two lines below).
+- Nothing is booked and nothing is promised: no `book_trial` (`freeDayBookingError` refuses it and tells the model the same answer), no "te esperamos", no statement that there is or is not a place. The reply says «una persona del equipo te escribe para confirmar» — that phrase hands the chat to the team (#wa-leads task) — with `escalation_reason "día gratis lunes Curso de Invierno"`. **Staff confirm each family by hand.**
+- `<curso>` block (`courseNoFreeClassLine` + `coursePresaleFreeTrialLine` in `src/services/course.ts`): the "no free class" rule names the one exception, and the next line carries it.
+- Outgoing guards (`src/brain/claude.ts`), for a lead the free trial day applies to and nobody else:
+  - capacity guard (`factGuardIssues`): a reply that names that Monday may carry the place **condition** («solo si todavía queda lugar», «siempre que haya cupo» — `coursePlaceConditionNeutral`). A **claim** («todavía hay lugar», «ya no hay lugar») is still held.
+  - slot guard (`guardUnverifiedSlotClaim`): «el lunes a las 9 am» without the day of the month is that trial day, not a regular Kids class (`courseFreeTrialSlotNeutral`). Another hour or another weekday is still judged.
+  - The booking-claim guard is untouched: «te esperamos el lunes» is still held.
+- Not changed: the follow-ups (`copy.presale` once per lead), the residency line of the regular free trial (a course lead with a "does not live in CDMX" signal can still be asked where they live before the answer).
+- Tests: `test/course-presale.test.ts`. Eval cases `course-presale-free-monday-on-ask` (new) and `course-presale-no-trial-class` (its last message no longer asks for a trial): shape validated only, `npm run evals` was NOT run.

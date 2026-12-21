@@ -1,6 +1,86 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-15** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-19** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### 2026-12-19 (afternoon): Curso de Invierno — free trial day on Monday, only when the parent asks — branch `feat/course-free-monday`, committed locally, **NOT live until pushed**
+
+Why: the afternoon blast tells course leads they can reserve this weekend with the presale price OR come on Monday Dec 21 for a free trial day if a place is left (regular price if they enrol after it), with the quick reply «Día gratis el lunes». The presale rule below would have answered that button with "no free classes".
+
+- Config `courses[0].presale.freeTrialDay: { date: "2026-12-21", from: "09:00" }`. Until Monday 9:00 CDMX, while the presale applies (live or over) and the family has not paid: a parent who asks to try first, asks for a free or trial class, or taps the button is told the child can come that Monday at 9:00 am only if a place is left, that a person from the team writes to confirm (hand-off phrase, `escalation_reason "día gratis lunes Curso de Invierno"`), and that enrolling after that day is the regular price. No `book_trial`, no promise of the place. The bot never offers it on its own: the presale stays the first offer. From Monday 9:00, or without the key: exactly the behavior of the entry below. **Corrected 2026-12-19 17:00 (Evan): only the FIRST HOUR of the course on Monday (from 9:00) is free, not the whole day; staying the full day means enrolling (first-day guarantee applies).**
+- **No new switch**: `course_presale` = "0" turns the presale off and this exception with it.
+- Two outgoing guards let that one reply through, for that lead only (`src/brain/claude.ts` + `src/services/course.ts`): the capacity guard accepts the place condition («solo si todavía queda lugar»; a claim that there is or is not a place is still held), and the slot guard does not read «el lunes a las 9 am» as a regular Kids class.
+- Staff: every such ask becomes a #wa-leads task; a person confirms the place by hand.
+- Tests: `test/course-presale.test.ts` (+8), 2661 green. Eval cases: new `course-presale-free-monday-on-ask` (the trial ask → the free Monday answer); `course-presale-no-trial-class` now ends on a price question (the parent does not ask → no free class is mentioned). Both validated for shape only: **`npm run evals` was NOT run.** Details: docs/curso-invierno-2026.md §9.
+
+### 2026-12-19: Curso de Invierno — presale weekend, no free class — pushed to main 2026-12-19 (Evan's OK: "deploy presale")
+
+Why: on Sat Dec 19 the bot offered a course parent a free regular class on Monday Dec 21 (the day the course starts). Evan: no trial class; this weekend 5 places left and a presale price of 20% off; a refund if the child does not like the first day; the regular price from Monday.
+
+- `courses[0].presale` in client.mjs (`from` 2026-12-19, `until` 2026-12-20, `pct` 20, `seatsLeft` 5, `regular` prices as on the page, `payOnline: false`). Presale prices are computed (regular × 0.8): full $6,376 / $4,376, week $2,376 / $1,576, day $920 / $640.
+- From `from` on, a course lead has no free-day phase and no trial first (`courseTrack`): no regular free class, no free first hour on Monday. `book_trial` is refused for a course lead (`freeDayBookingError`). A trial ask stays on the course track and is answered with the first-day guarantee.
+- Through Sun Dec 20 the `<curso>` block is `coursePresaleLines`: presale and regular prices, "quedan 5 lugares", the guarantee, regular price from Monday. From Monday `coursePresaleOverLines`: regular price, still no free class.
+- Close: the page (`presale.payOnline: true`). md-condesa-site 7e7cd36 (live 2026-12-19) charges the presale price through Sun Dec 20 23:59:59 CDMX and shows 5 places; it reuses the early-price mechanism (`prices` second column + `prontoPagoEnds`). With `payOnline: false` a person sends the payment link (`escalation_reason "preventa Curso de Invierno"`).
+- Follow-ups: `course_same_day` / `course_next_day` send `copy.presale` once per lead (stop `already_said` when one of our messages already names the presale). No template change.
+- Switch `course_presale` (kv, missing = ON, "0" = off: the free-day / trial-first behavior again).
+- Tests: `test/course-presale.test.ts` (9) + one DB case in `test/course-paid-confirm.test.ts`, 2653 green. Eval case `course-presale-no-trial-class` validated only: **`npm run evals` was NOT run** (no API key in the session).
+- Workers Builds deployed the commit from the branch push, before the push to main (`/health` rev matched it): a pushed branch is NOT a safe parking place for this worker.
+- Evan confirmed 2026-12-19: unrounded prices, siblings' 10% on top of the presale, the follow-up wording.
+- **Places count down** (Evan, 2026-12-19): each paid signal that arrives while the presale is live adds its children to kv `course_presale_sold:invierno-2026` (never a PRUEBA payment, once per payment id). The bot says `seatsLeft` minus that count (`presaleSeatsLeft`); at zero it names no number and never says the course is full. Public `GET /api/course/sold?course=<key>` → `{ok, sold}` (a count only); the page reads it through its own `/api/invierno/lugares` and shows the same number, hiding the line at zero. The checkout itself is not limited by the count. To correct the count by hand: set that kv row in the D1 console.
+
+### 2026-12-17: the entrance video goes out on its own, once per lead — pushed to main 2026-12-17 (Evan's OK)
+
+Why: several trial leads got lost finding the door. The clip that shows the way in (`tour-academia.mp4`, saved video `tour`) only went out when staff tapped 📹; the automatic booking video (`confirmar-reserva.mp4`) is Evan's personal message and shows no directions. Evan: one video only, on the day of the class — not at booking (two videos back to back is heavy).
+
+- `src/services/directions-video.ts` + `directionsVideo` in client.mjs (`videoId` of a `savedVideos` row, caption ES/EN, template body ES/EN). Best-effort, never throws.
+- **Lead confirms on the day-of reminder** («Ahí estaré», inbound gate 5b', only when a `same_day` reminder went out in the last 12 h): the clip goes by link with the caption.
+- **Lead does not confirm**: followup kind `directions_video`, armed when the day-of reminder goes out (cron row and reception's "send now"), due 2 h before class (at least 30 min after the reminder, at most 20 min before class). Same send-time guard as the reminders (moved / cancelled in chat / attended / class started / closed day). Window open → by link; closed → template `como_llegar_es/_en` with the clip as its VIDEO header.
+- **Booked today after the reminder slot** (no day-of reminder is coming): the row is armed by `scheduleTrialSequence`, ~30 min after booking.
+- Once per lead: kv timestamp claim `directions_video:<phone>` (30 days); a failed send releases it. The row is in `TRIAL_CANCEL_KINDS` and `cancelReminderRowsForRecord`.
+- Template submitted by the worker (`src/cron/template-seed-directions.ts`, kv `tpl_seed:como_llegar:2026-12-17`): downloads the mp4, uploads it as the review sample, creates both languages, one #bot-ops note. **Until Meta approves it, a lead with a closed window who does not confirm gets no clip** (the send fails soft and the row closes). docs/templates.md §19.
+- Switch `directions_video` (kv, missing = ON, "0" = off; in `/admin/api/switches`). Remove the `directionsVideo` block + build to retire it.
+- IG/FB leads: by link only (no template on Messenger).
+- Site schedule fixed the same day (md-condesa-site 988b9e6, live): Baby Fight Club Saturday is Nivel 2 2:15 pm + Nivel 1 3:00 pm on `js/schedule-data.js`, the FAQ, `/tu-primera-clase-bebes/` (trial 2:15 pm) and the generated pages. The 2026-12-03 edit had only ever lived on Evan's machine; a build against GitHub main now reproduces the committed KB (`2026-12-17+58f7e2821dfe`). Not checked: the Airtable view behind the babies' booking form.
+- Tests 2643 green (`test/directions-video.test.ts`, one DB case in `test/lead-cancel.test.ts`).
+
+### 2026-12-16: tags on a contact (replaces the interest chip) — branch `feat/lead-interest` (tags pushed to main 2026-12-16; first-run fix + compact notices committed, NOT pushed)
+
+Why: the interest level of 2026-12-15 showed on a chat but could not be searched ("interés alto" in the Chats search found nothing), and it was one fixed thing per offer. Evan: tags/labels instead, several per person, searchable alone or combined.
+
+- `src/services/tags.ts` (pure) + `tags-db.ts`: table `contact_tags` (phone + tag key; key = lowercase, no accents). **The worker creates the table and its index itself** on first use (kv guard `migr_contact_tags_2026_12_16`), and on that first run turns the stored `lead_interest` rows into tags. Nothing to paste; `schema.sql` mirrors it.
+- **Bot tags**, after each grading in `lead-interest-db.ts` (grading itself unchanged): the offer («Curso de Invierno», the seminar, the campaign name) and one level tag («Interés medio», «Interés alto», «Pagó»; «bajo» has no tag). The level tag moves up and down with the chat.
+- **People** (owner + staff): «🏷️ Etiqueta…» select in the chat's action row (level tags, tags in use, «➕ Nueva etiqueta…»), ✕ on a chip to take one off. `POST /admin/api/conversations/:phone/tags {add?, remove?}`. A level tag a person set stays (only a payment replaces it); a bot tag a person took off is not put back (tombstone row).
+- **Find them**: «🏷️ Etiquetas…» in the Chats filter bar: pick one or several (the chat must carry all), together with the search text if any; answered by the server (`GET /admin/api/conversations?tags=a,b`), not from the 100 chats in memory. The search box also matches tag names, accents or not. Tag chips show on every row of the list. `GET /admin/api/tags` = tags in use with counts.
+- The «🔥 Interés…» select and the per-offer chip are gone from the panel; `POST …/interest`, `/admin/api/interest` and the backfill endpoint still exist. `lead_interest` stays as the bot's working table.
+- Known limits: one level tag per contact (a lead in two offers shows the level of the offer graded last); the Airtable `Tags` write is unchanged (bot's «Interés alto: <oferta>» for courses and events only; tags added by hand stay in the panel); a tag filter shows the 100 most recent matches; old campaigns have no tags until the backfill endpoint is run for them.
+
+- First-run fix (same day): creating the table is 3 statements (`ensureTags`); the stored interest levels are carried into tags once from `GET /admin/api/tags` in a few multi-row inserts (kv guard `migr_contact_tags_carry_2026_12_16`). The first version inserted row by row inside the inbound turn and the table never appeared on live D1.
+- Chat window, second pass (committed, NOT pushed): the transcript keeps at least 160 px on desktop; the draft cards shrink and scroll before it does; the trial-class card is one line at every width. Checked in a static mock with the real stylesheet at 900 px and 375 px, not in the live panel.
+- Chat window: the notices above the transcript («Bot en pausa», «Sin seguimiento», «En manos del equipo») are one line each at every width, cut with …, click to read the whole text; the ad card is collapsed to one line until clicked (was mobile-only). They used to wrap and cover most of the chat in a narrow pane.
+
+**Not verified:** the panel in a browser (filter, chips, editor: syntax check only), the first-run table creation on live D1, the Airtable tag write, rule accuracy on real chats. Checks: typecheck, 2,626 tests, build, dry-run.
+
+### 2026-12-15: Curso de Invierno — WhatsApp confirmation when a payment arrives — branch `fix/course-review-1215` (committed, NOT pushed, NOT deployed; waiting on Evan)
+
+Why: the site's thank-you page promises «Te escribimos por WhatsApp para confirmar»; until now the paid signal sent nothing to the parent.
+
+- `POST /api/course/paid` (non-duplicate payment, option not starting with «PRUEBA») queues ONE followups row of the new kind `course_paid_confirm` per payment id (`airtable_record_id = pay:<id>`), due now, or 08:00 CDMX when it lands in quiet hours. The route never sends and never fails because of it (a queue failure = one ops_log note).
+- The 5-minute cron sends it: open 24 h window (last inbound < 23 h 45 min ago) ⇒ Evan's free-form text (`courses[0].paidConfirm.text`, "tus peques" for 2+ children), logged as an `out_bot` row; window closed or no chat at all ⇒ the UTILITY template `curso_invierno_inscripcion_es` with `{{1}}` = the option, only when Meta shows it APPROVED (otherwise nothing is sent and one ops_log note says to write by hand). kv claim `course_paid_confirm_sent:<paymentId>` prevents a double send on a retry.
+- Not stopped by a decline, a hand-off, the `course_paid` stop or the paid cancel; stopped by opt-out. Unknown phone: sent by template to the 521 shape; no contact row is created (the message row exists in D1 but no chat appears in the panel until the parent writes).
+- **Switch** `course_paid_confirm` (kv, missing = ON, "0" = off); in `/admin/api/switches`. Independent of `course_paid_signal`.
+- **Template NOT submitted to Meta** (docs/templates.md §21). Until it is approved, only parents with an open window get the confirmation.
+- No D1 schema change (`followups.kind` has no CHECK). Tests: `test/course-paid-confirm.test.ts` (18). Details: docs/curso-invierno-2026.md §8.
+
+**Not verified:** a real send (text or template), Meta's category decision for the template (it may move UTILITY → MARKETING).
+
+### 2026-12-15: Curso de Invierno review fixes — branch `fix/course-review-1215` (committed, NOT pushed; waiting on Evan)
+
+- **First-day guarantee** in every `<curso>` block (config `courses[0].firstDayGuarantee`), scoped to "after the course's first day, 100% back"; for hesitant parents.
+- **Bookings never wait for a name**: `book_trial` falls back to the WhatsApp profile name; the child's name is asked after the confirmation and written to the Leads row when it arrives (fill-if-empty); a reply holding a slot while asking a name triggers the booking retry (`holdsSlotForName`). persona.md / intake.md lines rewritten. Affects every booking, not only the course.
+- **Course soft deferral delays instead of stopping**: no same-day step (`course_soft_deferred`), day-after ≥ 20 h after the parent's message, dated steps keep their day; a brain `lead_declined` on a soft deferral counts as one for the course steps only. Dated deferrals and real declines unchanged. Adult drip unchanged.
+- **No early-price / last-call reminder while the booked free class is still ahead** (`course_free_day_booked` now covers every course kind).
+- No new switch (`course_followups`, `course_free_day` as before). Details + the campaign #17 POLÍTICAS replacement: docs/curso-invierno-2026.md §7. Tests: `test/course-review-1215.test.ts`. Eval case `kid-picks-day-booked-without-name` validated only.
+
+**Not verified:** `npm run evals` (not run: persona/intake/src/brain changed — run it before pushing), live model, real traffic. The live chats behind fix 3 were not read (no D1 access in this session): the code paths that could drop the steps are listed in the branch's report.
 
 ### 2026-12-15: trial-class QR check-in — branch `feat/trial-qr`, committed locally, NOT LIVE (built 2026-11-24)
 

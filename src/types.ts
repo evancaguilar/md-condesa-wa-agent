@@ -324,6 +324,9 @@ export type FollowupKind =
   | "trial_confirm"
   | "day_before"
   | "same_day"
+  /** The entrance clip for a lead who has not confirmed on the day-of reminder
+   *  (services/directions-video.ts). Armed with the booking. */
+  | "directions_video"
   | "attendance_check"
   | "no_show_1"
   | "reengage_7d"
@@ -362,6 +365,12 @@ export type FollowupKind =
   | "course_next_day"
   | "course_early_price"
   | "course_last_call"
+  /** The WhatsApp confirmation to the parent after the course page's paid
+   *  signal (cron/course-followups.ts processCoursePaidConfirm). One per payment:
+   *  airtable_record_id = 'pay:<paymentId>', note = JSON {paymentId, courseKey,
+   *  option?, children?}. Not a chasing kind (declines / hand-offs / the
+   *  `course_paid` stop leave it alone); kv switch `course_paid_confirm`. */
+  | "course_paid_confirm"
   /** Owner-approved template blast row (src/services/blast.ts BlastPayload in
    *  note; airtable_record_id = 'blast:<runId>' so UNIQUE(phone,kind,record)
    *  dedupes per run). Drained by src/cron/blasts.ts, NOT by runDueFollowups. */
@@ -518,6 +527,13 @@ export interface ConvoContext {
    *  kv = ON, set by inbound.ts buildBrainContext). ABSENT here = OFF. Only has
    *  effect with courseFreeDay on. */
   courseTrialFirst?: boolean;
+  /** Presale for course leads (services/course.ts coursePresalePhase, kv
+   *  `course_presale`; missing kv = ON, set by inbound.ts buildBrainContext).
+   *  ABSENT here = OFF. */
+  coursePresale?: boolean;
+  /** Children paid on the course page since the presale started (kv
+   *  `course_presale_sold:<key>`, services/course.ts presaleSeatsLeft). Absent = 0. */
+  coursePresaleSold?: number;
 }
 
 /** See ConvoContext.replySwitches. */

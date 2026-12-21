@@ -54,8 +54,11 @@ import { CLIENT } from "../client.gen.js";
 import type { ClassClaim } from "../brain/schedule-claims.js";
 import type { Contact } from "../types.js";
 import { cdmxDateStr, cdmxParts, cdmxToEpoch, DAY } from "../cron/time.js";
+import { isQuietHour, shiftOutOfQuiet } from "../cron/quiet.js";
 import { childAgeMonthsFromText } from "./age-band.js";
 import { adultSelfSignal, botAskedAge, programSignalFromText } from "./program-signal.js";
+import { detectDecline, detectDeferral } from "../pipeline/decline.js";
+import { normalizeText } from "../pipeline/campaigns.js";
 
 const HOUR = 3600;
 
@@ -67,6 +70,9 @@ export const COURSE_TEMPLATES_KEY = "course_templates";
 export const COURSE_FREE_DAY_KEY = "course_free_day";
 /** kv kill switch of "trial first" for course leads (missing = on, "0" = off; needs the free day on). */
 export const COURSE_TRIAL_FIRST_KEY = "course_trial_first";
+
+/** kv kill switch of the presale for course leads (missing = on, "0" = off). */
+export const COURSE_PRESALE_KEY = "course_presale";
 
 /** The course follow-up kinds, in send order. */
 export const COURSE_KINDS = ["course_same_day", "course_next_day", "course_early_price", "course_last_call"] as const;
@@ -93,6 +99,8 @@ export const COURSE_SPREAD_MINUTES = 5 * 60;
 export const COURSE_LAST_CALL_DAYS_BEFORE = 3;
 /** A lead who wrote this recently is in a live chat: the reminder waits. */
 export const COURSE_LIVE_CHAT_SECONDS = 2 * HOUR;
+/** A soft deferral ("lo consulto con mi esposo", "mañana te aviso") holds the next course step this long (2026-12-15). */
+export const COURSE_DEFERRAL_HOLD_SECONDS = 20 * HOUR;
 
 /** Per-lead caps: every kind at most once (UNIQUE token) and at most this many as templates. */
 export const COURSE_MAX_FOLLOWUPS_PER_LEAD = COURSE_KINDS.length;
@@ -210,6 +218,108 @@ export function spanishClock(t: string): string {
   return `${h12}:${mm} ${h < 12 ? "am" : "pm"}`;
 }
 
+// ---- the presale (2026-12-19) --------------------------------------------------------
+//
+// Evan, 2026-12-19 (the bot offered a course lead a free regular class on the
+// Monday the course starts): from `presale.from` on, a course lead gets no
+// free class of any kind. Through `presale.until` the offer is the presale
+// price (`pct` off the regular one), "quedan N lugares" and the first-day
+// guarantee; from the next day, the regular price and the same guarantee.
+//
+// Same day, afternoon (the blast's «Día gratis el lunes»): ONE exception,
+// config `presale.freeTrialDay`. Until its date + hour, a parent who ASKS to
+// try first may bring the child that day for a free trial day of the course,
+// only if a place is left: a person confirms, nothing is booked, and enrolling
+// after it is the regular price. The bot never offers it on its own.
+
+/** `live` = the presale price applies; `over` = it ended (regular price, still no free class). */
+export type CoursePresalePhase = "live" | "over";
+
+/** Pure. The presale phase of a course at `now`; null = no presale in config, or before it starts. */
+export function coursePresalePhase(course: CourseConfig, now: number): CoursePresalePhase | null {
+  const p = course.presale;
+  if (!p || now < cdmxAt(p.from, "00:00")) return null;
+  return now <= endOfCdmxDay(p.until) ? "live" : "over";
+}
+
+/**
+ * Pure. The presale's free trial day, while a parent can still ask for it
+ * (Evan, 2026-12-19 afternoon: the blast tells course leads they can reserve
+ * with the presale price OR come on Monday for a free day if a place is left):
+ * config `presale.freeTrialDay`, before its date + hour (CDMX). null = no such
+ * key, or that moment passed. The caller decides whether the presale applies
+ * (courseTrack sets it only with a presale phase).
+ */
+export function coursePresaleFreeTrialDay(course: CourseConfig, now: number): { date: string; from: string } | null {
+  const f = course.presale?.freeTrialDay;
+  if (!f) return null;
+  return now < cdmxAt(f.date, f.from) ? f : null;
+}
+
+/** Pure. "lunes" for "2026-12-21". */
+function spanishWeekday(date: string): string {
+  return spanishDateLabel(date).split(" ")[0]!;
+}
+
+/** Pure. The escalation_reason of a free-trial-day ask ("día gratis lunes Curso de Invierno"). */
+export function coursePresaleFreeTrialReason(course: CourseConfig, day: { date: string }): string {
+  return `día gratis ${spanishWeekday(day.date)} ${course.name}`;
+}
+
+/** Pure. A regular price with the presale discount (whole pesos). */
+export function presalePrice(regular: number, pct: number): number {
+  return Math.round((regular * (100 - pct)) / 100);
+}
+
+/** Pure. Every presale price of a course (same order as `regular`: full, week, day × long, short); [] without a presale. */
+export function coursePresalePrices(course: CourseConfig): number[] {
+  const p = course.presale;
+  if (!p) return [];
+  return (["full", "week", "day"] as const).flatMap((k) => [presalePrice(p.regular[k].long, p.pct), presalePrice(p.regular[k].short, p.pct)]);
+}
+
+/** kv counter: children paid on the course page while the presale is live (cron/course-followups.ts recordCoursePaid). */
+export function coursePresaleSoldKey(courseKey: string): string {
+  return `course_presale_sold:${courseKey}`;
+}
+
+/** Pure. A kv counter value → a whole number ≥ 0 (missing / garbage = 0). */
+export function parsePresaleSold(raw: string | null | undefined): number {
+  const n = Math.floor(Number(raw ?? ""));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/**
+ * Pure. The places the bot may name: `presale.seatsLeft` minus the children
+ * paid since the presale started. null = say no number (no `seatsLeft` in
+ * config, or the count reached zero: the bot never says a made-up number and
+ * never says the course is full on its own).
+ */
+export function presaleSeatsLeft(course: CourseConfig, sold = 0): number | null {
+  const start = course.presale?.seatsLeft;
+  if (!start) return null;
+  const left = start - Math.max(0, Math.floor(sold));
+  return left >= 1 ? left : null;
+}
+
+/** Pure. "quedan 4 lugares" / "queda 1 lugar". */
+export function seatsPhrase(n: number): string {
+  return n === 1 ? "queda 1 lugar" : `quedan ${n} lugares`;
+}
+
+/** One of OUR messages already told this lead about the presale. */
+export function coursePresaleSaid(recent: readonly CourseMessage[]): boolean {
+  return recent.some((m) => m.direction !== "in" && /\bpreventa\b/i.test(m.body ?? ""));
+}
+
+/** Pure. The presale follow-up text (`copy.presale`), or null without the copy. `sold` = children paid since the presale started. */
+export function coursePresaleText(course: CourseConfig, name: string, sold = 0): string | null {
+  const tpl = course.copy.presale;
+  if (!tpl) return null;
+  const left = presaleSeatsLeft(course, sold);
+  return fillCourseCopy(tpl, { name, link: courseLink(course), seats: left === null ? "" : ` y ${seatsPhrase(left)}` });
+}
+
 /**
  * Pure. A book_trial for a course-track lead that the free-day rules refuse,
  * as the tool-result reason for the model; null = allowed (or no free day on
@@ -218,6 +328,31 @@ export function spanishClock(t: string): string {
  * offer and a person confirms it.
  */
 export function freeDayBookingError(track: CourseTrack | null, trialDate: string): string | null {
+  if (track?.presale && !track.paid) {
+    const c = track.course;
+    const price =
+      track.presale === "live" && c.presale
+        ? `the presale price (${c.presale.pct}% off, until ${spanishDateLabel(c.presale.until)})`
+        : "the regular price";
+    const guarantee = c.firstDayGuarantee
+      ? " If they want to try before deciding: the first-day guarantee (after the first day of the course, a child who does not want to continue gets 100% back)."
+      : "";
+    const day = track.presaleFreeTrialDay;
+    if (day) {
+      // The one exception (config presale.freeTrialDay): same facts as the <curso> block.
+      const after =
+        track.presale === "live"
+          ? `if they enrol after that day it is the regular price, without the presale discount, so reserving now at ${price}${c.firstDayGuarantee ? " with the first-day guarantee (after the first day of the course, a child who does not want to continue gets 100% back)" : ""} is the safer option`
+          : `if they enrol it is the regular price (the presale ended)${c.firstDayGuarantee ? ", and that with the first-day guarantee (after the first day of the course, a child who does not want to continue gets 100% back) they can enrol now without risk" : ""}`;
+      return (
+        `nothing is booked with book_trial for ${c.name} leads: there are no free classes in the regular schedule for them. Do not book any class and do not call book_trial again for this lead. ` +
+        `If the parent asked to try first, or for a free or trial class or day: tell them the child can come on ${spanishDateLabel(day.date)} at ${spanishClock(day.from)} to try the opening hour of the course for free («la primera hora del curso») ONLY if a place is still left («solo si todavía queda lugar»); only that opening hour is free, not the whole day (staying the full day means enrolling), and that a person from the team writes to them to confirm whether there is space («una persona del equipo te escribe para confirmar» — that phrase hands the chat to the team); set escalation_reason "${coursePresaleFreeTrialReason(c, day)}". ` +
+        `Do not promise the place: never say that there is or is not a place, and never say «te esperamos» or that it is reserved, booked or confirmed. Say clearly that ${after}. ` +
+        "If the parent wants the academy's regular classes instead of the course, say a person from the team writes to them («una persona del equipo te escribe» — that phrase hands the chat to the team). End with send_reply."
+      );
+    }
+    return `there are no free classes for ${c.name} leads any more. Do not book any class and do not call book_trial again for this lead. Invite them to reserve the course place at ${price}.${guarantee} If the parent wants the academy's regular classes instead of the course, say a person from the team writes to them («una persona del equipo te escribe» — that phrase hands the chat to the team). End with send_reply.`;
+  }
   if (!track?.freeDay) return null;
   const c = track.course;
   const f = c.freeDay!;
@@ -331,6 +466,12 @@ export interface CourseTrack {
   freeDayUsed?: boolean;
   /** Switch `course_trial_first` on (with the free day on). Mode: courseTrialFirstMode. */
   trialFirst?: boolean;
+  /** The presale started (config + switch `course_presale`): no free-day phase and no trial first on this track. */
+  presale?: CoursePresalePhase;
+  /** Children paid since the presale started (kv coursePresaleSoldKey); absent = 0. */
+  presaleSold?: number;
+  /** The presale's free trial day can still be asked for (coursePresaleFreeTrialDay); only with `presale`. */
+  presaleFreeTrialDay?: { date: string; from: string };
 }
 
 /**
@@ -370,6 +511,10 @@ export function courseTrack(input: {
   freeDayUsed?: boolean;
   /** kv `course_trial_first` as read by the caller (missing kv = on). Absent here = OFF. Needs freeDayOn. */
   trialFirstOn?: boolean;
+  /** kv `course_presale` as read by the caller (missing kv = on). Absent here = OFF. */
+  presaleOn?: boolean;
+  /** Children paid since the presale started (kv coursePresaleSoldKey). */
+  presaleSold?: number;
 }): CourseTrack | null {
   const courses = input.courses ?? shippedCourses();
   for (const m of input.paid ?? []) {
@@ -384,14 +529,21 @@ export function courseTrack(input: {
   // A free day configured and switched on: a trial ask is answered inside the
   // course track (whatever the phase), so the free-trial drip never takes over.
   const freeDayOn = input.freeDayOn === true && !!course.freeDay;
-  if (courseExit(input.contact, input.recent, course, { keepOnTrialAsk: freeDayOn })) return null;
+  // The presale started: a trial ask is answered inside the course track too
+  // (with the guarantee), and no free-day phase applies.
+  const presale = input.presaleOn === true ? coursePresalePhase(course, input.now) : null;
+  if (courseExit(input.contact, input.recent, course, { keepOnTrialAsk: freeDayOn || !!presale })) return null;
   const track: CourseTrack = { course, ageMonths: courseChildAgeMonths(input.contact, input.recent) };
+  if (presale) track.presale = presale;
+  if (presale && input.presaleSold) track.presaleSold = input.presaleSold;
+  const freeTrialDay = presale ? coursePresaleFreeTrialDay(course, input.now) : null;
+  if (freeTrialDay) track.presaleFreeTrialDay = freeTrialDay;
   if (freeDayOn) {
     track.freeDayOn = true;
-    const phase = courseFreeDayPhase(course, input.now);
+    const phase = presale ? null : courseFreeDayPhase(course, input.now);
     if (phase) track.freeDay = phase;
     if (input.freeDayUsed) track.freeDayUsed = true;
-    if (input.trialFirstOn === true) track.trialFirst = true;
+    if (input.trialFirstOn === true && !presale) track.trialFirst = true;
   }
   return track;
 }
@@ -414,6 +566,10 @@ export interface CourseTurnInput {
   courseFreeDay?: boolean;
   /** kv `course_trial_first` (ConvoContext.courseTrialFirst): absent = off. */
   courseTrialFirst?: boolean;
+  /** kv `course_presale` (ConvoContext.coursePresale): absent = off. */
+  coursePresale?: boolean;
+  /** kv coursePresaleSoldKey (ConvoContext.coursePresaleSold): absent = 0. */
+  coursePresaleSold?: number;
   /** kv booking_recorded (ConvoContext.recordedBooking): a booking on file. */
   recordedBooking?: unknown;
   /** ConvoContext.offer: stage "attended" = already came to a trial. */
@@ -436,6 +592,8 @@ export function courseTrackOfTurn(ctx: CourseTurnInput): CourseTrack | null {
     freeDayOn: ctx.courseFreeDay === true,
     freeDayUsed: !!ctx.recordedBooking || ctx.offer?.stage?.stage === "attended",
     trialFirstOn: ctx.courseTrialFirst === true,
+    presaleOn: ctx.coursePresale === true,
+    ...(ctx.coursePresaleSold ? { presaleSold: ctx.coursePresaleSold } : {}),
   });
 }
 
@@ -540,8 +698,13 @@ export function courseLink(course: CourseConfig, medium: "bot" | "template" = "b
 }
 
 /** Pure. Fills {nombre} / {grupo} / {cuando} / {link}. */
-export function fillCourseCopy(tpl: string, vars: { name?: string; group?: string; when?: string; link?: string }): string {
+export function fillCourseCopy(
+  tpl: string,
+  vars: { name?: string; group?: string; when?: string; link?: string; seats?: string },
+): string {
   return tpl
+    .split("{lugares}")
+    .join(vars.seats ?? "")
     .split("{nombre}")
     .join(vars.name ? ` ${vars.name}` : "")
     .split("{grupo}")
@@ -634,7 +797,7 @@ export function courseCopyProblems(course: CourseConfig): string[] {
     if (typeof text !== "string") continue;
     for (const p of pricesInText(text)) if (!course.prices.includes(p)) out.push(`${key}: $${p} no está en prices`);
     for (const ph of text.match(/\{[^}]*\}/g) ?? []) {
-      if (!["{nombre}", "{grupo}", "{cuando}", "{link}"].includes(ph)) out.push(`${key}: marcador desconocido ${ph}`);
+      if (!["{nombre}", "{grupo}", "{cuando}", "{link}", "{lugares}"].includes(ph)) out.push(`${key}: marcador desconocido ${ph}`);
     }
     if (text.includes("{link}") && !course.landingUrl) out.push(`${key}: usa {link} pero no hay landingUrl`);
   }
@@ -706,6 +869,26 @@ export function courseNextDayDue(lastInbound: number, now: number): number {
 }
 
 /**
+ * Pure. The earliest moment the next course step may go after a soft deferral
+ * at `deferralTs`: COURSE_DEFERRAL_HOLD_SECONDS later, moved out of the night
+ * (before 08:00 → 08:00 that day; from 21:00 → 08:00 the next day).
+ */
+export function courseSoftHoldUntil(deferralTs: number): number {
+  const t = deferralTs + COURSE_DEFERRAL_HOLD_SECONDS;
+  const p = cdmxParts(t);
+  const min = p.hour * 60 + p.minute;
+  if (min < 8 * 60) return cdmxToEpoch(p.year, p.month, p.day, 8, 0, 0);
+  if (min >= 21 * 60) return cdmxToEpoch(p.year, p.month, p.day, 8, 0, 0) + DAY;
+  return t;
+}
+
+/** Pure. 20:30 CDMX on the day of `now`: a dated step held by a soft deferral never waits past it. */
+function courseDayLatest(now: number): number {
+  const p = cdmxParts(now);
+  return cdmxToEpoch(p.year, p.month, p.day, 20, 30, 0);
+}
+
+/**
  * Pure. When the early-price reminder goes: 11:00 CDMX + the phone's offset on
  * the eve of the deadline; once that is past, the same slot on the deadline
  * day; null after that (or when the course has no early price).
@@ -742,15 +925,21 @@ export interface CourseRow {
  *  - the day after, unless it would land within COURSE_MIN_GAP_SECONDS of a
  *    dated one (the dated one asks for the same thing and carries the date);
  *  - the early-price reminder and the last call on their dates.
- * A deferral ("lo pienso y te aviso") drops the two chat-timed ones; nothing
- * is armed past the course's last day.
+ * A dated deferral ("en enero", "después de las fiestas") drops the two
+ * chat-timed ones. A soft one ("lo pienso y te aviso", "lo consulto con mi
+ * esposo", "mañana te confirmo"; 2026-12-15) DELAYS instead: no same-day
+ * step, the day-after one no sooner than COURSE_DEFERRAL_HOLD_SECONDS after
+ * the deferral (courseSoftHoldUntil). Nothing is armed past the course's last day.
  */
 export function courseFollowupPlan(input: {
   course: CourseConfig;
   lastInbound: number;
   now: number;
-  /** The lead deferred ("lo pienso y te aviso", "la próxima semana"). */
+  /** The lead deferred to a later date ("la próxima semana", "en enero"), or any
+   *  deferral when `softDeferralTs` is not given (the pre-2026-12-15 callers). */
   deferred: boolean;
+  /** A SOFT deferral (no date) at this time: delays the chat-timed steps instead of dropping them. */
+  softDeferralTs?: number | null;
   /** Course kinds already sent to this lead. */
   sent: readonly string[];
   /** The lead's phone (the per-phone offset of the dated rows). */
@@ -768,18 +957,112 @@ export function courseFollowupPlan(input: {
   const early = has("course_early_price") ? null : courseEarlyReminderDue(course, now, input.phone);
   const last = has("course_last_call") ? null : courseLastCallDue(course, now, input.phone);
   const chatTimed = !input.deferred && !input.booked;
-  if (chatTimed && !has("course_same_day")) {
+  const soft = input.softDeferralTs ?? null;
+  if (chatTimed && soft === null && !has("course_same_day")) {
     const due = courseSameDayDue(input.lastInbound, now);
     if (due !== null && due <= end) rows.push({ kind: "course_same_day", dueAt: due });
   }
   if (chatTimed && !has("course_next_day")) {
-    const due = courseNextDayDue(input.lastInbound, now);
+    const next = courseNextDayDue(input.lastInbound, now);
+    const due = soft === null ? next : Math.max(next, courseSoftHoldUntil(soft));
     const clash = [early, last].some((d) => d !== null && Math.abs(d - due) < COURSE_MIN_GAP_SECONDS);
     if (due <= end && !clash) rows.push({ kind: "course_next_day", dueAt: due });
   }
   if (early !== null) rows.push({ kind: "course_early_price", dueAt: early });
   if (last !== null) rows.push({ kind: "course_last_call", dueAt: last });
   return rows.sort((a, b) => a.dueAt - b.dueAt);
+}
+
+// ---- soft deferral, course only (2026-12-15) ----------------------------------------
+//
+// "Lo voy a consultar con mi esposo", "sí me encantaría, mañana los contacto",
+// "te confirmo": the parent is not saying no. For a course lead that DELAYS
+// the next step (courseFollowupPlan / courseSendDecision `softDeferralTs`);
+// the adult free-trial drip keeps its own rules (pipeline/decline.ts
+// detectDeferral, unchanged). These extra phrasings are read only here.
+
+const SOFT_TIME = "(?:manana|al rato|mas tarde|en la noche|en la tarde|hoy en la noche|en un rato|despues|luego|pronto|el fin de semana|en estos dias|en la semana)";
+const SOFT_COURTESY = "(?:si|ok|okey|va|sale|claro|perfecto|gracias|muchas gracias|muy bien|de acuerdo|bueno|vale|super|genial|excelente|me encantaria|me interesa|nos interesa|me gusta)";
+// Verbs that are a deferral on their own ("te confirmo", "les aviso"). The
+// rest ("te comento", "les escribo", "te digo") are also how a parent OPENS a
+// message ("te comento, mi hijo tiene 5 años"), so they count only next to a
+// time word ("mañana los contacto", "les escribo al rato").
+const SOFT_VERB_ALONE = "(?:aviso|avisamos|confirmo|confirmamos)";
+const SOFT_VERB = "(?:aviso|avisamos|confirmo|confirmamos|contacto|contactamos|escribo|escribimos|marco|marcamos|busco|buscamos|comento|comentamos|digo|decimos)";
+const SOFT_OBJ = "(?:te|les|le|los|las)";
+const SOFT_TALK =
+  "(?:consulto|consultar|consultarlo|consultarla|platico|platicar|platicarlo|comento|comentar|comentarlo|hablo|hablar|hablarlo|pregunto|preguntar|preguntarle|checo|checar|checarlo|reviso|revisar|revisarlo|pienso|pensar|pensarlo|veo|ver|verlo)";
+const SOFT_PARTNER = "(?:esposo|esposa|pareja|marido|mujer|papa|mama|novio|novia|familia)";
+const COURSE_SOFT_DEFERRAL_RES: RegExp[] = [
+  // The whole clause: "te confirmo", "te confirmo gracias", "sí, mañana te aviso", "les aviso al rato"
+  new RegExp(`^(?:${SOFT_COURTESY} )*(?:${SOFT_TIME} )?(?:yo |nosotros )?${SOFT_OBJ} ${SOFT_VERB_ALONE}(?: ${SOFT_TIME})?(?: ${SOFT_COURTESY}| por favor)*$`),
+  // With a time word, anywhere in the clause: "lo voy a comentar con él y mañana los contacto", "les escribo al rato"
+  new RegExp(`\\b${SOFT_TIME} (?:yo |nosotros )?${SOFT_OBJ} ${SOFT_VERB}\\b`),
+  new RegExp(`\\b${SOFT_OBJ} ${SOFT_VERB} ${SOFT_TIME}\\b`),
+  // "lo voy a consultar con mi esposo", "tengo que platicarlo con mi pareja", "le pregunto a mi esposo"
+  new RegExp(`\\b${SOFT_TALK} (?:con|a) (?:mi|el|la|su) ${SOFT_PARTNER}\\b`),
+  // "lo voy a comentar con él", "lo platico con ella y te digo"
+  new RegExp(`\\b${SOFT_TALK} con (?:el|ella)(?: y\\b|$)`),
+  // "cualquier cosa me pongo en contacto", "yo me comunico con ustedes"
+  /\b(?:me pongo|nos ponemos) en contacto\b|\b(?:me comunico|nos comunicamos)\b/,
+];
+
+/** Non-question clauses of a message (split on sentence punctuation and commas). */
+function statementClausesOf(body: string): string[] {
+  return body
+    .split(/[.!;\n…,]+/)
+    .map((c) => c.trim())
+    .filter((c) => c && !/[?¿]/.test(c));
+}
+
+/**
+ * Pure. A soft deferral as the course reads it: pipeline/decline.ts
+ * detectDeferral, or one of the course-only phrasings above. Never a decline
+ * ("no me interesa", "está caro") — those keep their stop.
+ */
+export function courseSoftDeferralText(body: string | null | undefined): boolean {
+  const b = body ?? "";
+  if (!b.trim() || detectDecline(b)) return false;
+  if (detectDeferral(b)) return true;
+  return statementClausesOf(b).some((c) => {
+    const n = normalizeText(c);
+    return n !== "" && COURSE_SOFT_DEFERRAL_RES.some((re) => re.test(n));
+  });
+}
+
+/**
+ * Pure. The lead's soft deferral in their LAST burst (the inbound messages
+ * after the outbound that precedes their newest message — our reply to it may
+ * already be stored), course phrasings included, or null.
+ */
+export function courseSoftDeferral(recent: readonly CourseMessage[]): { ts: number; text: string } | null {
+  const sorted = [...recent].sort((a, b) => a.ts - b.ts);
+  let end = -1;
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    if (sorted[i]!.direction === "in") {
+      end = i;
+      break;
+    }
+  }
+  let out: { ts: number; text: string } | null = null;
+  for (let i = end; i >= 0 && sorted[i]!.direction === "in"; i--) {
+    const m = sorted[i]!;
+    if (!out && courseSoftDeferralText(m.body)) out = { ts: m.ts, text: (m.body ?? "").slice(0, 160) };
+  }
+  return out;
+}
+
+/**
+ * Pure. A declined stop (pipeline/decline.ts marker) that, for the COURSE
+ * follow-ups only, is really a soft deferral: set by the brain's
+ * `lead_declined` on a message that is a soft deferral and states no decline
+ * or objection. Course steps then treat it as a soft deferral at the marker's
+ * time (delay, not stop). Every other source (not interested, objection,
+ * promise, complaint, autoresponder) stays a stop.
+ */
+export function courseSoftDecline(marker: { source: string; ts: number; text?: string } | null | undefined): boolean {
+  if (!marker || marker.source !== "brain" || !marker.text) return false;
+  return courseSoftDeferralText(marker.text);
 }
 
 // ---- send-time decision ---------------------------------------------------------
@@ -798,7 +1081,9 @@ export type CourseStopReason =
   /** A free day is booked and still ahead: the chat-timed steps wait it out (the booking reminders speak). */
   | "free_day_booked"
   /** Trial first: we already offered the free day in this chat (never two near-identical invitations). */
-  | "free_day_offered";
+  | "free_day_offered"
+  /** A soft deferral and a same-day step (it would land within COURSE_DEFERRAL_HOLD_SECONDS). */
+  | "soft_deferred";
 
 export type CourseSendVerdict =
   | { act: "send"; text: string }
@@ -847,12 +1132,15 @@ export function courseSendDecision(input: {
   name: string;
   recent: readonly CourseMessage[];
   now: number;
-  /** The lead deferred (soft or dated) since our last offer. */
+  /** The lead deferred to a later date since our last offer (or any deferral when
+   *  `softDeferralTs` is not given: the pre-2026-12-15 behaviour). */
   deferred: boolean;
+  /** A SOFT deferral (no date; 2026-12-15) at this time: it delays, it does not stop. */
+  softDeferralTs?: number | null;
   /** When the last other course follow-up was sent, if one was. */
   lastCourseSendTs: number | null;
   lastInbound: number | null;
-  /** A trial booking is still ahead (FollowupState.bookingLive). */
+  /** A free-class booking whose class time is still ahead (cron/course-followups.ts classAhead). */
   bookingLive?: boolean;
 }): CourseSendVerdict {
   const { track, now } = input;
@@ -860,15 +1148,38 @@ export function courseSendDecision(input: {
   if (track.paid) return { act: "stop", reason: "paid" };
   const tooSoon = input.lastCourseSendTs !== null && now - input.lastCourseSendTs < COURSE_MIN_GAP_SECONDS;
   const liveChat = input.lastInbound !== null && now - input.lastInbound < COURSE_LIVE_CHAT_SECONDS;
-  // A free day on the calendar: the booking reminders / anti-no-show sequence
-  // speak; the chat-timed course steps stop (the dated ones still go).
-  if (input.bookingLive && (input.kind === "course_same_day" || input.kind === "course_next_day")) {
-    return { act: "stop", reason: "free_day_booked" };
+  // A free class on the calendar and still ahead: the booking reminders /
+  // anti-no-show sequence speak; no course step asks the family to reserve
+  // before they came (2026-12-15: the dated ones too). After the class the
+  // post-class messages take over (coursePostClassText).
+  if (input.bookingLive) return { act: "stop", reason: "free_day_booked" };
+  // A soft deferral ("lo consulto con mi esposo", "mañana te aviso"): the
+  // same-day step never goes; the day-after one waits out the hold; the dated
+  // ones keep their day (held to the hold only while it ends that same day).
+  const soft = input.deferred ? null : (input.softDeferralTs ?? null);
+  if (soft !== null) {
+    const hold = courseSoftHoldUntil(soft);
+    if (input.kind === "course_same_day") return { act: "stop", reason: "soft_deferred" };
+    if (now < hold) {
+      if (input.kind === "course_next_day") return { act: "wait", retryAt: hold };
+      if (cdmxDateStr(hold) === cdmxDateStr(now) && hold <= courseDayLatest(now)) return { act: "wait", retryAt: hold };
+    }
   }
   // Trial first (2026-12-11): same day = the free-class invitation, whatever
   // was sent before (prices, page); day after = the page (+ the free-class
   // clause), or the invitation when the page is already there. Never a second
   // free-day offer from us.
+  // Presale live (2026-12-19): the chat-timed steps carry the presale offer,
+  // once per lead (never after one of our messages already named it).
+  if (track.presale === "live" && (input.kind === "course_same_day" || input.kind === "course_next_day")) {
+    const text = coursePresaleText(track.course, input.name, track.presaleSold ?? 0);
+    if (text) {
+      if (tooSoon) return { act: "stop", reason: "too_soon" };
+      if (input.deferred) return { act: "stop", reason: "deferred" };
+      if (coursePresaleSaid(input.recent)) return { act: "stop", reason: "already_said" };
+      return { act: "send", text };
+    }
+  }
   const trialFirst = courseTrialFirstMode(track);
   if (trialFirst && input.kind === "course_same_day") {
     if (tooSoon) return { act: "stop", reason: "too_soon" };
@@ -1059,6 +1370,63 @@ export function skipClaimsForCourse(
   return activeCourseFor(campaignName, now, courses) !== null && !TRIAL_TALK_RE.test(body);
 }
 
+// ---- the copy guards and the presale's free trial day (2026-12-19) ----------------------
+//
+// The reply to «Día gratis el lunes» says "el lunes a las 9 am … solo si
+// todavía queda lugar". Two regex guards of brain/claude.ts would hold it and
+// ask for a rewrite that breaks it:
+//  - the capacity guard (brain/fact-guards.ts capacityClaim, in
+//    factGuardIssues) reads "queda lugar" as a capacity claim and asks for a
+//    reply "sin hablar de lugares" — dropping the one condition it must carry;
+//  - the slot guard (guardUnverifiedSlotClaim) reads "lunes 9 am" as a regular
+//    Kids class that is not on the grid and names the real Monday classes —
+//    inviting a regular class, which this lead does not get. (With the day of
+//    the month, "lunes 21 a las 9", courseNeutralText already blanks it.)
+// So for a lead the free trial day applies to, and only then: the capacity
+// guard reads a reply that names that day without its place CONDITIONS ("si
+// todavía queda lugar", "siempre que haya cupo"), and the slot guard reads the
+// reply without that weekday at that hour. A claim ("todavía hay lugar", "ya
+// no hay cupo") and any other day or hour are untouched and still held.
+
+/** Pure. The free trial day that applies to this turn's lead, or null. */
+function freeTrialDayOfTurn(ctx: CourseTurnInput): { date: string; from: string } | null {
+  const track = courseTrackOfTurn(ctx);
+  return track && !track.paid ? (track.presaleFreeTrialDay ?? null) : null;
+}
+
+const PLACE_CONDITION_RE =
+  /\b(?:si|siempre\s+que|siempre\s+y\s+cuando|mientras|en\s+caso\s+de\s+que|sujeto\s+a\s+que|depende\s+de\s+(?:si|que))\s+(?:(?:es\s+que|todav[ií]a|a[uú]n|para\s+entonces|(?:para\s+)?ese\s+d[ií]a|el\s+(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)|nos)\s+){0,3}(?:hay|haya|queda|quede|quedan|queden|tenemos|tengamos)\s+(?:todav[ií]a\s+|a[uú]n\s+)?(?:un\s+|alg[uú]n\s+)?(?:lugar(?:es)?|cupos?|espacios?|disponibilidad)(?:\s+(?:disponibles?|libres?))?(?![\p{L}\p{N}])/giu;
+
+/**
+ * Pure. The reply as the capacity guard should read it: for a lead the
+ * presale's free trial day applies to (CourseTrack.presaleFreeTrialDay, not
+ * paid) and a reply that names that day (its weekday or its day of the month),
+ * without its place conditions. Anyone else, any other reply: unchanged.
+ */
+export function coursePlaceConditionNeutral(ctx: CourseTurnInput, text: string): string {
+  const day = freeTrialDayOfTurn(ctx);
+  if (!day) return text;
+  const folded = fold(text);
+  const dayOfMonth = String(Number(day.date.slice(8, 10)));
+  const namesDay = new RegExp(String.raw`\b${fold(spanishWeekday(day.date))}\b|\b${dayOfMonth}\s+de\s+${MONTHS_ES[Number(day.date.slice(5, 7)) - 1]}\b`).test(folded);
+  return namesDay ? text.replace(PLACE_CONDITION_RE, " ") : text;
+}
+
+/**
+ * Pure. The reply as the regex slot guard should read it: for a lead the
+ * presale's free trial day applies to, without that day's weekday at its hour
+ * ("el lunes a las 9 am", "lunes 9 am", "lunes, a partir de las 9:00"). Another
+ * hour, another weekday, anyone else: unchanged.
+ */
+export function courseFreeTrialSlotNeutral(ctx: CourseTurnInput, text: string): string {
+  const day = freeTrialDayOfTurn(ctx);
+  if (!day) return text;
+  const weekday = spanishWeekday(day.date).replace(/[áéíóú]/g, (ch) => `[${ch}${fold(ch)}]`);
+  const at = hhmmMinutes(day.from);
+  const re = new RegExp(String.raw`\b${weekday}\s*,?\s*(?:desde\s+|a\s+partir\s+de\s+)?(?:(?:a\s+|de\s+)?las\s+)?${TIME_TOKEN}`, "gi");
+  return text.replace(re, (all: string, h: string, m?: string, suf?: string) => (tokenMinutes(h, m, suf) === at ? " " : all));
+}
+
 // ---- mixed replies: regular class + the course's own sessions (2026-12-08) -------------
 //
 // With the free day, one reply can offer a regular class (judged against the
@@ -1246,13 +1614,18 @@ export function courseContextLines(
   now?: number,
 ): string[] {
   if (track.paid) return coursePaidContextLines(track.course, track.paid);
+  if (track.presale === "live" && track.course.presale) return coursePresaleLines(track);
   if (courseTrialFirstMode(track)) return courseTrialFirstLines(track, now);
   const c = track.course;
   const years = Math.round(c.minAgeMonths / 12);
   const lines = [
     "<curso>",
     `Este lead llegó por la campaña del ${c.name}, un curso PAGADO para niños desde ${years} años (los datos están en <campaign_info>). Tu meta es inscribir al niño en el curso.`,
-    ...(track.freeDay ? courseFreeDayLines(track) : ["- NO ofrezcas clase de prueba, día gratis ni clases de adultos. Solo si el papá o la mamá lo pide, contéstale sobre eso."]),
+    ...(track.presale
+      ? coursePresaleOverLines(track)
+      : track.freeDay
+        ? courseFreeDayLines(track)
+        : ["- NO ofrezcas clase de prueba, día gratis ni clases de adultos. Solo si el papá o la mamá lo pide, contéstale sobre eso."]),
     `- Menores de ${years} años no entran al curso: ofrece Baby Fight Club.`,
   ];
   const link = courseLink(c);
@@ -1272,6 +1645,8 @@ export function courseContextLines(
       `- Hay ${c.msiMonths} meses sin intereses con tarjeta de crédito para las primeras familias y son limitados. Nunca digas cuántos quedan.`,
     );
   }
+  const guarantee = courseGuaranteeLine(c);
+  if (guarantee) lines.push(guarantee);
   const page = link ? "mándale la página" : "confírmale lo que elige";
   lines.push(
     c.payOnline
@@ -1280,6 +1655,160 @@ export function courseContextLines(
   );
   lines.push("</curso>");
   return lines;
+}
+
+/** Pure. The "no free class" rule of the <curso> block once the presale started. */
+function courseNoFreeClassLine(c: CourseConfig, used: boolean, freeTrialDay?: { date: string; from: string }): string {
+  const had = used ? " Este lead ya tiene agendada (o ya tomó) una clase gratis: eso se respeta, pero no le ofrezcas otra." : "";
+  const regular =
+    "No ofrezcas clases de adultos. Si el papá o la mamá pregunta por las clases regulares de la academia, contéstale con la base de conocimiento; si quiere agendar una, dile que una persona del equipo le escribe (esa frase le pasa el chat al equipo).";
+  if (freeTrialDay) {
+    // The one exception (config presale.freeTrialDay): its rules are the next line of the block.
+    return (
+      `- NO ofrezcas clase de prueba, clase gratis, día gratis ni primera hora gratis, y no llames book_trial: para el ${c.name} ya no hay clases gratis en el horario regular. ` +
+      `La única excepción es la primera hora gratis del ${spanishDateLabel(freeTrialDay.date)} (abajo), y solo si el papá o la mamá lo pide: tú no lo ofrezcas.${had} ${regular}`
+    );
+  }
+  const tryIt = c.firstDayGuarantee
+    ? " Si pide probar antes de decidir, o una clase de prueba o gratis, la respuesta es la garantía del primer día (abajo): aparta su lugar y, si después del primer día no quiere seguir, se le devuelve todo."
+    : "";
+  return `- NO ofrezcas clase de prueba, clase gratis, día gratis ni primera hora gratis, y no llames book_trial: ya no hay para el ${c.name}.${tryIt}${had} ${regular}`;
+}
+
+/**
+ * Pure. The free-trial-day rule of the <curso> block (Evan, 2026-12-19
+ * afternoon; config `presale.freeTrialDay`), or null when it does not apply
+ * (no such key, its date + hour passed, or no presale on the track). Only on
+ * the parent's ask: the child may come that day for a free trial day of the
+ * course if a place is left; a person confirms (the phrase hands the chat to
+ * the team); nothing is booked or promised; enrolling after it is the regular
+ * price, so reserving now stays the first option.
+ */
+export function coursePresaleFreeTrialLine(track: CourseTrack): string | null {
+  const day = track.presaleFreeTrialDay;
+  if (!day || !track.presale || track.paid) return null;
+  const c = track.course;
+  const label = spanishDateLabel(day.date);
+  const guarantee = c.firstDayGuarantee ? " y la garantía del primer día" : "";
+  const after =
+    track.presale === "live"
+      ? `En esa MISMA respuesta dile claro que si se inscribe después de ese día paga el precio normal, sin el descuento de preventa, y que por eso lo más seguro es apartar ya con el precio de preventa${guarantee}.`
+      : `En esa MISMA respuesta dile claro que si se inscribe es al precio normal (la preventa ya terminó)${c.firstDayGuarantee ? " y que con la garantía del primer día puede inscribirse ya sin riesgo" : ""}.`;
+  const used = track.freeDayUsed ? " Aplica aunque ya tenga agendada o haya tomado una clase gratis." : "";
+  return (
+    `- Primera hora gratis el ${label}, SOLO si lo pide: si el papá o la mamá pide probar antes de decidir, pide una clase o un día de prueba o gratis, o escribe o toca «Día gratis el ${spanishWeekday(day.date)}», contéstale que su hijo o hija puede venir el ${label} a las ${spanishClock(day.from)} a probar gratis la primera hora del curso, solo si todavía queda lugar, y que una persona del equipo le escribe para confirmar si hay espacio (esa frase le pasa el chat al equipo; pon escalation_reason "${coursePresaleFreeTrialReason(c, day)}"). ` +
+    `Dile claro que lo gratis es SOLO esa primera hora, no el día completo: para quedarse el día completo tiene que inscribirse${c.firstDayGuarantee ? " (con la garantía del primer día: si después de ese día no quiere seguir, se le devuelve el 100%)" : ""}. No llames book_trial. No le asegures el lugar: no digas que sí hay ni que ya no hay lugar, ni «te esperamos», ni que quedó apartado, agendado o confirmado. ${after}${used}`
+  );
+}
+
+/**
+ * Pure. The lines that replace the free-day rules after the presale ended
+ * (`over`): no free class, the regular price.
+ */
+export function coursePresaleOverLines(track: CourseTrack): string[] {
+  const c = track.course;
+  const p = c.presale;
+  const lines = [courseNoFreeClassLine(c, !!track.freeDayUsed, track.presaleFreeTrialDay)];
+  const freeTrial = coursePresaleFreeTrialLine(track);
+  if (freeTrial) lines.push(freeTrial);
+  if (p) {
+    lines.push(
+      `- La preventa terminó el ${spanishDateLabel(p.until)}: ahora aplica el precio normal (curso completo ${money(p.regular.full.long)} o ${money(p.regular.full.short)}; una semana ${money(p.regular.week.long)} o ${money(p.regular.week.short)}; un día ${money(p.regular.day.long)} o ${money(p.regular.day.short)}). No ofrezcas el precio de preventa ni el de pronto pago.`,
+    );
+  }
+  return lines;
+}
+
+/**
+ * Pure. The <curso> block while the presale is live (Evan, 2026-12-19): the
+ * goal is to reserve now at the presale price; no free class of any kind; the
+ * first-day guarantee answers "quiero probar"; from the day after `until` the
+ * regular price. Every number comes from config (`presale`).
+ */
+export function coursePresaleLines(track: CourseTrack): string[] {
+  const c = track.course;
+  const p = c.presale!;
+  const years = Math.round(c.minAgeMonths / 12);
+  const until = spanishDateLabel(p.until);
+  const after = spanishDateLabel(cdmxDateStr(endOfCdmxDay(p.until) + 1));
+  const starts = c.startsOn ? ` El curso empieza el ${spanishDateLabel(c.startsOn)}.` : "";
+  const [long, short] = c.sessions?.times.map((t) => `${spanishClock(t.from)} a ${spanishClock(t.until)}`) ?? [];
+  const slots = long && short ? ` El primer precio es de ${long} y el segundo de ${short}.` : "";
+  const pair = (k: "full" | "week" | "day", pre: boolean) =>
+    pre
+      ? `${money(presalePrice(p.regular[k].long, p.pct))} o ${money(presalePrice(p.regular[k].short, p.pct))}`
+      : `${money(p.regular[k].long)} o ${money(p.regular[k].short)}`;
+  const link = courseLink(c);
+  const freeTrial = coursePresaleFreeTrialLine(track);
+  const lines = [
+    "<curso>",
+    `Este lead llegó por la campaña del ${c.name}, un curso PAGADO para niños desde ${years} años (los datos están en <campaign_info>).${starts} Tu meta es que aparte su lugar ya, con el precio de preventa.`,
+    courseNoFreeClassLine(c, !!track.freeDayUsed, track.presaleFreeTrialDay),
+    ...(freeTrial ? [freeTrial] : []),
+    `- Preventa, hasta el ${until}: ${p.pct}% menos que el precio normal. Precios de preventa: curso completo ${pair("full", true)}; una semana ${pair("week", true)}; un día ${pair("day", true)}. Precio normal: curso completo ${pair("full", false)}; una semana ${pair("week", false)}; un día ${pair("day", false)}.${slots} Usa solo estos precios: el pronto pago de <campaign_info> ya terminó, no lo ofrezcas ni des sus precios.`,
+    `- Desde el ${after} se paga el precio normal, sin descuento. Si paga ese día, es precio normal.`,
+  ];
+  const seats = presaleSeatsLeft(c, track.presaleSold ?? 0);
+  lines.push(
+    seats === null
+      ? "- No digas cuántos lugares quedan ni que el curso está lleno. Si pregunta por lugares, dile que una persona del equipo le confirma (esa frase le pasa el chat al equipo)."
+      : `- Lugares: ${seatsPhrase(seats)}. Dilo una sola vez, junto con el precio. No digas otro número.`,
+  );
+  lines.push(
+    "- Si no sabes la edad del niño o la niña, pregúntala.",
+    `- Ya con la edad, en la MISMA respuesta: a qué grupo entra, el precio de preventa (empieza por el curso completo y agrega una línea con las opciones más económicas)${seats === null ? "" : ", cuántos lugares quedan"}${c.firstDayGuarantee ? ", la garantía del primer día" : ""} y pregunta si le apartas su lugar. No preguntes "¿te paso los precios?".`,
+    `- Menores de ${years} años no entran al curso: ofrece Baby Fight Club.`,
+  );
+  if (c.siblingPct) {
+    const keep = 100 - c.siblingPct;
+    lines.push(
+      `- Hermanos: si inscribe a 2 o más hijos de la misma familia, cada uno tiene ${c.siblingPct}% de descuento, además de la preventa. Si menciona 2 o más hijos, díselo aunque no lo pregunte. Haz la cuenta solo si te la pide: precio por niño × ${keep} / 100, por cada niño.`,
+    );
+  }
+  if (c.msiMonths) {
+    lines.push(
+      `- Hay ${c.msiMonths} meses sin intereses con tarjeta de crédito para las primeras familias y son limitados. Nunca digas cuántos quedan.`,
+    );
+  }
+  if (c.firstDayGuarantee) {
+    lines.push(
+      "- Garantía del primer día: si después del primer día del curso su hijo o hija no quiere continuar, le devolvemos el 100% de lo que pagó. Por eso puede apartar ya con precio de preventa, sin riesgo. " +
+        "No la amplíes: aplica solo después del primer día del curso; fuera de eso no hay reembolsos ni reposición de días que el niño falte.",
+    );
+  }
+  if (p.payOnline && c.payOnline && link) {
+    lines.push(
+      `- Página del curso (fotos, videos, fechas, lo que incluye y los precios): ${link} — mándala tal cual, completa, cuando des precios por primera vez, cuando pida fotos, videos o más información, y cuando quiera apartar. No la repitas en cada mensaje.`,
+      "- Cierre: cuando quiera inscribirse, apartar o pagar, mándale la página y dile que ahí puede apartar y pagar en línea con el precio de preventa; si prefiere, una persona del equipo le ayuda por aquí.",
+    );
+  } else {
+    if (link) {
+      lines.push(
+        `- Página del curso (fotos, videos, fechas y lo que incluye): ${link} — mándala tal cual, completa, solo si pide fotos, videos o más información. La página muestra el precio normal: si la mandas, dile que el precio de preventa se lo aplica el equipo en la liga de pago. No la mandes para pagar.`,
+      );
+    }
+    lines.push(
+      `- Cierre: cuando quiera inscribirse, apartar o pagar, confírmale la opción y el precio de preventa y dile que una persona del equipo le escribe en unos minutos con la liga de pago (esa frase le pasa el chat al equipo; pon escalation_reason "preventa ${c.name}"). No pidas datos de pago ni prometas un precio distinto a los de este bloque.`,
+    );
+  }
+  lines.push("</curso>");
+  return lines;
+}
+
+/**
+ * Pure. The first-day guarantee line of the <curso> block (config
+ * `firstDayGuarantee`, the landing page's promise; 2026-12-15), or null. Same
+ * line in both modes. It says exactly what the page says and when to use it
+ * (a hesitant parent can reserve now without risk); every other case keeps
+ * "no refunds, no make-up days".
+ */
+export function courseGuaranteeLine(c: CourseConfig): string | null {
+  if (!c.firstDayGuarantee) return null;
+  return (
+    "- Garantía del primer día: si después del primer día del curso su hijo o hija no quiere continuar, le devolvemos el 100% de lo que pagó. " +
+    "Úsala cuando el papá o la mamá duda («quiero ver si le gusta», «lo consulto con mi pareja», le parece caro, o quiere venir antes a la clase gratis pero el pronto pago termina antes de esa clase): puede apartar ya, sin riesgo. " +
+    "No la amplíes: aplica solo después del primer día del curso; fuera de eso no hay reembolsos ni reposición de días que el niño falte."
+  );
 }
 
 /**
@@ -1324,6 +1853,8 @@ export function courseTrialFirstLines(track: CourseTrack, now?: number): string[
       `- Si pregunta por precios o formas de pago: hay ${c.msiMonths} meses sin intereses con tarjeta de crédito para las primeras familias y son limitados. Nunca digas cuántos quedan.`,
     );
   }
+  const guarantee = courseGuaranteeLine(c);
+  if (guarantee) lines.push(guarantee);
   const page = link ? "mándale la página" : "confírmale lo que elige";
   lines.push(
     c.payOnline
@@ -1572,4 +2103,147 @@ export function coursePaidContextLines(c: CourseConfig, m: CoursePaidMarker): st
     "- No ofrezcas clase de prueba, día gratis ni clases de adultos, salvo que lo pida.",
     "</curso>",
   ];
+}
+
+// ---- confirmation to the parent after the paid signal (2026-12-15) --------------------
+//
+// The site's thank-you page promises "Te escribimos por WhatsApp para
+// confirmar". recordCoursePaid (cron/course-followups.ts) queues ONE followups
+// row of kind `course_paid_confirm` per payment id (airtable_record_id
+// `pay:<id>`: UNIQUE(phone, kind, record) dedupes), due now or at 08:00 CDMX
+// when it lands in quiet hours. The 5-minute cron sends it: free-form text in
+// an open 24 h window, else the course's APPROVED UTILITY template with {{1}} =
+// the option. kv switch `course_paid_confirm` (missing = on, "0" = off). Not a
+// chasing kind: a decline marker, a hand-off and the `course_paid` stop leave
+// it alone; opt-out stops it.
+
+/** kv kill switch of the confirmation. */
+export const COURSE_PAID_CONFIRM_KEY = "course_paid_confirm";
+
+/** The followups kind. */
+export const COURSE_PAID_CONFIRM_KIND = "course_paid_confirm";
+
+/** An open window this close to its 24 h end counts as closed (the send could cross it). */
+export const COURSE_PAID_CONFIRM_WINDOW_MARGIN = 15 * 60;
+
+/** kv "the confirmation of this payment went out" (claimed before the send, released on a definite failure). */
+export function coursePaidConfirmSentKey(paymentId: string): string {
+  return `course_paid_confirm_sent:${paymentId}`;
+}
+
+/** followups.airtable_record_id of the row: one per payment id. */
+export function coursePaidConfirmToken(paymentId: string): string {
+  return `pay:${paymentId}`;
+}
+
+/** Pure. The site's $10 test payments ("PRUEBA …") never get a confirmation. */
+export function isTestCoursePayment(option: string | undefined | null): boolean {
+  return /^\s*prueba\b/i.test(option ?? "");
+}
+
+/** Pure. "{option}" + ", N niños" when 2+; null when the site sent no option. */
+export function coursePaidOptionText(input: { option?: string | null; children?: number | null }): string | null {
+  const o = cleanSiteLabel(input.option ?? "", 120);
+  if (!o) return null;
+  const n = input.children ?? 1;
+  return n > 1 ? `${o}, ${n} niños` : o;
+}
+
+const PEQUE_ONE = "tu peque la va a pasar";
+const PEQUE_MANY = "tus peques la van a pasar";
+
+/**
+ * Pure. The free-form confirmation from the configured text: {opcion} filled
+ * (no option ⇒ the ": {opcion}" clause is dropped so the sentence still reads
+ * right), and "tus peques la van a pasar" for 2+ children.
+ */
+export function coursePaidConfirmText(text: string, input: { option?: string | null; children?: number | null }): string {
+  const opt = coursePaidOptionText(input);
+  let out = opt === null ? text.replace(/:\s*\{opcion\}/g, "").replace(/\{opcion\}/g, "") : text.replace(/\{opcion\}/g, opt);
+  if ((input.children ?? 1) > 1) out = out.replace(PEQUE_ONE, PEQUE_MANY);
+  return out;
+}
+
+/** Pure. The template's {{1}}: the option text, else the course name (a template variable can't be empty). */
+export function coursePaidTemplateParam(course: { name: string }, input: { option?: string | null; children?: number | null }): string {
+  return coursePaidOptionText(input) ?? course.name;
+}
+
+/** The row's note (JSON): what the send needs, nothing personal. */
+export interface CoursePaidConfirmNote {
+  paymentId: string;
+  courseKey: string;
+  option?: string;
+  children?: number;
+}
+
+/** Pure. note JSON → payload (garbage ⇒ null). */
+export function parseCoursePaidConfirmNote(raw: string | null | undefined): CoursePaidConfirmNote | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Partial<CoursePaidConfirmNote>;
+    if (!v || typeof v.paymentId !== "string" || !v.paymentId || typeof v.courseKey !== "string") return null;
+    const out: CoursePaidConfirmNote = { paymentId: v.paymentId, courseKey: v.courseKey };
+    if (typeof v.option === "string" && v.option) out.option = v.option;
+    if (typeof v.children === "number" && Number.isInteger(v.children) && v.children > 0) out.children = v.children;
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pure. Queue a confirmation for this paid signal? `skip` reasons: `no_config`
+ * (the course has no paidConfirm), `off` (switch), `test_payment` ("PRUEBA").
+ * Otherwise due now, or 08:00 CDMX when `now` is in quiet hours (cron/quiet.ts
+ * isQuietHour — the same window every unsolicited send uses).
+ */
+export function coursePaidConfirmPlan(input: {
+  course: CourseConfig;
+  option?: string | null;
+  switchOn: boolean;
+  now: number;
+}): { act: "skip"; reason: "no_config" | "off" | "test_payment" } | { act: "queue"; dueAt: number } {
+  if (!input.course.paidConfirm?.text || !input.course.paidConfirm.template) return { act: "skip", reason: "no_config" };
+  if (!input.switchOn) return { act: "skip", reason: "off" };
+  if (isTestCoursePayment(input.option)) return { act: "skip", reason: "test_payment" };
+  return { act: "queue", dueAt: shiftOutOfQuiet(input.now) };
+}
+
+export type CoursePaidConfirmDecision =
+  | { act: "stop"; reason: "off" | "no_config" | "bad_note" | "already_sent" | "opted_out" | "test_payment" }
+  | { act: "wait"; retryAt: number }
+  | { act: "text" }
+  | { act: "template" };
+
+/**
+ * Pure. Send time of a `course_paid_confirm` row. Order: config / note / switch
+ * / test payment / opt-out / already sent ⇒ stop; quiet hours ⇒ 08:00 CDMX;
+ * then the channel: a known chat whose last inbound is inside the 24 h window
+ * (minus COURSE_PAID_CONFIRM_WINDOW_MARGIN) ⇒ free-form text; a closed window
+ * or no chat at all ⇒ the template. Nothing about declines, hand-offs, bookings
+ * or the `course_paid` marker: this answers a payment the parent just made.
+ */
+export function coursePaidConfirmDecision(input: {
+  hasConfig: boolean;
+  note: CoursePaidConfirmNote | null;
+  switchOn: boolean;
+  optedOut: boolean;
+  alreadySent: boolean;
+  contactExists: boolean;
+  lastInbound: number | null;
+  now: number;
+}): CoursePaidConfirmDecision {
+  if (!input.hasConfig) return { act: "stop", reason: "no_config" };
+  if (!input.note) return { act: "stop", reason: "bad_note" };
+  if (!input.switchOn) return { act: "stop", reason: "off" };
+  if (isTestCoursePayment(input.note.option)) return { act: "stop", reason: "test_payment" };
+  if (input.optedOut) return { act: "stop", reason: "opted_out" };
+  if (input.alreadySent) return { act: "stop", reason: "already_sent" };
+  if (isQuietHour(input.now)) return { act: "wait", retryAt: shiftOutOfQuiet(input.now) };
+  const open =
+    input.contactExists &&
+    input.lastInbound !== null &&
+    input.now - input.lastInbound < DAY - COURSE_PAID_CONFIRM_WINDOW_MARGIN;
+  return open ? { act: "text" } : { act: "template" };
 }

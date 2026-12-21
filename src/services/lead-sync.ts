@@ -21,7 +21,7 @@ import {
 import { parseRule, ruleMatches } from "./airtable-rules.js";
 import { ctwaClidFromAdRef } from "./meta-capi.js";
 import { googleClickKey, parseStoredGoogleClick } from "./google-click.js";
-import { classifyProgram, legacyProgram } from "../cron/nudge-copy.js";
+import { classifyProgram, legacyProgram, parseQualification } from "../cron/nudge-copy.js";
 import { postNote } from "./slack.js";
 import { cdmxDateStr } from "../cron/time.js";
 
@@ -31,7 +31,8 @@ export type SyncEvent =
   | "campaign_matched"
   | "booking_created"
   | "opted_out"
-  | "name_updated";
+  | "name_updated"
+  | "child_name_updated";
 
 export interface SyncLeadOpts {
   /**
@@ -98,6 +99,7 @@ export async function syncLead(
       ad,
       ctwaClid: ctwaClidFromAdRef(contact.ad_ref),
       googleClick,
+      childName: parseQualification(contact).child_name ?? null,
     });
     const res = await upsertLead(env, phone, baseFields, baseFields, current);
     if (contact.airtable_lead_id !== res.id) {

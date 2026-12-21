@@ -69,7 +69,7 @@ const sendReply: AnthropicTool = {
       },
       child_name: {
         type: "string",
-        description: "ONLY when the lead told you the child's name in this conversation. Omit otherwise.",
+        description: "ONLY when the lead told you the child's name in this conversation (also after the booking: it is saved on the booking's CRM row). Omit otherwise.",
       },
       child_age_years: {
         type: "number",
@@ -116,15 +116,19 @@ const sendReply: AnthropicTool = {
 const bookTrial: AnthropicTool = {
   name: "book_trial",
   description:
-    "Book a trial class into Airtable. Only call when you have a concrete day AND time the lead agreed to, and a name. Resolve relative dates ('hoy', 'mañana', 'el sábado') using the <context> date before calling. The executor validates the slot against the real schedule and will tell you to retry if no such class exists. After a successful booking you still end the turn with send_reply — or the executor pairs the booking with your followupMessage. Call book_trial ONCE PER PERSON. Two people coming (mom + son, two friends) = two calls in the same turn, each with that person's name (and their own date/time if different). Put the confirmation covering EVERYONE in the followup_message of the LAST call.",
+    "Book a trial class into Airtable. Call it as soon as the lead has chosen a concrete day AND time (and, for a minor, you know the child's age) — in that same turn. Never hold a booking to ask for a name: without one, use the <context> name (their WhatsApp profile name), or leave name empty. For a child, confirm the booking first and only then ask the child's name in the same reply (e.g. '¿Cómo se llama tu peque, para avisarle al coach?'); when the parent answers, pass it as send_reply.child_name. Resolve relative dates ('hoy', 'mañana', 'el sábado') using the <context> date before calling. The executor validates the slot against the real schedule and will tell you to retry if no such class exists. After a successful booking you still end the turn with send_reply — or the executor pairs the booking with your followupMessage. Call book_trial ONCE PER PERSON. Two people coming (mom + son, two friends) = two calls in the same turn, each with that person's name (and their own date/time if different). Put the confirmation covering EVERYONE in the followup_message of the LAST call.",
   input_schema: {
     type: "object",
     properties: {
-      name: { type: "string", description: "Lead's first name (or full name). For kid/baby bookings this is the PARENT (the person writing)." },
+      name: {
+        type: "string",
+        description:
+          "The name the lead gave (first name is fine); else the <context> name (WhatsApp profile); else an empty string. For kid/baby bookings this is the PARENT (the person writing). Never ask for it before booking.",
+      },
       child_name: {
         type: "string",
         description:
-          "REQUIRED for kid/baby bookings: the child's name. Ask for both the parent's and the child's name before booking a minor.",
+          "Kid/baby bookings, OPTIONAL: the child's name only if the parent already said it. Omit otherwise — book anyway and ask it after confirming.",
       },
       child_age: {
         type: "number",

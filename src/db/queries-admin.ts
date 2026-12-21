@@ -1110,6 +1110,7 @@ export async function listConversations(
   limit: number,
   offset: number,
   q?: string | null,
+  tags?: ConversationTagFilter | null,
 ): Promise<ConversationRow[]> {
   // Search: ?3 matches name/message text literally (wildcards escaped); ?4 is
   // the digits-only variant so a formatted phone like "(564) 755-8301" still
@@ -1120,10 +1121,10 @@ export async function listConversations(
   const digitsPattern = digits.length >= 4 ? "%" + digits + "%" : pattern;
   const run = async (tier: number, pinned: boolean): Promise<ConversationRow[]> => {
     try {
-      const stmt = db.prepare(conversationsSql(tier, pattern !== null, pinned));
-      const bound = pattern
-        ? stmt.bind(limit, offset, pattern, digitsPattern)
-        : stmt.bind(limit, offset);
+      const base = pattern ? [limit, offset, pattern, digitsPattern] : [limit, offset];
+      const tagSql = tags ? tagFilterSql(tags, base.length) : null;
+      const stmt = db.prepare(conversationsSql(tier, pattern !== null, pinned, tagSql?.sql));
+      const bound = stmt.bind(...base, ...(tagSql?.binds ?? []));
       const { results } = await bound.all<ConversationRow>();
       return results;
     } catch (err) {
@@ -1139,12 +1140,36 @@ export async function listConversations(
 }
 
 /**
+ * Tag filter for the chat list (services/tags.ts): `keys` = the contact carries
+ * ALL of these tags; `like` = some tag of the contact contains this text (the
+ * search box). Only sent when the caller knows contact_tags exists.
+ */
+export type ConversationTagFilter = { keys: readonly string[] } | { like: string };
+
+/** Pure. The WHERE condition + its binds, numbered after the `used` binds already in the query. */
+export function tagFilterSql(f: ConversationTagFilter, used: number): { sql: string; binds: Array<string | number> } {
+  if ("like" in f) {
+    return {
+      sql: `c.phone IN (SELECT t.phone FROM contact_tags t WHERE t.removed = 0 AND t.tag_key LIKE ?${used + 1} ESCAPE '\\')`,
+      binds: [likePattern(f.like)],
+    };
+  }
+  const marks = f.keys.map((_, i) => `?${used + 1 + i}`).join(", ");
+  return {
+    sql: `c.phone IN (SELECT t.phone FROM contact_tags t INDEXED BY idx_contact_tags_key
+            WHERE t.removed = 0 AND t.tag_key IN (${marks})
+            GROUP BY t.phone HAVING COUNT(*) = ?${used + 1 + f.keys.length})`,
+    binds: [...f.keys, f.keys.length],
+  };
+}
+
+/**
  * SQL for listConversations. Optional columns are added per tier so each
  * pre-migration fallback (an absent column fails at prepare time) keeps the
  * list working: 2 = assigned_to + read_at, 1 = assigned_to only, 0 = base.
  * Exported for the SQLite-backed test that checks the query plan.
  */
-export function conversationsSql(tier: number, search: boolean, pinned = true): string {
+export function conversationsSql(tier: number, search: boolean, pinned = true, tagWhere?: string): string {
   // 2026-10-06 incident: WITHOUT planner statistics (D1 never runs ANALYZE),
   // SQLite picked idx_pending_approvals_status for the per-row approval
   // counts and idx_messages_direction_ts for inboundCount — i.e. "scan every
@@ -1201,6 +1226,7 @@ export function conversationsSql(tier: number, search: boolean, pinned = true): 
                            WHERE ms.phone = c.phone AND ms.body LIKE ?3 ESCAPE '\\'))`
              : ""
          }
+         ${tagWhere ? `${search ? "AND" : "WHERE"} ${tagWhere}` : ""}
        )
        ORDER BY COALESCE(lastTs, updated_at) DESC
        LIMIT ?1 OFFSET ?2

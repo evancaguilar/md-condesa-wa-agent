@@ -848,7 +848,7 @@ export function scheduleImageLines(
  */
 export function courseLines(
   ctx: Pick<ConvoContext, "contact" | "campaign" | "history" | "nowCdmx" | "courseGate" | "coursePaid"> &
-    Partial<Pick<ConvoContext, "courseFreeDay" | "courseTrialFirst" | "recordedBooking" | "offer">>,
+    Partial<Pick<ConvoContext, "courseFreeDay" | "courseTrialFirst" | "coursePresale" | "coursePresaleSold" | "recordedBooking" | "offer">>,
 ): string[] {
   // A family that paid on the course page (the site's paid signal) gets the
   // paid block whatever the campaign or the course_followups switch say.

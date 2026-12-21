@@ -79,7 +79,8 @@ export function parseDeclineMarker(raw: string | null | undefined): DeclineMarke
  * NOT cancelled (KEPT_KINDS): the booked class's own reminders (trial_confirm,
  * day_before, same_day — the lead still has the class), a staff "send later"
  * (a human's explicit decision; any inbound already cancels it), the student
- * kit, and the post-trial Slack card (staff-facing, never sent to the lead).
+ * kit, the post-trial Slack card (staff-facing, never sent to the lead), and
+ * the course payment confirmation (answers a payment the parent just made).
  */
 export const DECLINE_CANCEL_KINDS = [
   "nudge_1h",
@@ -118,6 +119,7 @@ export const DECLINE_KEPT_KINDS = [
   "staff_later",
   "student_kit",
   "post_trial_card",
+  "course_paid_confirm",
 ] as const;
 
 const CANCEL_SET = new Set<string>(DECLINE_CANCEL_KINDS);

@@ -122,6 +122,11 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     off: "El bot guarda el aviso de pago de la página pero no lo usa: puede seguir mandando seguimientos del curso a familias que ya pagaron, no le avisa al equipo y no sabe en el chat que ya pagaron.",
   },
   {
+    key: "course_paid_confirm",
+    label: "Curso de Invierno: confirmación por WhatsApp al pagar",
+    off: "Cuando una familia paga el curso en la página, el bot ya no le manda la confirmación por WhatsApp (texto con la ventana abierta, plantilla si no); el equipo tendría que escribirle a mano.",
+  },
+  {
     key: "course_free_day",
     label: "Curso de Invierno: día gratis en clases regulares",
     off: "El bot vuelve a no ofrecer día gratis a los papás del curso: si piden clase de prueba salen del seguimiento del curso y entran a los recordatorios de clase de prueba, como antes (y aplica otra vez la regla de residentes de CDMX).",
@@ -132,9 +137,19 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     off: "Mientras el día gratis sigue abierto, el bot vuelve a dar el precio y la página del curso en cuanto sabe la edad y ofrece la clase gratis solo si la familia duda; los seguimientos vuelven a mandar la página y los precios.",
   },
   {
+    key: "course_presale",
+    label: "Curso de Invierno: preventa del último fin de semana, sin clase gratis",
+    off: "El bot vuelve a ofrecer a los papás del curso la clase gratis (o la primera hora gratis del lunes) y deja de ofrecer el precio de preventa y de decir cuántos lugares quedan.",
+  },
+  {
     key: "lead_interest",
     label: "Nivel de interés por oferta",
     off: "El bot deja de calificar el interés de cada lead en cursos, seminarios y campañas (bajo / medio / alto / pagó) y de poner la etiqueta «Interés alto» en Airtable. Lo ya guardado se queda.",
+  },
+  {
+    key: "directions_video",
+    label: "Video de cómo llegar (automático)",
+    off: "El bot deja de mandar solo el video de la entrada el día de la clase (cuando el lead toca «Ahí estaré», o unas 2 h antes si no confirmó); el equipo lo sigue pudiendo mandar a mano con 📹.",
   },
   {
     key: "schedule_image_enabled",

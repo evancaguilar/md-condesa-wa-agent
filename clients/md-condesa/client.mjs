@@ -108,13 +108,19 @@ export default {
       // The landing page charges online since 2026-12-08 (Evan): the close is
       // "aparta y paga en la página"; a person helps on request.
       payOnline: true,
+      // First-day guarantee, as the landing page states it (2026-12-15): if
+      // after the course's first day the child does not want to continue, the
+      // family gets back 100% of what it paid. Nothing broader: every other
+      // case keeps "no refunds, no make-up days".
+      firstDayGuarantee: true,
       minAgeMonths: 36,
       groups: [
         { label: "3 a 5 años", minMonths: 36, maxMonths: 72 },
         { label: "6 a 12 años", minMonths: 72, maxMonths: 156 },
         { label: "13 años en adelante", minMonths: 156 },
       ],
-      prices: [7970, 4970, 5470, 3470, 2970, 2250, 1970, 1550, 1150, 950, 800, 650],
+      // The last six are the presale prices (`presale` below: regular − 20%).
+      prices: [7970, 4970, 5470, 3470, 2970, 2250, 1970, 1550, 1150, 950, 800, 650, 6376, 4376, 2376, 1576, 920, 640],
       // Placeholders: {nombre} (" Ana" or ""), {grupo}, {cuando} ("mañana" /
       // "hoy"), {link} (landingUrl + utm_medium=bot). Copy proposed 2026-12-08
       // (docs/curso-invierno-2026.md), pending Evan's OK.
@@ -151,6 +157,40 @@ export default {
         // Day after, page not sent yet: draft pending Evan's OK.
         nextDayTrialFirst:
           "Hola{nombre}, te dejo la página del Curso de Invierno con fotos, videos, fechas y todo lo que incluye: {link} Y si antes quieren conocer la academia, tu peque puede venir un día gratis a una de nuestras clases regulares hasta el sábado 19 de diciembre. Te paso los horarios?",
+        // Presale weekend (`presale` below; Evan's OK 2026-12-19). {lugares} =
+        // " y quedan N lugares" (presale.seatsLeft minus the children paid
+        // since), or nothing at zero. The prices must match `presale` (unit test).
+        presale:
+          "Hola{nombre}, te escribo porque el Curso de Invierno empieza este lunes 21 de diciembre{lugares}. Este fin de semana todavía puedes apartar con precio de preventa, 20% menos que el precio normal: el curso completo queda en $6,376 de 9 am a 2 pm o en $4,376 de 9 am a 12 pm. Si después del primer día tu peque no quiere seguir, te devolvemos el 100% de lo que pagaste. Desde el lunes el precio es el normal. Te aparto su lugar?",
+      },
+      // Last-weekend presale (Evan, 2026-12-19): from `from` on, a course lead
+      // gets NO free class of any kind (regular class, first hour). Through
+      // `until` the offer is the presale price (`pct` off the regular price),
+      // "quedan N lugares" (`seatsLeft` minus the children paid on the page
+      // since, kv `course_presale_sold:<key>`) and the first-day guarantee; from the next
+      // day the regular price. `regular` mirrors the page's config.js `prices`
+      // (first column). `payOnline: true` = the page charges the presale price
+      // itself (md-condesa-site 7e7cd36, live 2026-12-19); false = a person
+      // sends the payment link. kv switch `course_presale` (missing = on).
+      // `freeTrialDay` (Evan, 2026-12-19 afternoon, with the blast's button
+      // «Día gratis el lunes»): the one exception to "no free class". Until
+      // that date and hour, a parent who ASKS to try first may bring the child
+      // that Monday at 9:00 for a free trial day of the course, only if a
+      // place is left (a person confirms; nothing is booked); enrolling after
+      // it is the regular price. The bot never offers it on its own.
+      // Only the first hour of that Monday is free, not the whole day (Evan, same day 17:00).
+      presale: {
+        from: "2026-12-19",
+        until: "2026-12-20",
+        pct: 20,
+        seatsLeft: 5,
+        regular: {
+          full: { long: 7970, short: 5470 },
+          week: { long: 2970, short: 1970 },
+          day: { long: 1150, short: 800 },
+        },
+        payOnline: true,
+        freeTrialDay: { date: "2026-12-21", from: "09:00" },
       },
       // Free day in REGULAR classes for a hesitant course lead (Evan,
       // 2026-12-08): last day Saturday Dec 19; from Dec 20 until the course
@@ -187,6 +227,19 @@ export default {
           name: "curso_invierno_fechas_es",
           body: "Hola, te escribimos de MD Condesa. El Curso de Invierno para niños y adolescentes empieza el lunes 21 de diciembre. Puedes inscribir el curso completo (21 al 23 y 28 al 30 de diciembre, 4 al 6 de enero), una sola semana o un solo día, de 9 am a 2 pm o de 9 am a 12 pm. En la página están las fechas, lo que incluye y los precios. Si quieres apartar lugar, contéstanos por aquí.",
         },
+      },
+      // Confirmation to the parent once the page's payment is in (Evan's wording,
+      // 2026-12-15; kv switch `course_paid_confirm`). Free-form in an open window;
+      // otherwise the UTILITY template below, {{1}} = the option (docs/templates.md,
+      // NOT submitted yet). {opcion} = the site's option (+ ", N niños").
+      paidConfirm: {
+        template: "curso_invierno_inscripcion_es",
+        text:
+          "¡Hola! Te escribimos de MD Condesa 🙌 Recibimos tu pago y tu inscripción al Curso de Invierno está confirmada: {opcion}.\n\n" +
+          "¡Qué gusto que se sumen! 🥋 Nos emociona muchísimo recibirlos y estamos seguros de que tu peque la va a pasar increíble.\n\n" +
+          "Dónde: Av. México 49, 1er piso, Col. Hipódromo, frente al Parque México.\n" +
+          "Qué llevar: ropa deportiva, un snack, botella de agua y chanclas para ir al baño. Se entrena descalzo.\n\n" +
+          "Muy pronto te mandamos más información por aquí. Si tienes cualquier duda, escríbenos.",
       },
     },
   ],
@@ -518,6 +571,22 @@ export default {
       caption: "",
     },
   ],
+  // The entrance clip, sent by the bot ONCE per lead on the day of the class:
+  // when the lead confirms on the day-of reminder («Ahí estaré»), else about
+  // 2 h before class — by link with the caption while the 24h window is open,
+  // through the `como_llegar_*` template (clip = its video header) when it is
+  // closed (src/services/directions-video.ts). Delete this block to stop it.
+  directionsVideo: {
+    videoId: "tour",
+    captionEs:
+      "Para que llegues sin perderte 📍 Estamos en Av. México 49, 1er piso, frente al Parque México, arriba de Santas Conchas. En el video ves la entrada y cómo subir.",
+    captionEn:
+      "So you find us easily 📍 We're at Av. México 49, 1st floor, across from Parque México, above Santas Conchas. The video shows the entrance and the way up.",
+    templateEs:
+      "Hola {{1}}, hoy es tu clase de prueba en MD Condesa 🥋 Te dejo este video para que llegues sin perderte. Estamos en Av. México 49, 1er piso, frente al Parque México, arriba de Santas Conchas.",
+    templateEn:
+      "Hi {{1}}, your trial class at MD Condesa is today 🥋 Here's a video so you find us easily. We're at Av. México 49, 1st floor, across from Parque México, above Santas Conchas.",
+  },
   // Customer-list audiences on act_1334257084455191 (docs/meta-audiences.md).
   metaAudiences: {
     paid: "MD Condesa - Alumnos que han pagado (Airtable)",
