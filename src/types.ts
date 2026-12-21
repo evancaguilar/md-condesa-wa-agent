@@ -744,6 +744,8 @@ export interface SlackPort {
   postTaskNote?(text: string): Promise<void>;
   /** One open escalation task per phone (updates instead of a new <!here>); optional, falls back to postTaskNote. */
   postEscalationTask?(phone: string, approvalId: number, text: string): Promise<void>;
+  /** 🤝 card when a reply that promises a person will write REACHED the lead (services/slack.ts postPromiseTask). Optional; never throws. */
+  postPromiseTask?(phone: string, promise: string, leadSaid: string): Promise<void>;
   /** FYI card posted whenever book_trial fires (spec: always ALSO to Slack). */
   postBookingFyi(booking: BookTrialInput): Promise<void>;
   /** FYI card for a reply the gated auto-send lane sent without approval. */
