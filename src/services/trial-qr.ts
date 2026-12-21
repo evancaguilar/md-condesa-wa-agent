@@ -32,7 +32,14 @@ import { sendText as facadeSendText } from "./send.js";
 import { qrPng, trialCheckinUrl } from "./qr-png.js";
 import { firstClassTokenIn } from "./cuestionario-core.js";
 import { verifyToken } from "./cuestionario-token.js";
-import { planTrialQrSend, trialQrLine, trialQrReconfirmKey, trialQrSentKey } from "./trial-qr-core.js";
+import {
+  bareLeadRecordId,
+  planTrialQrSend,
+  trialQrBookKey,
+  trialQrLine,
+  trialQrReconfirmKey,
+  trialQrSentKey,
+} from "./trial-qr-core.js";
 
 const WINDOW_SECONDS = 24 * 3600;
 
@@ -55,6 +62,10 @@ export interface TrialQrDeps {
   /** Leads record id inside the text's signed first-class link, or null. */
   tokenRecordId?: (env: Env, text: string) => Promise<string | null>;
   now?: () => number;
+  /** Atomic kv claim (kvSetIfAbsent): false when the key already exists. */
+  claim?: (db: D1Database, key: string, value: string) => Promise<boolean>;
+  /** Gives a claim back when nothing was delivered. */
+  release?: (db: D1Database, key: string) => Promise<void>;
 }
 
 async function realQrMediaId(env: Env, url: string): Promise<string> {
@@ -127,9 +138,34 @@ export async function sendTextWithTrialQr(
     if (plan.why !== "flag_off") console.log(`[trial_qr] ${phone}: plain confirmation (${plan.why})`);
     return plain();
   }
-  const res = await trySendQr(env, phone, plan.recordId, plan.caption, opts.sendOpts, deps, contact);
+  // Once per Leads record (trialQrBookKey): a rebook or a second
+  // confirmation path for the same record goes as today's plain text.
+  const bookKey = trialQrBookKey(plan.recordId);
+  const nowSec = deps.now ? deps.now() : Math.floor(Date.now() / 1000);
+  let claimed: boolean;
+  try {
+    claimed = await (deps.claim ?? kvSetIfAbsent)(env.DB, bookKey, String(nowSec));
+  } catch (err) {
+    console.warn(`[trial_qr] ${phone}: book claim failed (${String(err)}); plain confirmation`);
+    return plain();
+  }
+  if (!claimed) {
+    console.log(`[trial_qr] ${phone}: plain confirmation (QR already sent with a booking of ${plan.recordId})`);
+    return plain();
+  }
+  const giveBack = (): Promise<void> => (deps.release ?? kvDelete)(env.DB, bookKey).catch(() => {});
+  let res: QrOutcome;
+  try {
+    res = await trySendQr(env, phone, plan.recordId, plan.caption, opts.sendOpts, deps, contact);
+  } catch (err) {
+    // Window closed / opted out: nothing delivered — the claim goes back, the
+    // caller gets sendText's own error exactly as before.
+    await giveBack();
+    throw err;
+  }
   if (res.ok) return res.wamid;
   // Nothing was delivered (PNG / upload / Graph POST failed) → today's text.
+  await giveBack();
   console.warn(`[trial_qr] ${phone}: QR not sent (${res.error}); plain confirmation instead`);
   return plain();
 }
@@ -217,19 +253,17 @@ async function trySendQr(
 // Re-exported so callers that catch need a single import.
 export { WindowClosedError, OptedOutError };
 
-/** Test seams for reconfirmWithTrialQr. */
-export interface ReconfirmDeps extends TrialQrDeps {
-  claim?: (db: D1Database, key: string, value: string) => Promise<boolean>;
-  release?: (db: D1Database, key: string) => Promise<void>;
-}
+/** Test seams for reconfirmWithTrialQr (claim / release live on TrialQrDeps). */
+export type ReconfirmDeps = TrialQrDeps;
 
 /**
  * Gate 5b' (features.trialQr): the lead confirmed attendance after a reminder
- * → reply with their QR (caption trialQrReconfirm*). Once per phone per CDMX
- * day (kv claim). true ⇒ the QR went out (no brain turn). false ⇒ nothing was
- * sent and the gate keeps today's behaviour: no record id on the reminder
- * rows, no copy, not WhatsApp, already claimed today, or the send failed (a
- * non-window failure gives the claim back). Never throws.
+ * → reply with their QR (caption trialQrReconfirm*). Once per Leads record,
+ * ever (kv claim trialQrReconfirmKey; with the booking QR that is two in all).
+ * true ⇒ the QR went out (no brain turn). false ⇒ nothing was sent and the
+ * gate keeps today's behaviour: no record id on the reminder rows, no copy,
+ * not WhatsApp, already sent for this record, or the send failed (any failure
+ * gives the claim back: nothing was delivered). Never throws.
  */
 export async function reconfirmWithTrialQr(
   env: Env,
@@ -237,8 +271,9 @@ export async function reconfirmWithTrialQr(
   a: { recordId: string | null; caption: string | null; nowSec: number },
   deps: ReconfirmDeps = {},
 ): Promise<boolean> {
-  if (!a.recordId || !a.caption || channelOf(phone) !== "wa") return false;
-  const key = trialQrReconfirmKey(phone, a.nowSec);
+  const recordId = bareLeadRecordId(a.recordId);
+  if (!recordId || !a.caption || channelOf(phone) !== "wa") return false;
+  const key = trialQrReconfirmKey(recordId);
   let claimed = false;
   try {
     claimed = await (deps.claim ?? kvSetIfAbsent)(env.DB, key, String(a.nowSec));
@@ -248,12 +283,10 @@ export async function reconfirmWithTrialQr(
   }
   if (!claimed) return false;
   try {
-    await sendTrialQrWithCaption(env, phone, a.recordId, a.caption, { deps });
+    await sendTrialQrWithCaption(env, phone, recordId, a.caption, { deps });
     return true;
   } catch (err) {
-    if (!(err instanceof WindowClosedError)) {
-      await (deps.release ?? kvDelete)(env.DB, key).catch(() => {});
-    }
+    await (deps.release ?? kvDelete)(env.DB, key).catch(() => {});
     console.warn(`[trial_qr] reconfirm QR not sent to ${phone}: ${String(err)}`);
     return false;
   }

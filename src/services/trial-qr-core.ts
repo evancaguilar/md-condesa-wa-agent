@@ -4,7 +4,6 @@
 
 import type { ClientCopy } from "../client-config.js";
 import type { Language } from "../types.js";
-import { cdmxDateStr } from "../cron/time.js";
 import { reminderAckText } from "../pipeline/reminder-reply.js";
 
 /** WhatsApp image captions max out at 1,024 characters. */
@@ -63,9 +62,18 @@ export function trialQrSentKey(recordId: string): string {
   return `trial_qr_sent:${recordId}`;
 }
 
-/** kv claim: the QR rides on ONE attendance-confirm reply per phone per CDMX day. */
-export function trialQrReconfirmKey(phone: string, nowSec: number): string {
-  return `trial_qr_reconfirm:${phone}:${cdmxDateStr(nowSec)}`;
+/**
+ * kv claim: the QR rides on ONE booking confirmation per Leads record, ever
+ * (Evan 2026-12-21: at most twice in all — once at booking, once on the
+ * confirm reply). A rebook or a second confirmation path goes as plain text.
+ */
+export function trialQrBookKey(recordId: string): string {
+  return `trial_qr_book:${recordId}`;
+}
+
+/** kv claim: the QR rides on ONE attendance-confirm reply per Leads record, ever (same rule). */
+export function trialQrReconfirmKey(recordId: string): string {
+  return `trial_qr_reconfirm:${recordId}`;
 }
 
 type QrCopy = Pick<

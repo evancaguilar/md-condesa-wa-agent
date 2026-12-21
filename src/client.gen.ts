@@ -92,7 +92,7 @@ export const CLIENT: ClientConfig = {
     "metaAudiences": true,
     "autoConfirmBookings": true,
     "aiFollowups": false,
-    "trialQr": false
+    "trialQr": true
   },
   "airtableLeads": {
     "phone": "# de Teléfono",

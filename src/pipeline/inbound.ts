@@ -824,7 +824,7 @@ export async function processInbound(
   // old class's reminders (the phrase reads as a reschedule), and the NEW
   // booking's sequence re-arms them for the new slot.
   // features.trialQr: a confirm (or, only then, a typed "sí"/"ok" right after
-  // the reminder) is answered with the lead's QR, once per CDMX day; when the
+  // the reminder) is answered with the lead's QR, once per Leads record; when the
   // QR does not go, a confirm keeps today's behaviour and a typed affirmative
   // goes on to the brain exactly as before.
   let reschedule = false;

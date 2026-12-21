@@ -14,6 +14,7 @@ import {
   trialQrCaption,
   trialQrLine,
   trialQrReconfirmCaption,
+  trialQrBookKey,
   trialQrReconfirmKey,
   trialQrSentKey,
 } from "../src/services/trial-qr-core.js";
@@ -75,9 +76,9 @@ const untouchableDb = new Proxy(
 
 // ---- flag + copy ----
 
-test("flag ships dark and every draft key reached client.gen.ts", () => {
-  assert.equal(CLIENT.features.trialQr, false);
-  assert.equal(trialQrEnabled(), false);
+test("flag is on (Evan's go, 2026-12-21) and every copy key reached client.gen.ts", () => {
+  assert.equal(CLIENT.features.trialQr, true);
+  assert.equal(trialQrEnabled(), true);
   for (const k of [
     "trialQrLineEs",
     "trialQrLineEn",
@@ -151,16 +152,10 @@ test("planTrialQrSend: fixed fallback order flag → channel → length → reco
   assert.equal(bareLeadRecordId(undefined), null);
 });
 
-test("kv keys: once-per-day reconfirm key follows the CDMX calendar day, not UTC", () => {
+test("kv keys: one booking QR and one confirm QR per Leads record, whatever the day", () => {
   assert.equal(trialQrSentKey(REC), `trial_qr_sent:${REC}`);
-  const lateNight = cdmxToEpoch(2026, 11, 24, 23, 59, 59);
-  assert.equal(trialQrReconfirmKey(PHONE, lateNight), `trial_qr_reconfirm:${PHONE}:2026-11-24`);
-  assert.equal(trialQrReconfirmKey(PHONE, lateNight + 2), `trial_qr_reconfirm:${PHONE}:2026-11-25`);
-  // 18:30 CDMX is already the next day in UTC — still the same CDMX day.
-  assert.equal(
-    trialQrReconfirmKey(PHONE, cdmxToEpoch(2026, 11, 24, 18, 30, 0)),
-    trialQrReconfirmKey(PHONE, cdmxToEpoch(2026, 11, 24, 0, 0, 1)),
-  );
+  assert.equal(trialQrBookKey(REC), `trial_qr_book:${REC}`);
+  assert.equal(trialQrReconfirmKey(REC), `trial_qr_reconfirm:${REC}`);
 });
 
 test("reminderRecordId: newest DUE reminder's bare record id; none due / no id → null", () => {
@@ -253,6 +248,14 @@ function qrDeps(over: Partial<TrialQrDeps> & { contact?: Contact | null } = {}):
     async tokenRecordId() {
       rec.calls.push("token");
       return null;
+    },
+    async claim(_db, k, v) {
+      if (rec.kv.has(k)) return false;
+      rec.kv.set(k, v);
+      return true;
+    },
+    async release(_db, k) {
+      rec.kv.delete(k);
     },
     ...over,
   };
@@ -421,17 +424,18 @@ function claimDeps(over: Partial<TrialQrDeps> & { contact?: Contact | null } = {
   };
 }
 
-test("reconfirmWithTrialQr: once per phone per CDMX day; no record / no copy → nothing claimed", async () => {
+test("reconfirmWithTrialQr: once per Leads record, ever; no record / no copy → nothing claimed", async () => {
   const h = claimDeps();
-  const a = { recordId: REC, caption: "CAP", nowSec: NOW };
+  const a = { recordId: `${REC}#1`, caption: "CAP", nowSec: NOW };
   assert.equal(await reconfirmWithTrialQr(env, PHONE, a, h.deps), true);
   assert.equal(await reconfirmWithTrialQr(env, PHONE, a, h.deps), false, "second confirm the same day");
-  assert.equal(h.rec.images.length, 1);
   assert.equal(
     await reconfirmWithTrialQr(env, PHONE, { ...a, nowSec: cdmxToEpoch(2026, 11, 25, 9, 0, 0) }, h.deps),
-    true,
-    "next CDMX day",
+    false,
+    "the day-of confirm after a day-before confirm: no third QR",
   );
+  assert.equal(h.rec.images.length, 1);
+  assert.deepEqual(h.rec.urls, [`https://mdcondesa.com/checkin?Lead=${REC}`], "the #n suffix is stripped");
   const none = claimDeps();
   assert.equal(await reconfirmWithTrialQr(env, PHONE, { ...a, recordId: null }, none.deps), false);
   assert.equal(await reconfirmWithTrialQr(env, PHONE, { ...a, caption: null }, none.deps), false);
@@ -439,7 +443,7 @@ test("reconfirmWithTrialQr: once per phone per CDMX day; no record / no copy →
   assert.equal(none.claims.size, 0);
 });
 
-test("reconfirmWithTrialQr: a non-window failure gives the claim back; a closed window keeps it", async () => {
+test("reconfirmWithTrialQr: any failure gives the claim back (nothing was delivered)", async () => {
   const fail = claimDeps({
     async postImage() {
       throw new Error("WA send failed (500)");
@@ -447,12 +451,54 @@ test("reconfirmWithTrialQr: a non-window failure gives the claim back; a closed 
   });
   assert.equal(await reconfirmWithTrialQr(env, PHONE, { recordId: REC, caption: "C", nowSec: NOW }, fail.deps), false);
   assert.equal(fail.claims.size, 0);
-  assert.deepEqual(fail.released, [trialQrReconfirmKey(PHONE, NOW)]);
+  assert.deepEqual(fail.released, [trialQrReconfirmKey(REC)]);
   assert.equal(fail.rec.plain.length, 0, "no text from here — the gate keeps today's behaviour");
 
   const closed = claimDeps({ contact: contact({ last_inbound_at: 0 }) });
   assert.equal(await reconfirmWithTrialQr(env, PHONE, { recordId: REC, caption: "C", nowSec: NOW }, closed.deps), false);
-  assert.equal(closed.claims.size, 1);
+  assert.equal(closed.claims.size, 0);
+});
+
+test("sendTextWithTrialQr: the QR rides on ONE booking confirmation per record; a rebook goes as plain text", async () => {
+  const { deps, rec } = qrDeps();
+  assert.equal(await sendTextWithTrialQr(env, PHONE, "Tu clase quedó.", { recordId: REC, deps }), "wamid.img");
+  assert.equal(await sendTextWithTrialQr(env, PHONE, "Tu nueva clase quedó.", { recordId: `${REC}#2`, deps }), "wamid.text");
+  assert.equal(rec.images.length, 1);
+  assert.deepEqual(rec.plain.map((p) => p.body), ["Tu nueva clase quedó."]);
+  // Another record (a sibling's booking) still gets its own QR.
+  await sendTextWithTrialQr(env, PHONE, "Clase de tu hijo.", { recordId: "recSIBLING000000", deps });
+  assert.equal(rec.images.length, 2);
+});
+
+test("sendTextWithTrialQr: nothing delivered gives the booking claim back (upload failure; closed window rethrows)", async () => {
+  const failing = qrDeps({
+    async postImage() {
+      throw new Error("WA send failed (500)");
+    },
+  });
+  assert.equal(await sendTextWithTrialQr(env, PHONE, "Hola", { recordId: REC, deps: failing.deps }), "wamid.text");
+  assert.equal(failing.rec.kv.has(trialQrBookKey(REC)), false, "a later confirmation may still carry it");
+
+  const closed = qrDeps({ contact: contact({ last_inbound_at: 0 }) });
+  let thrown: unknown = null;
+  try {
+    await sendTextWithTrialQr(env, PHONE, "Hola", { recordId: REC, deps: closed.deps });
+  } catch (err) {
+    thrown = err;
+  }
+  assert.equal((thrown as Error | null)?.name, "WindowClosedError", "sendText's own error, as before");
+  assert.equal(closed.rec.kv.has(trialQrBookKey(REC)), false);
+});
+
+test("at most two trial QRs per lead: booking + one confirm reply, never a third", async () => {
+  const { deps, rec } = qrDeps();
+  await sendTextWithTrialQr(env, PHONE, "Tu clase quedó.", { recordId: REC, deps });
+  const a = { recordId: REC, caption: "Aquí va tu QR otra vez", nowSec: NOW };
+  assert.equal(await reconfirmWithTrialQr(env, PHONE, a, deps), true, "day-before «Ahí estaré»");
+  assert.equal(await reconfirmWithTrialQr(env, PHONE, { ...a, nowSec: NOW + 20 * 3600 }, deps), false, "day-of «Ahí estaré»");
+  await sendTextWithTrialQr(env, PHONE, "Reagendada.", { recordId: REC, deps });
+  assert.equal(rec.images.length, 2);
+  assert.deepEqual(rec.images.map((i) => i.caption), [`Tu clase quedó.\n\n${CLIENT.copy.trialQrLineEs}`, "Aquí va tu QR otra vez"]);
 });
 
 // ---- approvals ----

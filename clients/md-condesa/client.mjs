@@ -323,7 +323,7 @@ export default {
     // student kit re-sends that same Lead QR. Ships DARK: flip only with Evan's
     // OK and only AFTER the md-checkin kiosk that understands `?Lead=` QRs is
     // deployed (a QR the kiosk can't read is worse than none).
-    trialQr: false,
+    trialQr: true,
   },
   // Extended drip (d2…d7, paid MARKETING templates once the 24h window closes)
   // by engagement — 2026-11-09, after Meta flagged the number for spam twice in

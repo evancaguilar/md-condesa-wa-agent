@@ -67,7 +67,7 @@ The student kit already does the hard part: `src/services/qr-png.ts` draws the P
 
 **QR again on the attendance confirmation** (Evan, 2026-11-11). The reminders themselves stay as they are (text, same templates). What changes is the **reply when the lead confirms**: they tap "Ahí estaré" on the same-day one, or answer "sí / ahí estaré" to the day-before one. The bot's answer goes out as the QR image with its text as the caption. Details to resolve when building:
 - **Detecting "confirmed":** the quick-reply button arrives as a known inbound payload (deterministic). A free-text "sí" after the day-before reminder goes through the brain, which must mark the intent (e.g. a `confirmed_attendance` flag in the route result) for the QR to be attached. The QR isn't attached to just any reply.
-- **Once per class day** (kv `trial_qr_reconfirm:<phone>:<date CDMX>`), so it doesn't repeat if they confirm twice.
+- **Once per Leads record, ever** (kv `trial_qr_reconfirm:<record>`; Evan 2026-12-21: two QRs in all, booking + first confirm). The booking QR is likewise once per record (`trial_qr_book:<record>`).
 - Under training wheels, staff approve the text, and the image is added at send time (the Slack card says "📷 + QR").
 - The window is always open (they just wrote), so there are no new templates for this part.
 
