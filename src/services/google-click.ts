@@ -126,20 +126,81 @@ export function parseGoogleClickCode(body: string): { code: string | null; body:
   return { code: m[1]!, body: (body.slice(0, m.index) + body.slice(m.index + m[0].length)).trim() };
 }
 
+// ---- web source (attribution.js v13+) ----
+//
+// Every visitor's WhatsApp prefill now ends with a code, not only Google-ad
+// clicks: the beacon carries `src`, the site's first-visit label ("Google Maps ·
+// llegó a /mma/ · 2026-12-21"), next to the click or on its own. It is kept in
+// the same kv row (`gref:<code>`), then per contact in `wsrc:<phone>` (first one
+// wins), and lead-sync writes it to Leads «Fuente web» when that is empty.
+
+/** Longest `src` kept (the site already cuts its label to 100). */
+export const WEB_SOURCE_MAX = 100;
+
+/** kv key holding the contact's first web source (plain text). */
+export function webSourceKey(phone: string): string {
+  return `wsrc:${phone}`;
+}
+
+/** Cleans a site-sent source label: one line, no control characters or angle brackets, ≤ 100. */
+export function cleanWebSource(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const s = v.replace(/[\p{C}\p{Z}<>]+/gu, " ").trim();
+  return Array.from(s).slice(0, WEB_SOURCE_MAX).join("").trim() || null;
+}
+
+/** The `src` of a `gref:<code>` kv value; null when absent or junk. */
+export function parseStoredWebSource(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    return cleanWebSource((JSON.parse(raw) as { src?: unknown } | null)?.src);
+  } catch {
+    return null;
+  }
+}
+
+/** The kv value for a beacon. `ts` (unix seconds) is what gcGoogleRefs expires on. */
+export function googleRefValue(b: SiteBeacon): string {
+  return JSON.stringify({ ...(b.click ?? { ts: b.ts }), ...(b.src ? { src: b.src } : {}) });
+}
+
+/**
+ * The value to store when a code we already have is reported again: only a
+ * Google click saved without a source (site before v13) gains one, and only from
+ * the same click. null = leave the row alone.
+ */
+export function withLateSource(stored: string, b: SiteBeacon): string | null {
+  const had = parseStoredGoogleClick(stored);
+  if (!had || !b.src || !b.click || parseStoredWebSource(stored)) return null;
+  if (had.kind !== b.click.kind || had.id !== b.click.id) return null;
+  return JSON.stringify({ ...had, src: b.src });
+}
+
 /** Max age of a click the beacon accepts / the cleanup keeps: Google's 90-day gclid life. */
 export const GOOGLE_CLICK_TTL_SEC = 90 * 86400;
 
+export interface SiteBeacon {
+  code: string;
+  /** null when the visitor did not come from a Google ad (then `src` is set). */
+  click: GoogleClick | null;
+  /** First-visit label; null from pages before attribution.js v13. */
+  src: string | null;
+  /** Click (or first-visit) time, unix seconds. */
+  ts: number;
+}
+
 /**
- * Validates the site's beacon body: {"code","kind","id","ts"} with ts in ms
- * (Date.now()). Returns null on anything off — the endpoint is public, so
+ * Validates the site's beacon body: {"code","ts"} plus {"kind","id"} (a Google
+ * click), "src" (where the visitor came from), or both; ts in ms (Date.now()).
+ * A malformed click is dropped whole, even with a src. Returns null on anything off — the endpoint is public, so
  * nothing loosely shaped is stored.
  */
 export function parseGoogleClickBeacon(
   raw: string,
   nowSec: number,
-): { code: string; click: GoogleClick } | null {
+): SiteBeacon | null {
   if (!raw || raw.length > 1024) return null;
-  let v: { code?: unknown; kind?: unknown; id?: unknown; ts?: unknown };
+  let v: { code?: unknown; kind?: unknown; id?: unknown; ts?: unknown; src?: unknown };
   try {
     v = JSON.parse(raw) as typeof v;
   } catch {
@@ -147,10 +208,12 @@ export function parseGoogleClickBeacon(
   }
   if (!v || typeof v !== "object") return null;
   if (typeof v.code !== "string" || !CODE_RE.test(v.code)) return null;
-  if (v.kind !== "gclid" && v.kind !== "gbraid" && v.kind !== "wbraid") return null;
-  if (typeof v.id !== "string" || !/^[A-Za-z0-9_-]{4,200}$/.test(v.id)) return null;
   if (typeof v.ts !== "number" || !Number.isFinite(v.ts)) return null;
   const ts = Math.floor(v.ts / 1000);
   if (ts > nowSec + 3600 || ts < nowSec - GOOGLE_CLICK_TTL_SEC) return null;
-  return { code: v.code, click: { kind: v.kind, id: v.id, ts } };
+  const src = cleanWebSource(v.src);
+  if (v.kind === undefined && v.id === undefined) return src ? { code: v.code, click: null, src, ts } : null;
+  if (v.kind !== "gclid" && v.kind !== "gbraid" && v.kind !== "wbraid") return null;
+  if (typeof v.id !== "string" || !/^[A-Za-z0-9_-]{4,200}$/.test(v.id)) return null;
+  return { code: v.code, click: { kind: v.kind, id: v.id, ts }, src, ts };
 }

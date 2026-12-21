@@ -2,6 +2,18 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-21** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
+### 2026-12-21: «Fuente web» for WhatsApp leads (where the visitor first reached the site) — branch `claude/project-thread-ukn7ca`, committed locally, **NOT pushed / NOT deployed**
+
+Why: a lead who tapped a WhatsApp button on mdcondesa.com arrived with no trace of how he found the site unless he came from a Google ad.
+
+- **Site** (`attribution.js?v=13`, md-condesa-site same branch): every link to the bot's number keeps its text and ends with a 6-character code; the page POSTs `{code, src, ts}` to `/g` when the person taps WhatsApp (`src` = "Google Maps · llegó a /mma/ · 2026-12-21"). Google-ad clicks keep `{code, kind, id, ts}` at page load and now add `src`.
+- **`/g`**: accepts a `src` with or without a click (one line, ≤ 100 characters), in the same kv row `gref:<code>`. Codes with only a source have their own daily cap (`gref_src_day:<date>`, 1000), so they can't crowd out ad clicks. A click stored without a source gains one if the same click is reported again. Same 90-day cleanup.
+- **Inbound**: code stripped as before (known or not); the source goes to the bubble's `meta.webSource` and kv `wsrc:<phone>` (first one wins). Gate order, campaign tagging, ad attribution and the "¿cómo nos encontraste?" question are unchanged.
+- **Airtable**: `Leads.Fuente web` (`airtableLeads.webSource` in client.mjs) only when empty, in its own PATCH after the lead sync: a refusal is logged and costs nothing else. A known lead with an empty column is filled too.
+- No D1 migration, no switch (the Google-click code has none). To retire it: remove `webSource` from client.mjs + build.
+- **Deploy order: this worker first, then the site.** The previous version answers 204 to a `src`-only POST without storing it, and the page then marks it as sent.
+- Tests: `test/web-source-2026-12-21.test.ts`.
+
 ### 2026-12-21: online sign-ups get the welcome + student kit — branch `claude/project-thread-ukn7ca`, committed locally, **NOT pushed / NOT deployed**
 
 Why: a lead saw the ad, took the free trial, then paid his membership on the website days later. The site now marks the Leads record "Se inscribió" itself after an approved online payment, but the enrolled reaction is age-gated (trial between 1 day ahead and 14 days old), so someone with no trial date or an older one would get no welcome and no QR + responsiva.

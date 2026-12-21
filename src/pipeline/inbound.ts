@@ -40,7 +40,7 @@ import {
   upsertContact,
 } from "../db/queries.js";
 import { withTemplateText } from "../services/template-text.js";
-import { flagOptOutInAirtable, syncLead } from "../services/lead-sync.js";
+import { flagOptOutInAirtable, syncLead, syncWebSource } from "../services/lead-sync.js";
 import { refreshLeadInterest } from "../services/lead-interest-db.js";
 import {
   appendCampaignAdId,
@@ -168,6 +168,8 @@ import {
   parseGoogleClickCode,
   parseGoogleClickRef,
   parseStoredGoogleClick,
+  parseStoredWebSource,
+  webSourceKey,
   type GoogleClick,
 } from "../services/google-click.js";
 import {
@@ -306,6 +308,9 @@ export async function processInbound(
   // kv. The long ref above is still parsed for pages cached before v8.
   const gRef = parseGoogleClickRef(body);
   let googleClick: GoogleClick | null = null;
+  // Where the visitor first reached the site (attribution.js v13: every
+  // visitor's prefill carries a code, ad or not) → Leads «Fuente web».
+  let webSource: string | null = null;
   if (gRef.click) {
     googleClick = gRef.click;
     body = gRef.body;
@@ -318,11 +323,14 @@ export async function processInbound(
       meta = meta ?? {};
       meta.googleCode = gCode.code;
       try {
-        googleClick = parseStoredGoogleClick(await kvGet(env.DB, googleRefKey(gCode.code)));
+        const stored = await kvGet(env.DB, googleRefKey(gCode.code));
+        googleClick = parseStoredGoogleClick(stored);
+        webSource = parseStoredWebSource(stored);
       } catch (err) {
         console.warn("[inbound] google code lookup failed", msg.phone, err);
       }
       if (googleClick) meta.googleClick = googleClick;
+      if (webSource) meta.webSource = webSource;
     }
   }
   // Per-message ad context: lets the dashboard show "respondió a un anuncio"
@@ -390,6 +398,13 @@ export async function processInbound(
       await kvSetIfAbsent(env.DB, googleClickKey(msg.phone), JSON.stringify(googleClick));
     } catch (err) {
       console.warn("[inbound] google click store failed", msg.phone, err);
+    }
+  }
+  if (webSource) {
+    try {
+      await kvSetIfAbsent(env.DB, webSourceKey(msg.phone), webSource);
+    } catch (err) {
+      console.warn("[inbound] web source store failed", msg.phone, err);
     }
   }
 
@@ -636,6 +651,9 @@ export async function processInbound(
         if (campaignJustMatched) {
           await syncLead(env, msg.phone, "campaign_matched");
         }
+        // syncLead already writes the web source; this is a known lead whose
+        // message triggered no sync.
+        if (webSource && !needsLeadCreate && !campaignJustMatched) await syncWebSource(env, msg.phone);
         // Interest level per offer (services/lead-interest.ts, kv switch
         // `lead_interest`): graded from the lead's own messages by fixed
         // rules, stored when it rises. In the SAME chain, after the sync, so
