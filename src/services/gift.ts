@@ -15,9 +15,9 @@ async function query(env: Env, table: string, formula: string, max: number): Pro
   return (data.records ?? []).map((r) => parseGiftRow(r.fields)).filter((g): g is GiftRow => g !== null);
 }
 
-/** The gift with this reference (already validated: "REG-" + 10 hex), or null. Throws when Airtable fails. */
+/** The gift with this reference (already validated: "REG-" + 10 hex or "SEM-" + 10 letters / digits), or null. Throws when Airtable fails. */
 export async function findGiftByRef(env: Env, table: string, ref: string): Promise<GiftRow | null> {
-  if (!/^REG-[A-F0-9]{10}$/.test(ref)) return null;
+  if (!/^(?:REG-[A-F0-9]{10}|SEM-[A-Z0-9]{10})$/.test(ref)) return null;
   return (await query(env, table, `{Referencia}="${ref}"`, 1))[0] ?? null;
 }
 

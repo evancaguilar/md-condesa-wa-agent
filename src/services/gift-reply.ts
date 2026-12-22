@@ -6,7 +6,7 @@ import { taskNote, type CronSlackDeps } from "../cron/deps.js";
 import { greetingName } from "../cron/display-name.js";
 import { cdmxDateStr } from "../cron/time.js";
 import { getContact, kvClaimIfAbsentOrOlder, kvGet } from "../db/queries.js";
-import { GIFT_WA_SWITCH, giftAnswer, type GiftRequest, type GiftRow } from "../pipeline/gift.js";
+import { GIFT_WA_SWITCH, giftAnswer, isSeminarGift, type GiftRequest, type GiftRow } from "../pipeline/gift.js";
 import type { Env } from "../types.js";
 import { displayContact } from "./channel.js";
 import { findGiftByRef, findGiftsByBuyer } from "./gift.js";
@@ -43,7 +43,7 @@ export async function handleGift(
 
   const name = greetingName((await getContact(env.DB, phone))?.name ?? null);
   const who = name ? `${name} (${displayContact(phone)})` : displayContact(phone);
-  const answer = giftAnswer({ req, row, phone, who, today, openUrl: cfg.openUrl, failed });
+  const answer = giftAnswer({ req, row, phone, who, today, openUrl: cfg.openUrl, seminarOpenUrl: cfg.seminarOpenUrl, place: `${CLIENT.shortName}, ${CLIENT.address}`, failed });
   let task = answer.task;
   try {
     for (const text of answer.replies) await sendText(env, phone, text);
@@ -53,7 +53,7 @@ export async function handleGift(
   }
   if (answer.hold) {
     await applyHandoff(env.DB, phone, "escalation", {
-      text: "regalo activado",
+      text: row && isSeminarGift(row.ref) ? "regalo del seminario" : "regalo activado",
       postNote: (t, meta) => slack.postNote(t, { kind: "followup", meta }),
     });
   }

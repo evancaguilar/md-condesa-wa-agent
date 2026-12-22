@@ -23,6 +23,19 @@ const SAVE_GOOGLE = `Hola, vi su página en Google (kw: regalos). Compré un reg
 const GOT_ES = `Hola, me regalaron una membresía (Silver · Adultos, ${REF}) y quiero agendar mi primera clase`;
 const GOT_EN = `Hi, I was gifted a membership (Silver · Adults, ${REF}) and I'd like to book my first class`;
 
+// The seminar (jauregui/regalo/core.js waSave / waClaim of the site; rows by its giftRow()).
+const SEM = "SEM-ABCDEFGH23";
+const SEM_OPEN = "https://mdcondesa.com/jauregui/regalo/abrir/";
+const SEM_SAVE = `Hola, compré un regalo (${SEM}) y quiero guardar el enlace en este chat`;
+const SEM_GOOGLE = `Hola, vi su página en Google (kw: seminario). Compré un regalo (${SEM}) y quiero guardar el enlace en este chat [K7M2QX]`;
+const SEM_GOT = `Hola, me regalaron un lugar en el seminario de Yazmin Jáuregui (Niños, ${SEM}) y ya confirmé mi lugar`;
+const SEM_FIELDS = {
+  Referencia: SEM, "Código": "SEMN-2345-WXYZ", Estatus: "Pagado", Para: "Ana", De: "Luis", Programa: "Seminario",
+  Plan: "Seminario con Yazmin Jáuregui · Niños · 5:15 a 6:45 pm", Idioma: "es", "WhatsApp comprador": "5511112222",
+  Inicio: "2027-01-07", Vence: "2027-01-07",
+};
+const SEM_ACTIVE = { ...SEM_FIELDS, Estatus: "Activado", "WhatsApp de quien lo recibe": "5533334444", "Quien lo recibe": "Ana P", "Quien entrena": "Leo" };
+
 const FIELDS = {
   Referencia: REF, "Código": "ABCD-2345-WXYZ", Estatus: "Pagado", Para: "Ana", De: "Luis", Plan: "Silver · Adultos",
   Idioma: "es", "WhatsApp comprador": "5511112222", Vence: "2099-03-22",
@@ -82,7 +95,7 @@ test("giftState and giftDate", () => {
 });
 
 const ask = (text: string, phone: string, f: Record<string, unknown> | null) =>
-  giftAnswer({ req: giftRequest(text)!, row: f && row(f), phone, who: "X", today: "2027-01-01", openUrl: OPEN });
+  giftAnswer({ req: giftRequest(text)!, row: f && row(f), phone, who: "X", today: "2027-01-01", openUrl: OPEN, seminarOpenUrl: SEM_OPEN, place: "MD Condesa, Calle 1" });
 
 test("buyer: gets the link and a message to forward, no task", () => {
   const a = ask(SAVE_ES, BUYER, FIELDS);
@@ -114,6 +127,39 @@ test("recipient: verified number is congratulated and handed to the team; anothe
   // One person testing both sides: the text says which one they are.
   const same = { ...ACTIVE, "WhatsApp de quien lo recibe": "5511112222" };
   assert.match(ask(GOT_ES, BUYER, same).replies[0]!, /Felicidades/);
+});
+
+test("seminar: the gift texts are recognised; the folio of an ordinary ticket is not a gift", () => {
+  assert.deepEqual(giftRequest(SEM_SAVE), { ref: SEM, role: "buyer", lang: "es" });
+  assert.deepEqual(giftRequest(SEM_GOOGLE), { ref: SEM, role: "buyer", lang: "es" });
+  assert.deepEqual(giftRequest(SEM_GOT), { ref: SEM, role: "recipient", lang: "es" });
+  for (const s of [SEM, `Hola, compré mi boleto del seminario, folio ${SEM}`, "Hola, quiero regalar un lugar para el seminario con Yazmin Jáuregui (JAUREGUI)"]) {
+    assert.equal(giftRequest(s), null, s);
+  }
+});
+
+test("seminar buyer: gets the seminar page's link, only on the number that bought", () => {
+  const a = ask(SEM_SAVE, BUYER, SEM_FIELDS);
+  assert.match(a.replies[0]!, /Seminario con Yazmin Jáuregui · Niños · 5:15 a 6:45 pm, el 7 de enero de 2027/);
+  assert.equal(a.replies[1], `Ana, tengo un regalo para ti 🎁 Ábrelo aquí: ${SEM_OPEN}?c=SEMN-2345-WXYZ`);
+  assert.equal(a.task, null);
+  for (const [text, phone, f] of [
+    [SEM_SAVE, STRANGER, SEM_FIELDS], [SEM_GOT, STRANGER, SEM_FIELDS], [SEM_GOT, FRIEND, SEM_ACTIVE],
+    [SEM_SAVE, BUYER, SEM_ACTIVE], [SEM_SAVE, BUYER, { ...SEM_FIELDS, Estatus: "Cancelado" }],
+  ] as const) {
+    const out = ask(text, phone, f);
+    assert.ok(!(out.replies.join() + (out.task ?? "")).includes("SEMN-2345-WXYZ"), text);
+  }
+  assert.match(ask(SEM_SAVE, BUYER, SEM_ACTIVE).replies[0]!, /Ana ya confirmó su lugar/);
+});
+
+test("seminar recipient: day, hours, place and who trains; no first class, no task", () => {
+  const a = ask(SEM_GOT, FRIEND, SEM_ACTIVE);
+  assert.match(a.replies[0]!, /confirmado: Seminario con Yazmin Jáuregui · Niños · 5:15 a 6:45 pm\..*7 de enero de 2027 en MD Condesa, Calle 1\. Entrena: Leo\..*responsiva/s);
+  assert.doesNotMatch(a.replies[0]!, /primera clase/);
+  assert.equal(a.task, null);
+  assert.equal(a.hold, true);
+  assert.match(ask(SEM_GOT, STRANGER, SEM_ACTIVE).task!, /se activó con otro número/);
 });
 
 test("replies that promise a person are recognised as promises (the chat stays on the waiting list)", () => {
@@ -175,6 +221,16 @@ test("handler: the buyer gets the link at once, with no approval and no task", a
     assert.match(w.sent[1]!, /\?c=ABCD-2345-WXYZ$/);
     assert.deepEqual(w.tasks, []);
     assert.deepEqual(w.formulas, [`{Referencia}="${REF}"`]);
+  } finally { w.restore(); }
+});
+
+test("handler: a seminar gift is looked up by its own reference", async () => {
+  const w = world([SEM_FIELDS]);
+  try {
+    assert.equal(await w.say(BUYER, SEM_SAVE), true);
+    assert.deepEqual(w.formulas, [`{Referencia}="${SEM}"`]);
+    assert.ok(w.sent[1]!.endsWith(`${SEM_OPEN}?c=SEMN-2345-WXYZ`));
+    assert.deepEqual(w.tasks, []);
   } finally { w.restore(); }
 });
 

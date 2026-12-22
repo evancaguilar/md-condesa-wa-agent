@@ -2,6 +2,16 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-22** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
+### 2026-12-22 (seminar gifts): the same gate answers gifts of the Yazmin Jauregui seminar
+
+Why: mdcondesa.com/jauregui/regalo/ sells a seminar seat as a gift and relied on email, which the site cannot send. Evan asked for the same WhatsApp delivery as the membership gift.
+
+- The site copies each seminar gift to «Regalos» with reference `SEM-…`. Gate 3a' now reads those too: the buyer gets the seminar page's link; the recipient who confirmed gets the day, hours, place and "la responsiva por aquí". No Slack task for a recipient that checks out (the site already posts the confirmation).
+- `SEM-…` is also the folio of an ordinary ticket, so it only counts with the gift sentence of the site's buttons.
+- `clients/md-condesa/client.mjs`: `gifts.seminarOpenUrl`, and the seminar's «Regalo» fact now points to the gift page (it used to say "buy on the page and tell us the name").
+- Same kill switch: kv `gift_whatsapp` = "0". `npm run evals` NOT run (no API key here); no persona, intake or `src/brain/` change.
+- Not yet verified on a real phone.
+
 ### 2026-12-22 (later): the bot delivers and verifies gifts by phone number
 
 Why: the site has no email key, so gift buyers never got their link by email. Evan asked to launch the same day on WhatsApp + Airtable alone.
