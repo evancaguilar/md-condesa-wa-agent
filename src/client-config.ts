@@ -172,6 +172,37 @@ export interface ClientCopy {
   primeraClaseKidsEn?: string;
   primeraClaseBfcEs?: string;
   primeraClaseBfcEn?: string;
+  /**
+   * Booking-quality release (2026-12-15). Facts copied from the site repo
+   * (address block, the first-class pages, site.js mapsUrl); nothing here is
+   * invented. `arrivalDoor*` is the owner's entrance hint (which door, what the
+   * lead sees from the street): EMPTY until he writes it.
+   *  - arrivalWhere/How/Door + arrivalMapUrl build the "📍 Cómo llegar" line of
+   *    the booking confirmation (cuestionario-core.ts arrivalLine) and fill
+   *    {donde} / {como} / {mapa} in arrivalHelp* (pipeline/arrival-help.ts);
+   *  - arrivalHelp*: THE fixed answer to an arrival / access question on the
+   *    day of the trial (sent without approval; kv `arrival_help`);
+   *  - confirmCuestionario*: the questionnaire as the step that holds the spot,
+   *    added to every confirmation that carries the signed link;
+   *  - locationLine* / locationAsk*: the one-line address + zone and the "can
+   *    you get here?" question a cold ad lead reads before a booking
+   *    (services/location-check.ts).
+   */
+  arrivalWhereEs?: string;
+  arrivalWhereEn?: string;
+  arrivalHowEs?: string;
+  arrivalHowEn?: string;
+  arrivalDoorEs?: string;
+  arrivalDoorEn?: string;
+  arrivalMapUrl?: string;
+  arrivalHelpEs?: string;
+  arrivalHelpEn?: string;
+  confirmCuestionarioEs?: string;
+  confirmCuestionarioEn?: string;
+  locationLineEs?: string;
+  locationLineEn?: string;
+  locationAskEs?: string;
+  locationAskEn?: string;
   confirmClosingEs?: string;
   confirmClosingEn?: string;
   /**

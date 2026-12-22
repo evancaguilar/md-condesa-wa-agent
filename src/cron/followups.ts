@@ -109,7 +109,7 @@ import {
   ceilingVerdict,
   sentChasingAts,
 } from "./send-ceiling.js";
-import { clearDecline, getDeclineMarker } from "../services/decline-stop.js";
+import { clearDecline, getDeclineMarker, isDeclined } from "../services/decline-stop.js";
 import { courseSoftDecline, isCourseKind } from "../services/course.js";
 import {
   clampToWindow,

@@ -1,6 +1,6 @@
 // Inbound pipeline. Gate order is EXACTLY as architecture.md §Inbound pipeline:
-// dedupe → kill switch → opt-out → reto login → campaign tagging → promo button → student → human override
-// → crisis → campaign first-reply → 8s debounce → acknowledgement gate → brain → route reply.
+// dedupe → kill switch → opt-out → reto login → campaign tagging → promo button → student → arrival help
+// → human override → crisis → campaign first-reply → 8s debounce → acknowledgement gate → brain → route reply.
 // Brain/Slack/Airtable arrive as injected ports.
 
 import type {
@@ -51,6 +51,7 @@ import {
   hasScheduledFollowupOfKind,
   setContactAdRef,
   setContactCampaign,
+  liveTrialRows,
   trialReminderRows,
 } from "../db/queries-admin.js";
 import { upcomingTrialDateFromReminders } from "../services/booking-guard.js";
@@ -74,6 +75,7 @@ import { greetingName } from "../cron/display-name.js";
 import { handleReminderReply } from "../services/trial-confirm.js";
 import {
   detectLeadCancel,
+  isCancelledTrial,
   recentCancelIntent,
   trialCancelledKey,
   type LeadCancelIntent,
@@ -118,7 +120,7 @@ import {
   lastConfirmationAt,
   releaseBookingConfirmation,
 } from "../services/confirm-once.js";
-import { channelOf } from "../services/channel.js";
+import { channelOf, displayContact } from "../services/channel.js";
 import {
   bookingApprovalKey,
   awaitingReplyKey,
@@ -190,6 +192,17 @@ import { writeOpsLog } from "../services/ops-log.js";
 import { mergeQualUpdate, programSignalUpdate } from "../services/program-signal.js";
 import { leadRunBodies, loadChatTruthSwitches, profileUpdateForTurn, reviveAskedDaysFor } from "../services/chat-truth.js";
 import { loadReplySwitches } from "../services/reply-switches.js";
+import { ARRIVAL_HELP_SWITCH, BLAST_TAP_CONFIRM_SWITCH, loadBookingQualitySwitches } from "../services/booking-quality.js";
+import {
+  ARRIVAL_COOLDOWN_SECONDS,
+  arrivalHelpKey,
+  arrivalHelpText,
+  arrivalTaskNote,
+  isArrivalQuestion,
+  trialToday,
+} from "./arrival-help.js";
+import { blastBookingKey, blastBookingMarker, isSoftExcuse, releasesBlastBooking } from "./blast-reply.js";
+import { bookingVersions } from "../services/cuestionario-core.js";
 import {
   attachScheduleFor,
   scheduleImageOnFor,
@@ -433,6 +446,31 @@ export async function processInbound(
       if (res) leadCancel = cancelIntent;
     } catch (err) {
       console.warn("[inbound] lead cancellation failed", msg.phone, err);
+    }
+  }
+
+  // 1c'. A soft "can't" ("es que trabajo", "no puedo", "me equivoqué") within
+  // 48 h of a booking that followed a template button tap releases that class
+  // (pipeline/blast-reply.ts, kv `blast_tap_confirm`; deep dive 2026-12-15: a
+  // tapped «Domingo» stayed booked after the lead said they work that day).
+  // Same path and same hint as 1c. A kv read only on a detector hit. Fail-soft.
+  if (!leadCancel && isSoftExcuse(body)) {
+    try {
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (
+        releasesBlastBooking(await kvGet(env.DB, blastBookingKey(msg.phone)), body, nowSec) &&
+        (await kvGet(env.DB, BLAST_TAP_CONFIRM_SWITCH)) !== "0"
+      ) {
+        const res = await applyLeadCancellation(env, msg.phone, body, "reschedule", {
+          postTaskNote: (t) => taskNote(ports.slack, t),
+        });
+        if (res) {
+          leadCancel = "reschedule";
+          await kvDelete(env.DB, blastBookingKey(msg.phone));
+        }
+      }
+    } catch (err) {
+      console.warn("[inbound] blast booking release failed", msg.phone, err);
     }
   }
 
@@ -727,8 +765,48 @@ export async function processInbound(
     return;
   }
 
-  // 5. Human override active.
+  // 4b. Arrival help (pipeline/arrival-help.ts, kv `arrival_help`). A lead with
+  // a trial TODAY who asks where the door is / says it is closed gets the fixed,
+  // owner-approved directions at once — BEFORE the human-override pause and the
+  // approval queue, because that is where those messages were lost (deep dive
+  // 2026-12-15). Narrow: text only, lead only, arrival/access wording only,
+  // once per 20 min. A detector miss costs nothing; a hit costs three small
+  // reads. Sends, posts a task so someone goes to the door, and ENDS the turn.
+  // Anything that does not qualify falls through untouched. Fail-soft.
   const nowSec = Math.floor(Date.now() / 1000);
+  if ((msg.kind ?? "text") === "text" && contact.status === "lead" && isArrivalQuestion(body)) {
+    try {
+      const help = arrivalHelpText(CLIENT.copy, contact.lang);
+      if (help && (await kvGet(env.DB, ARRIVAL_HELP_SWITCH)) !== "0") {
+        const cancelledRaw = await kvGet(env.DB, trialCancelledKey(msg.phone));
+        const trial = trialToday(
+          await liveTrialRows(env.DB, msg.phone),
+          parseBookingRecordedMarker(await kvGet(env.DB, bookingRecordedKey(msg.phone))),
+          nowSec,
+          (t) => isCancelledTrial(cancelledRaw, t),
+        );
+        if (trial && (await kvClaimIfAbsentOrOlder(env.DB, arrivalHelpKey(msg.phone), nowSec, ARRIVAL_COOLDOWN_SECONDS))) {
+          await sendText(env, msg.phone, help);
+          const name = greetingName(contact.name);
+          await taskNote(
+            ports.slack,
+            arrivalTaskNote({
+              who: name ? `${name} (${displayContact(msg.phone)})` : displayContact(msg.phone),
+              body,
+              start: trial.start,
+              held: !!(contact.human_override_until && contact.human_override_until > nowSec),
+            }),
+          );
+          return;
+        }
+      }
+    } catch (err) {
+      // Window closed, kv or Slack down: the ordinary gates below still run.
+      console.warn("[inbound] arrival help failed", msg.phone, err);
+    }
+  }
+
+  // 5. Human override active.
   if (contact.human_override_until && contact.human_override_until > nowSec) {
     // Override v2: after a STAFF REPLY, a lead who writes again is not left
     // for the whole 8 h pause (…1521, …5625 waited a day). Arm a 60-min
@@ -1227,6 +1305,8 @@ export async function buildBrainContext(
   const offer = await loadOfferContext(env.DB, fresh, nowSec);
   // Slot-offer switches (services/reply-switches.ts): one kv read, two rows.
   const replySwitches = await loadReplySwitches(env.DB);
+  // Booking-quality switches (services/booking-quality.ts): one kv read, five rows.
+  const bookingQuality = await loadBookingQualitySwitches(env.DB);
 
   const cdmx = cdmxNow();
   const brainCtx: ConvoContext = {
@@ -1249,6 +1329,7 @@ export async function buildBrainContext(
     ...(offer ? { offer } : {}),
     chatTruth,
     replySwitches,
+    bookingQuality,
     residencyGate,
     courseGate,
     courseFreeDay,
@@ -1598,6 +1679,16 @@ async function routeResult(
         await writeOpsLog(env.DB, { level: "info", kind: BOOKING_LEAD_KIND, message: bookingLeadMessage(meta), meta: { ...meta } }, bookedAt);
       }
     }
+    // A booking in a chat where a template button was tapped: remembered 48 h
+    // so a soft "can't" releases it (step 1c', pipeline/blast-reply.ts).
+    if (ctx.bookingQuality?.blastTapConfirm === true) {
+      try {
+        const marker = blastBookingMarker(ctx.history, Math.floor(Date.now() / 1000));
+        if (marker) await kvSet(env.DB, blastBookingKey(phone), JSON.stringify(marker));
+      } catch (err) {
+        console.warn("[inbound] blast booking marker failed", phone, err);
+      }
+    }
     // ONE confirmation message (owner, 2026-10-16): the brain's text carries
     // the lead's signed /tu-primera-clase/?t= link (its generic link swapped,
     // or added) and the closing paragraph. Done BEFORE queueing, so the
@@ -1606,6 +1697,11 @@ async function routeResult(
     const confirmation = await personalizeBookingConfirmation(env, phone, result.followupMessage, {
       recordId: result.recordId ?? list[0]?.recordId,
       lang: ctx.contact.lang,
+      // Each program booked this turn gets its own page (a 3-year-old's link
+      // is never the baby's), and the questionnaire step + how to get in ride
+      // on the confirmation (kv `confirm_extras`).
+      versions: bookingVersions(list),
+      extras: ctx.bookingQuality?.confirmExtras === true,
     });
     // Auto-confirm (owner, 2026-11-10): with training wheels ON, a booking
     // that book_trial validated and wrote sends its confirmation at once —

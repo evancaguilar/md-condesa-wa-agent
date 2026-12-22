@@ -6,6 +6,7 @@
 
 import type { Contact, ConvoContext, StoredMessage } from "../../src/types.js";
 import { detectLanguage } from "../../src/services/lang-detect.js";
+import { BOOKING_QUALITY_ALL_ON } from "../../src/services/booking-quality.js";
 import { validateSpec, type EvalEnv, type ExpectSpec } from "./expectations.js";
 
 export interface EvalHistoryMessage {
@@ -188,6 +189,8 @@ export function buildContext(c: EvalCase, nowSec: number): BuiltCase {
     // As in production: kv `course_trial_first` missing = on (inbound.ts).
     courseTrialFirst: true,
     coursePresale: true,
+    // As in production: the booking-quality switches, missing = on (services/booking-quality.ts).
+    bookingQuality: BOOKING_QUALITY_ALL_ON,
   };
   return {
     ctx,

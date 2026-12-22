@@ -16,6 +16,9 @@
 import type { ConvoContext, Qualification, StoredMessage } from "../types.js";
 import { CLIENT } from "../client.gen.js";
 import type { ClosedDate, PriceExperimentConfig } from "../client-config.js";
+import { locationContextLines } from "../services/location-check.js";
+import { courseAskLines } from "../services/course-ask.js";
+import { blastTapContextLines } from "../pipeline/blast-reply.js";
 import { residencyContextLine, residencyOf, residencySignals } from "../services/residency.js";
 import { cdmxIsoEpoch, courseContextLines, courseFreeClassBookable, courseTrackOfTurn, isCourseLead } from "../services/course.js";
 import { eventContextLines, eventFor, isEventLead } from "../services/event.js";
@@ -1049,7 +1052,13 @@ export function buildContextBlock(
   if (priceReask) lines.push(priceReask);
   lines.push(...offerLines(ctx));
   lines.push(...distanceObjectionLines(ctx));
+  // Address before booking for a cold ad lead (services/location-check.ts). Not on the course track.
+  if (!course) lines.push(...locationContextLines(ctx));
+  // A template button tap is not a booking (pipeline/blast-reply.ts).
+  lines.push(...blastTapContextLines(ctx));
   lines.push(...courseLines(ctx));
+  // A lead outside the course campaign who asks about a holiday course (services/course-ask.ts).
+  lines.push(...courseAskLines(ctx));
   if (event && nowEpoch !== null) lines.push(...eventContextLines(event, nowEpoch));
 
   // The lead asked to enrol / pay (2026-10-30, Luis Ortega: "quiero

@@ -6,6 +6,7 @@
 // Card updates go through the existing services/slack.ts helpers, which no-op
 // when slack_ts is null (dashboard-created approvals have no Slack card).
 
+import { greetingForNow } from "./greeting-time.js";
 import type { ApprovalStatus, Env, PendingApproval } from "../types.js";
 import {
   claimApproval,
@@ -383,10 +384,13 @@ export async function approveAndSend(
   // an edit. A clean bot draft already passed the claims check when written.
   const held = await presendHold(env, a, a.draft, opts);
   if (held) return held;
-  const res = await claimAndSend(env, id, "approved", a.draft, a.draft, opts);
+  // «¡Buenas noches!» written at 23:18 and approved at 07:15 (2026-12-14): the
+  // opening greeting follows the hour the text goes out (services/greeting-time.ts).
+  const text = greetingForNow(a.draft, Math.floor(Date.now() / 1000));
+  const res = await claimAndSend(env, id, "approved", text, text, opts);
   if (res.ok) {
-    await markApprovedCard(env, a, a.draft);
-    await runPostSendEffects(env, id, a.phone, a.draft, "approved");
+    await markApprovedCard(env, a, text);
+    await runPostSendEffects(env, id, a.phone, text, "approved");
   }
   return res;
 }
