@@ -2,6 +2,11 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-21** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
+
+### 2026-12-21: enrolled welcome, guide link marks "already celebrated" for online sign-ups
+
+Why: the new-member guide (mdcondesa.com/bienvenida/) now opens with a one-time full-screen celebration, so people enrolled at the front desk get the same moment as the website's "listo" screen. Someone who just paid online already saw it. What: `guideLinkFor` (src/services/online-enrol.ts) adds `visto=1` to the guide link of the free-form enrolled welcome when the `online_enrol:<recordId>` marker is fresh; everyone else gets the plain link. The `student_welcome` template (closed window) has a fixed link, so there the page's own once-per-browser rule is the only guard.
+
 ### 2026-12-21: «Fuente web» for WhatsApp leads (where the visitor first reached the site) — branch `claude/project-thread-ukn7ca`, committed locally, **NOT pushed / NOT deployed**
 
 Why: a lead who tapped a WhatsApp button on mdcondesa.com arrived with no trace of how he found the site unless he came from a Google ad.

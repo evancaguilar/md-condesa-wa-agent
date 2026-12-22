@@ -37,7 +37,7 @@ import {
   scheduleOrReviveFollowup,
 } from "../db/queries.js";
 import { noShowHeldKey } from "./no-show-evidence.js";
-import { enrolledReactionFresh, loadOnlineEnrol } from "../services/online-enrol.js";
+import { enrolledReactionFresh, guideLinkFor, loadOnlineEnrol, onlineMarkerFresh } from "../services/online-enrol.js";
 import {
   bookingRecordedKey,
   bookingRecordedValue,
@@ -2158,16 +2158,22 @@ async function reactToResult(
   // a kv read failure falls back to the age window (loadOnlineEnrol never throws).
   const inWindow = Number.isFinite(ageSec) && ageSec >= -DAY && ageSec <= maxAge;
   let sendReaction = inWindow;
-  if (action === "enrolled" && !inWindow) {
+  // Paid on the website in the last 48 h: this person already saw the
+  // celebration there, so the guide link tells the page not to replay it.
+  let paidOnline = false;
+  if (action === "enrolled") {
     const online = await loadOnlineEnrol(env.DB, recordId);
-    sendReaction = enrolledReactionFresh({
-      ageSec,
-      maxAgeSec: maxAge,
-      dayBeforeSec: DAY,
-      marker: online.marker,
-      now: nowSec(),
-      switchOn: online.switchOn,
-    });
+    paidOnline = online.switchOn && onlineMarkerFresh(online.marker, nowSec());
+    if (!inWindow) {
+      sendReaction = enrolledReactionFresh({
+        ageSec,
+        maxAgeSec: maxAge,
+        dayBeforeSec: DAY,
+        marker: online.marker,
+        now: nowSec(),
+        switchOn: online.switchOn,
+      });
+    }
   }
 
   await upsertContact(env.DB, { phone, name });
@@ -2324,9 +2330,9 @@ async function reactToResult(
       lang === "en" ? CLIENT.copy.welcomeEn : CLIENT.copy.welcomeEs,
       {
         who,
-        link: withAttribution(
-          CLIENT.links.welcome ?? CLIENT.links.schedule,
-          await linkAttribution(env, contact),
+        link: guideLinkFor(
+          withAttribution(CLIENT.links.welcome ?? CLIENT.links.schedule, await linkAttribution(env, contact)) ?? "",
+          paidOnline,
         ),
         group: CLIENT.links.group ?? "",
       },
