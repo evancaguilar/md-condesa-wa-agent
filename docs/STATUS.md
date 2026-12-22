@@ -11,6 +11,7 @@ Why: Evan relaunched the poster ad for Dec 28–30 and Jan 4–6 and wants the b
 - The course hour is never booked: a person confirms (hand-off phrase, `escalation_reason "hora gratis <día> Curso de Invierno"`). Regular classes: `book_trial`, only on those three dates, one per lead, no residency question.
 - A parent ready to enrol goes straight to the close.
 - Tests: `test/course-trial-steps.test.ts`; three date checks in `test/course-presale.test.ts` moved out of the new window. **`npm run evals` NOT run** (no API key in the session).
+- `closedDates` (Evan): Dec 24, 25, 31 and Jan 1 closed. They were in no code before; a panel note does not block book_trial.
 - Not verified: that Saturday Dec 26 runs the normal schedule (add a closure in client.mjs / the panel if it does not).
 
 ### 2026-12-21: enrolled welcome, guide link marks "already celebrated" for online sign-ups

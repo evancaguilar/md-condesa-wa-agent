@@ -75,6 +75,22 @@ export const CLIENT: ClientConfig = {
         }
       ],
       "note": "Junto a cada clase hay open mat / entrenamiento libre: NO es clase de prueba, nunca lo ofrezcas como clase."
+    },
+    {
+      "date": "2026-12-24",
+      "reason": "Nochebuena"
+    },
+    {
+      "date": "2026-12-25",
+      "reason": "Navidad"
+    },
+    {
+      "date": "2026-12-31",
+      "reason": "fin de año"
+    },
+    {
+      "date": "2027-01-01",
+      "reason": "Año Nuevo"
     }
   ],
   "booking": {

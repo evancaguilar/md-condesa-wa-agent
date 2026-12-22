@@ -17,6 +17,8 @@ import {
   type CourseMessage,
 } from "../src/services/course.js";
 import { cdmxToEpoch } from "../src/cron/time.js";
+import { CLIENT } from "../src/client.gen.js";
+import { validateSlot } from "../src/brain/tools.js";
 import { SLOTS } from "../src/brain/slots.gen.js";
 import type { Contact } from "../src/types.js";
 
@@ -84,4 +86,13 @@ test("guards: the course hours are not judged as regular classes; other hours st
   assert.doesNotMatch(courseFreeTrialSlotNeutral(ctx, "Puede venir el lunes a las 9 am"), /lunes/);
   assert.match(courseFreeTrialSlotNeutral(ctx, "Puede venir el miércoles a las 7 pm"), /miércoles/);
   assert.doesNotMatch(coursePlaceConditionNeutral(ctx, "El miércoles 23, si todavía queda lugar"), /queda lugar/);
+});
+
+test("holiday closures (Evan, 2026-12-21): Dec 24, 25, 31 and Jan 1 are closed; the trial dates and course days are not", () => {
+  const closed = new Set((CLIENT.closedDates ?? []).filter((c) => !c.mode).map((c) => c.date));
+  for (const d of ["2026-12-24", "2026-12-25", "2026-12-31", "2027-01-01"]) assert.ok(closed.has(d), d);
+  const t = COURSE.presale!.trialSteps!;
+  for (const d of [...t.regular, ...t.hours.map((h) => h.date), ...COURSE.sessions!.dates]) assert.ok(!closed.has(d), d);
+  assert.equal(validateSlot("2026-12-24", "17:00", "kid", "jiu").ok, false);
+  assert.equal(validateSlot("2026-12-23", "17:00", "kid", "jiu").ok, true);
 });

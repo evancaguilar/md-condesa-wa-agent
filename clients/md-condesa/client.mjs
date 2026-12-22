@@ -54,6 +54,11 @@ export default {
       ],
       note: "Junto a cada clase hay open mat / entrenamiento libre: NO es clase de prueba, nunca lo ofrezcas como clase.",
     },
+    // Evan, 2026-12-21.
+    { date: "2026-12-24", reason: "Nochebuena" },
+    { date: "2026-12-25", reason: "Navidad" },
+    { date: "2026-12-31", reason: "fin de año" },
+    { date: "2027-01-01", reason: "Año Nuevo" },
   ],
   // Trial offers are SOONEST-FIRST (same-day trials show 54% vs ~29% for ones
   // a day or more out — Jul 1–Sep 21 2026, 645 trials). preferredBlocks is the
