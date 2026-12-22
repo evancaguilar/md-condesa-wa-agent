@@ -357,6 +357,26 @@ export const CLIENT: ClientConfig = {
         "freeTrialDay": {
           "date": "2026-12-21",
           "from": "09:00"
+        },
+        "trialSteps": {
+          "from": "2026-12-22",
+          "hours": [
+            {
+              "date": "2026-12-23",
+              "from": "09:00",
+              "until": "10:00"
+            },
+            {
+              "date": "2026-12-28",
+              "from": "09:00",
+              "until": "10:00"
+            }
+          ],
+          "regular": [
+            "2026-12-22",
+            "2026-12-23",
+            "2026-12-26"
+          ]
         }
       },
       "freeDay": {

@@ -56,6 +56,7 @@ import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
 import {
   activeCourseFor,
   cdmxIsoEpoch,
+  courseFreeClassBookable,
   courseFreeTrialSlotNeutral,
   courseNeutralText,
   coursePlaceConditionNeutral,
@@ -1508,7 +1509,7 @@ export async function handleBookTrial(
       result: { type: "tool_result", tool_use_id: tu.id, content: `error: ${freeDayError}`, is_error: true },
     };
   }
-  const courseFreeDay = courseTrackNow?.freeDay === "free_day";
+  const courseFreeDay = courseFreeClassBookable(courseTrackNow);
   if (courseFreeDay) bookInput.course = courseTrackNow!.course.name;
 
   const check = band

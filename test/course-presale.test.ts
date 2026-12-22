@@ -341,7 +341,8 @@ test("<curso> over, Monday before 9:00: the free trial day on the ask, at the re
 
 test("<curso> after Monday 9:00, and without the key: exactly the block of before (no free class of any kind)", () => {
   // From 9:00 on Monday the block is the one a config without the key gives.
-  for (const now of [at(21, 9), at(21, 10), at(22, 12), at(28, 9)]) {
+  // (Dec 22 – Dec 28 9:00 is the offered free hour: test/course-trial-steps.test.ts.)
+  for (const now of [at(21, 9), at(21, 10), at(28, 9), at(28, 12)]) {
     const block = blockOf(COURSE, now);
     assert.equal(block, blockOf(NO_KEY, now));
     assert.match(block, LEGACY_NO_FREE);
@@ -379,7 +380,7 @@ test("book_trial with the free trial day: still refused; the model is told the f
   assert.doesNotMatch(over, /presale price|safer option|first hour/);
   // From Monday 9:00, and without the key: the text of before.
   const LEGACY = /^there are no free classes for Curso de Invierno leads any more\. Do not book any class and do not call book_trial again for this lead\./;
-  for (const now of [at(21, 9), at(22, 12)]) {
+  for (const now of [at(21, 9), at(28, 12)]) {
     const after = freeDayBookingError(trackAt(now), "2026-12-22")!;
     assert.match(after, LEGACY);
     assert.match(after, /Invite them to reserve the course place at the regular price\./);
@@ -475,7 +476,7 @@ test("guards: the place condition is excused only for that lead, that day and wh
   };
   // From Monday 9:00: no exception.
   held(FREE_MONDAY_REPLY, turnCtx("2026-12-21T09:00"));
-  held(FREE_MONDAY_REPLY, turnCtx("2026-12-22T12:00"));
+  held(FREE_MONDAY_REPLY, turnCtx("2026-12-28T12:00"));
   // The presale switch off, a family that paid, a lead of no course campaign.
   held(FREE_MONDAY_REPLY, turnCtx("2026-12-19T15:00", { coursePresale: false }));
   held(FREE_MONDAY_REPLY, turnCtx("2026-12-19T15:00", { coursePaid: [{ courseKey: COURSE.key } as never] }));

@@ -3,6 +3,16 @@
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-21** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
 
+### 2026-12-21 (night): Curso de Invierno — the bot offers a free hour again — branch `feat/course-trial-steps`
+
+Why: Evan relaunched the poster ad for Dec 28–30 and Jan 4–6 and wants the bot to offer a one-hour trial: the course on Wed Dec 23 (9–10 am), else a regular afternoon kids class (Tue 22 / Wed 23), else Saturday Dec 26, else the course on Mon Dec 28 (9–10 am).
+
+- Config `courses[0].presale.trialSteps` (from Dec 22; steps expire on their own; over Mon Dec 28 9:00, then no free class as before). Off with kv `course_presale` = "0". Remove the key + `npm run build` to retire it.
+- The course hour is never booked: a person confirms (hand-off phrase, `escalation_reason "hora gratis <día> Curso de Invierno"`). Regular classes: `book_trial`, only on those three dates, one per lead, no residency question.
+- A parent ready to enrol goes straight to the close.
+- Tests: `test/course-trial-steps.test.ts`; three date checks in `test/course-presale.test.ts` moved out of the new window. **`npm run evals` NOT run** (no API key in the session).
+- Not verified: that Saturday Dec 26 runs the normal schedule (add a closure in client.mjs / the panel if it does not).
+
 ### 2026-12-21: enrolled welcome, guide link marks "already celebrated" for online sign-ups
 
 Why: the new-member guide (mdcondesa.com/bienvenida/) now opens with a one-time full-screen celebration, so people enrolled at the front desk get the same moment as the website's "listo" screen. Someone who just paid online already saw it. What: `guideLinkFor` (src/services/online-enrol.ts) adds `visto=1` to the guide link of the free-form enrolled welcome when the `online_enrol:<recordId>` marker is fresh; everyone else gets the plain link. The `student_welcome` template (closed window) has a fixed link, so there the page's own once-per-browser rule is the only guard.

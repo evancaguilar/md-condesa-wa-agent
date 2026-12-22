@@ -17,7 +17,7 @@ import type { ConvoContext, Qualification, StoredMessage } from "../types.js";
 import { CLIENT } from "../client.gen.js";
 import type { ClosedDate, PriceExperimentConfig } from "../client-config.js";
 import { residencyContextLine, residencyOf, residencySignals } from "../services/residency.js";
-import { cdmxIsoEpoch, courseContextLines, courseTrackOfTurn, isCourseLead } from "../services/course.js";
+import { cdmxIsoEpoch, courseContextLines, courseFreeClassBookable, courseTrackOfTurn, isCourseLead } from "../services/course.js";
 import { eventContextLines, eventFor, isEventLead } from "../services/event.js";
 import { PRICE_VARIANT_B_LINES, priceVariantForTurn } from "../services/price-experiment.js";
 import { classifyProgram, leadDiscipline, weekdaySet } from "../cron/nudge-copy.js";
@@ -863,7 +863,7 @@ export function courseLines(
  *  is open to everyone (services/course.ts): no residency line then. */
 function residencyLines(ctx: ConvoContext, q: Qualification): string[] {
   if (ctx.residencyGate === false) return [];
-  if (courseTrackOfTurn(ctx)?.freeDay === "free_day") return [];
+  if (courseFreeClassBookable(courseTrackOfTurn(ctx))) return [];
   const line = residencyContextLine(
     residencyOf(q),
     residencySignals({

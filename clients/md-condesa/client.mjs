@@ -191,6 +191,17 @@ export default {
         },
         payOnline: true,
         freeTrialDay: { date: "2026-12-21", from: "09:00" },
+        // Evan, 2026-12-21 (relaunching the ad for Dec 28–30 and Jan 4–6): the bot
+        // offers a free hour. First the course on Wednesday, then the regular
+        // afternoon kids classes, then Saturday's, then the course on Monday.
+        trialSteps: {
+          from: "2026-12-22",
+          hours: [
+            { date: "2026-12-23", from: "09:00", until: "10:00" },
+            { date: "2026-12-28", from: "09:00", until: "10:00" },
+          ],
+          regular: ["2026-12-22", "2026-12-23", "2026-12-26"],
+        },
       },
       // Free day in REGULAR classes for a hesitant course lead (Evan,
       // 2026-12-08): last day Saturday Dec 19; from Dec 20 until the course

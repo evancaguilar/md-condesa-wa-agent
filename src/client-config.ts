@@ -795,6 +795,15 @@ export interface CourseConfig {
      * Absent ⇒ no exception. Off with the presale (kv `course_presale`).
      */
     freeTrialDay?: { date: string; from: string };
+    /**
+     * Free one-hour trial the bot OFFERS once the presale ended (Evan, 2026-12-21;
+     * services/course.ts coursePresaleTrialSteps), from the CDMX day `from`, in this order:
+     * the first `hours` entry still ahead (the course's opening hour; a person
+     * confirms, nothing is booked), the child's regular class on a `regular` date
+     * (booked with book_trial), then the next `hours` entry. Over after the last
+     * `hours` entry. Absent ⇒ no free class. Off with the presale switch.
+     */
+    trialSteps?: { from: string; hours: { date: string; from: string; until: string }[]; regular: string[] };
   };
   /**
    * The free day in REGULAR classes offered to a hesitant course lead
