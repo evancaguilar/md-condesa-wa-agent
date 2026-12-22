@@ -1,4 +1,5 @@
-// Pure. Gift memberships (md-condesa-site /regalo/) over WhatsApp.
+// Pure. Gifts sold on md-condesa-site over WhatsApp: memberships (/regalo/, "REG-…")
+// and seats at the Yazmin Jauregui seminar (/jauregui/regalo/, "SEM-…").
 //
 // The site sells the gift and writes one row per gift in the Airtable table
 // «Regalos». This gate answers the two messages its buttons open, by checking
@@ -8,6 +9,12 @@
 //              → the gift link, only when the sender's number is the buyer's.
 //   recipient  "Hola, me regalaron una membresía (<plan>, REG-…) y quiero agendar…"
 //              → confirms the activated gift, asks for day and time; #wa-leads task.
+//
+// The seminar uses the same buyer text with its own reference; its recipient writes
+//   "Hola, me regalaron un lugar en el seminario… (<grupo>, SEM-…) y ya confirmé mi lugar"
+//              → the seat's day, hours and place. No first class to book, no task.
+// "SEM-…" is also the folio of an ordinary seminar ticket, so without the gift
+// sentence it is not a gift request.
 //
 // A buyer who lost the link can also ask without the reference ("perdí el enlace
 // de mi regalo"): the row is then found by the number alone; no row ⇒ not ours,
@@ -24,7 +31,7 @@ export const GIFT_WA_SWITCH = "gift_whatsapp";
 export type GiftRole = "buyer" | "recipient";
 
 export interface GiftRequest {
-  /** "REG-XXXXXXXXXX", or null when the sender asked without it. */
+  /** "REG-XXXXXXXXXX" / "SEM-XXXXXXXXXX", or null when the sender asked without it. */
   ref: string | null;
   /** What the text says the sender is; null = only the reference. */
   role: GiftRole | null;
@@ -52,7 +59,10 @@ export interface GiftRow {
   until: string;
 }
 
-const REF_RE = /\bREG-([A-F0-9]{10})\b/i;
+const REF_RE = /\b(REG-[A-F0-9]{10}|SEM-[A-Z0-9]{10})\b/i;
+
+/** Pure. A seat at the seminar, not a membership. */
+export const isSeminarGift = (ref: string): boolean => ref.startsWith("SEM-");
 const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 const RECIPIENT_RE = /\b(?:me|nos|le) regalaron\b|\bi was gifted\b|\bi (?:got|received) a gift\b/;
 const BUYER_RE = /\bcompre (?:un|el|una) (?:regalo|membresia|tarjeta)\b|\bi bought a gift\b/;
@@ -72,7 +82,10 @@ export function giftRequest(body: string): GiftRequest | null {
   const role: GiftRole | null = RECIPIENT_RE.test(n) ? "recipient" : BUYER_RE.test(n) ? "buyer" : null;
   // By the gift sentence itself: a Google-ad visitor's text opens in Spanish whatever the page's language.
   const lang = EN_RE.test(n) ? "en" : "es";
-  if (m) return { ref: `REG-${m[1]!.toUpperCase()}`, role, lang };
+  if (m) {
+    const ref = m[1]!.toUpperCase();
+    return isSeminarGift(ref) && !role ? null : { ref, role, lang };
+  }
   if (GIFT_WORD.test(n) && LINK_WORD.test(n) && LOST_RE.test(n) && !WANTS_TO_BUY.test(n)) {
     return { ref: null, role: "buyer", lang };
   }
@@ -176,9 +189,13 @@ export function giftAnswer(input: {
   who: string;
   today: string;
   openUrl: string;
+  /** Page that opens a seminar gift. */
+  seminarOpenUrl: string;
+  /** Where the seminar is, for the recipient's confirmation. */
+  place: string;
   failed?: boolean;
 }): GiftAnswer {
-  const { req, row, phone, who, today, openUrl } = input;
+  const { req, row, phone, who, today } = input;
   const en = req.lang === "en";
   const team = en ? "Someone from the team will write to you here." : "Alguien del equipo te escribe por aquí.";
   const tag = row?.test ? "🧪 *PRUEBA* · " : "";
@@ -191,12 +208,25 @@ export function giftAnswer(input: {
     };
   }
 
+  const seminar = isSeminarGift(row.ref);
+  const openUrl = seminar ? input.seminarOpenUrl : input.openUrl;
   const isBuyer = samePhone(phone, row.buyerPhone, req.ref !== null);
   const isRecipient = samePhone(phone, row.recipientPhone, req.ref !== null);
   const state = giftState(row, today);
   const role: GiftRole = req.role ?? (isBuyer || !isRecipient ? "buyer" : "recipient");
 
   if (role === "recipient") {
+    if (seminar && state === "active" && isRecipient) {
+      return {
+        replies: [
+          `Felicidades por tu regalo 🎁 Tu lugar está confirmado: ${row.plan}.\n\n` +
+            `Es el ${giftDate(row.start, "es")} en ${input.place}. ${row.student ? `Entrena: ${row.student}. ` : ""}Ropa deportiva cómoda; se entrena descalzo en el tatami.\n\n` +
+            "Antes del seminario te mandamos la responsiva por aquí.",
+        ],
+        task: null,
+        hold: true,
+      };
+    }
     if (state === "active" && isRecipient) {
       const start = giftDate(row.start, req.lang);
       return {
@@ -235,7 +265,7 @@ export function giftAnswer(input: {
   }
   if (state === "active") {
     return {
-      replies: [en ? `${row.to} already activated your gift 🎁 There is nothing left to do.` : `${row.to} ya activó tu regalo 🎁 No falta nada de tu parte.`],
+      replies: [en ? `${row.to} already activated your gift 🎁 There is nothing left to do.` : `${row.to} ya ${seminar ? "confirmó su lugar" : "activó tu regalo"} 🎁 No falta nada de tu parte.`],
       task: null,
       hold: false,
     };
@@ -248,6 +278,16 @@ export function giftAnswer(input: {
     };
   }
   const link = giftLink(openUrl, row);
+  if (seminar) {
+    return {
+      replies: [
+        `Aquí queda guardado tu regalo para ${row.to} 🎁 ${row.plan}, el ${giftDate(row.start, "es")}.\n\nReenvíale el siguiente mensaje a ${row.to} cuando quieras dar la sorpresa. Cualquier persona con el enlace puede confirmar el lugar.`,
+        `${row.to}, tengo un regalo para ti 🎁 Ábrelo aquí: ${link}`,
+      ],
+      task: null,
+      hold: false,
+    };
+  }
   const until = giftDate(row.expires, req.lang);
   const share =
     row.lang === "en" ? `${row.to}, I have a gift for you 🎁 Open it here: ${link}` : `${row.to}, tengo un regalo para ti 🎁 Ábrelo aquí: ${link}`;

@@ -280,7 +280,8 @@ export const CLIENT: ClientConfig = {
   },
   "gifts": {
     "table": "Regalos",
-    "openUrl": "https://mdcondesa.com/regalo/abrir/"
+    "openUrl": "https://mdcondesa.com/regalo/abrir/",
+    "seminarOpenUrl": "https://mdcondesa.com/jauregui/regalo/abrir/"
   },
   "whatsappPricing": {
     "currency": "USD",
@@ -502,7 +503,7 @@ export const CLIENT: ClientConfig = {
         "Si la persona ya dijo que quiere solo grappling o solo striking, dale el precio y el horario de esa media sesión, no el del seminario completo.",
         "Miembros de MD: $100 de descuento en el seminario completo y $50 en media sesión, con el código de miembros que se escribe en la página al pagar. El código lo da recepción en la academia. Tú no lo tienes: nunca lo inventes ni lo adivines.",
         "También se puede pagar en recepción de la academia.",
-        "Regalo: se compra en la página y después nos avisa por aquí el nombre de quien va a asistir. El boleto se puede pasar a otra persona hasta el 5 de enero.",
+        "Regalo: se compra con tarjeta en https://mdcondesa.com/jauregui/regalo/ . Escribe su mensaje y recibe un enlace para mandárselo a quien quiera; esa persona lo abre y ahí mismo confirma su lugar. El boleto se puede pasar a otra persona hasta el 5 de enero.",
         "Yazmin trae su merch (playeras y gorras) a la venta ese día y la firma en persona.",
         "Cena con Yazmin al terminar el seminario (8:30 pm aprox.): se vende aparte en la misma página, $2,000 por lugar (miembros $100 menos por lugar), máximo 3 lugares por compra y son muy pocos lugares. No hace falta boleto del seminario y los niños son bienvenidos. No incluye la comida ni el seminario: cada quien paga lo que pide. El lugar de la cena se manda por WhatsApp el día del evento; tú no lo sabes.",
         "Si solo quiere enterarse de próximos seminarios y eventos: dile que le avisamos por aquí cuando haya fechas, y nada más."

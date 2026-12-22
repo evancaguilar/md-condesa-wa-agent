@@ -625,12 +625,14 @@ export interface ClientConfig {
   airtableLeads?: Partial<AirtableLeadsMap>;
   /** Marketing-metrics table/column names (required when features.marketingMetrics). */
   airtableMetrics?: AirtableMetricsMap;
-  /** Gift memberships sold on the client's site (src/pipeline/gift.ts). Absent ⇒ the gate is off. */
+  /** Gift memberships and seminar seats sold on the client's site (src/pipeline/gift.ts). Absent ⇒ the gate is off. */
   gifts?: {
     /** Airtable table with one row per gift. */
     table: string;
     /** Page that opens a gift ("?c=<code>" is appended). */
     openUrl: string;
+    /** Same, for a seat at the seminar ("SEM-…" rows of the same table). */
+    seminarOpenUrl: string;
   };
   /** Meta's per-message rate card for this client's market (blast cost estimates).
    *  Absent ⇒ the dashboard shows message counts but no money. */
