@@ -20,7 +20,12 @@ import {
   handoffNote,
   isHandoffHoldKind,
   parseHandoffMarker,
+  PROMISE_TASK_REUSE_SEC,
+  parsePromiseTask,
+  promiseSentence,
+  promiseTaskPlan,
   promiseTaskText,
+  promiseWho,
   promisesHumanContact,
   routeHandoffSource,
   scheduleDoesNotFit,
@@ -175,13 +180,53 @@ test("routeHandoffSource: escalate / task-kind draft / promised contact set it; 
   assert.equal(src("draft", "opt_out", "ok"), null);
 });
 
-test("notes: one ops line per hold, and the task for a promise nobody was told about", () => {
+test("notes: one ops line per hold", () => {
   assert.match(handoffNote(PHONE, "promise", 2), /quedó en manos del equipo .*prometió.*2 envío\(s\) pendientes cancelados.*Reactivar seguimiento/);
   assert.doesNotMatch(handoffNote(PHONE, "task", 0), /pendientes cancelados/);
-  const t = promiseTaskText(PHONE, "En breve te contacta nuestro equipo.", "Perfecto, muchas gracias!");
-  assert.match(t, /^<!here> 🤝 El bot le dijo a 5215512345678 que alguien del equipo lo contacta: «En breve te contacta nuestro equipo\.»/);
-  assert.match(t, /Lo último que escribió el lead: «Perfecto, muchas gracias!»/);
-  assert.match(promiseTaskText(PHONE, "Nuestro gerente de ventas te va a contactar.", "", true), /El bot le va a decir a 5215512345678 \(borrador en Aprobar\)/);
+});
+
+// ---- the 🤝 promise task (2026-12-21) ----------------------------------------
+
+test("promise task: names the lead, quotes the promising sentence, says how it ends", () => {
+  const long =
+    "¡Claro, lo tengo presente! 🙌 Para ella serían solo los sábados: 11 am Jiu-Jitsu Kids y 12 pm Muay Thai Kids.\n\n" +
+    "Tenemos varias opciones de planes según cuántas clases por semana tome, y justo por eso preferimos platicarlo contigo para recomendarte el que mejor le quede. " +
+    "La persona del equipo que te va a escribir te lo explica y te ayuda a agendar su primer sábado 💪";
+  assert.ok(promisesHumanContact(long));
+  assert.match(promiseSentence(long), /^La persona del equipo que te va a escribir/);
+  const t = promiseTaskText({ who: promiseWho("Lead Uno", PHONE), promise: long, leadSaid: "Si, pero sería para entrando el año", chatUrl: "https://x/admin#chats/1" });
+  assert.match(t, /^<!here> 🤝 \*Hay que escribirle a Lead Uno · 5215512345678\* — el bot le dijo que alguien del equipo le escribe:/);
+  assert.match(t, /> La persona del equipo que te va a escribir/);
+  assert.match(t, /Lo último que escribió: «Si, pero sería para entrando el año»/);
+  assert.match(t, /<https:\/\/x\/admin#chats\/1\|💬 Abrir chat>/);
+  assert.match(t, /Esperando respuesta.*hasta que alguien le escriba por WhatsApp o marque «Ya lo atendí»/);
+  assert.doesNotMatch(t, /borrador/);
+  // A second promise edits the card: no new @here; a claimed card keeps its owner.
+  const again = promiseTaskText({ who: PHONE, promise: "Una persona del equipo te escribe.", leadSaid: "", chatUrl: null, again: true });
+  assert.match(again, /^🤝 \*Hay que escribirle a 5215512345678\* — el bot le volvió a decir/);
+  assert.doesNotMatch(again, /<!here>|Lo último/);
+  assert.match(
+    promiseTaskText({ who: PHONE, promise: "Te escribe alguien del equipo.", leadSaid: "", chatUrl: null, again: true, claimedBy: "fer" }),
+    /^🙋 \*fer le escribe a 5215512345678\*/,
+  );
+  assert.equal(promiseWho("  ", PHONE), PHONE);
+});
+
+test("promise task: one card per phone within 24 h, garbage state = a fresh card", () => {
+  const t0 = 1_800_000_000;
+  assert.equal(promiseTaskPlan(null, t0), "post");
+  const open = parsePromiseTask(JSON.stringify({ ts: "123.45", at: t0 }));
+  assert.deepEqual(open, { ts: "123.45", at: t0 });
+  assert.equal(promiseTaskPlan(open, t0 + 3600), "update");
+  assert.equal(promiseTaskPlan(open, t0 + PROMISE_TASK_REUSE_SEC), "post");
+  assert.equal(parsePromiseTask("{nope"), null);
+  assert.equal(parsePromiseTask(JSON.stringify({ at: t0 })), null);
+  assert.deepEqual(parsePromiseTask(JSON.stringify({ ts: "1.2", at: t0, claimedBy: "fer", claimedAt: t0 + 5 })), {
+    ts: "1.2",
+    at: t0,
+    claimedBy: "fer",
+    claimedAt: t0 + 5,
+  });
 });
 
 // ---- the conversation (lead A, 2026-11-30 CDMX) ---------------------------

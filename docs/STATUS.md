@@ -1,6 +1,35 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-19** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-21** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### 2026-12-21: «Fuente web» for WhatsApp leads (where the visitor first reached the site) — branch `claude/project-thread-ukn7ca`, committed locally, **NOT pushed / NOT deployed**
+
+Why: a lead who tapped a WhatsApp button on mdcondesa.com arrived with no trace of how he found the site unless he came from a Google ad.
+
+- **Site** (`attribution.js?v=13`, md-condesa-site same branch): every link to the bot's number keeps its text and ends with a 6-character code; the page POSTs `{code, src, ts}` to `/g` when the person taps WhatsApp (`src` = "Google Maps · llegó a /mma/ · 2026-12-21"). Google-ad clicks keep `{code, kind, id, ts}` at page load and now add `src`.
+- **`/g`**: accepts a `src` with or without a click (one line, ≤ 100 characters), in the same kv row `gref:<code>`. Codes with only a source have their own daily cap (`gref_src_day:<date>`, 1000), so they can't crowd out ad clicks. A click stored without a source gains one if the same click is reported again. Same 90-day cleanup.
+- **Inbound**: code stripped as before (known or not); the source goes to the bubble's `meta.webSource` and kv `wsrc:<phone>` (first one wins). Gate order, campaign tagging, ad attribution and the "¿cómo nos encontraste?" question are unchanged.
+- **Airtable**: `Leads.Fuente web` (`airtableLeads.webSource` in client.mjs) only when empty, in its own PATCH after the lead sync: a refusal is logged and costs nothing else. A known lead with an empty column is filled too.
+- No D1 migration, no switch (the Google-click code has none). To retire it: remove `webSource` from client.mjs + build.
+- **Deploy order: this worker first, then the site.** The previous version answers 204 to a `src`-only POST without storing it, and the page then marks it as sent.
+- Tests: `test/web-source-2026-12-21.test.ts`.
+
+### 2026-12-21: online sign-ups get the welcome + student kit — branch `claude/project-thread-ukn7ca`, committed locally, **NOT pushed / NOT deployed**
+
+Why: a lead saw the ad, took the free trial, then paid his membership on the website days later. The site now marks the Leads record "Se inscribió" itself after an approved online payment, but the enrolled reaction is age-gated (trial between 1 day ahead and 14 days old), so someone with no trial date or an older one would get no welcome and no QR + responsiva.
+
+- **Route** `POST /api/enrolment/online` (`src/routes/online-enrol.ts`, wired in `src/index.ts` next to the course paid signal): `Authorization: Bearer <COURSE_PAID_SECRET>` (deliberately the same secret the site already holds; unset ⇒ 503). Body `{"recordId":"rec…","ref":"INS-XXXXXXXXXX"}` (`^rec[A-Za-z0-9]{14}$`, `^INS-[A-F0-9]{10}$`). Effect: kv `online_enrol:<recordId>` = now (epoch s), idempotent; `200 {ok:true}`. Sends nothing, touches no contact. The site calls it just BEFORE marking the lead.
+- **processResult** (`reactToResult`, enrolled branch only): a marker ≤ 48 h old makes the enrolment fresh even with a missing or old trial date (pure `enrolledReactionFresh`, `src/services/online-enrol.ts`). Everything else unchanged: opt-out still wins, `resultado:` marker and lock untouched, no change to no-show / attended. A kv read failure falls back to the age window.
+- **Switch** `online_enrol_welcome` (kv, missing = ON, "0" = off ⇒ marker still stored, nothing reads it); in `/admin/api/switches`.
+- Tests: `test/online-enrol-2026-12-21.test.ts` (11: route, freshness, processResult with/without marker, stale, opt-out). Docs: docs/airtable-enrolled-hook.md "Online sign-ups".
+- **Evan:** nothing to set on the Worker (the secret exists). Site side: md-condesa-site `/inscripcion/` must call the route before it marks "Se inscribió". Not live until pushed.
+### 2026-12-21: a promise that a person will write stays open until a person writes — branch `claude/project-thread-aibaqp` (PR, NOT merged; a pushed branch may already be served, see 2026-12-19 note)
+
+Why: a lead was told twice (one staff-edited draft, one auto-send) that "la persona del equipo te va a escribir". She thanked, the bot said "¡Felices fiestas!" back, and the chat left «Esperando respuesta»: the walk counted the bot's goodbye as the answer. The #wa-leads note had gone out at DRAFT time («El bot le va a decir… (borrador en Aprobar)»), read as an FYI, and also fired for drafts later discarded or replaced; the auto-sent promise itself only posted «Enviada automáticamente». Week of Dec 14–21: 10 chats with that promise; two waited 12 h+ overnight.
+
+- **Queue** (`src/services/unanswered.ts` `owedPromise` / `withOwedPromise`, `unanswered-db.ts` step 1b): a chat with a live hand-off marker is re-read even when the bot spoke last. The newest BOT promise (reply text or promo hand-off ack) with no staff message (`out_human` / `out_human_echo`) after it keeps the chat listed as 🤝 PROMESA, waiting since the promise. Bot replies never settle it; a staff message, «Ya lo atendí» (now also stamps kv `promise_done:<phone>`) or «Reactivar seguimiento» (cleared marker) does. A marker the tail covers with no promise in it (discarded / replaced draft) owes nothing; a marker older than the 12-message tail with no staff message stands in for the promise. Urgent rows already repeat in #wa-leads and #evan-alerts every 2 h (08:00–21:30). One more kv IN query per computation (six statements, no scans).
+- **Slack card** (`postPromiseTask` / `claimPromiseTask` in `src/services/slack.ts`, text in `pipeline/handoff.ts`): posted when the promise REACHED the lead — `deliverOrDraft` (direct send) and `runPostSendEffects` (approve / edit / auto-send). Names the lead, quotes the promising sentence, links the chat, button «🙋 Yo le escribo» (verb `promise_claim`, first click wins, card shows the owner). A second promise within 24 h edits the same card (no new @here). No card for students / bajas, or when a staff edit removed the promise. The draft-time note is gone; the owner's private-class alert is unchanged. kv `promise_task:<phone>`.
+- Tests: `test/unanswered.test.ts` (+5, the chat replayed), `test/handoff.test.ts`, new `test/promise-task-2026-12-21.test.ts`; 2672 green. No prompt / KB / brain change (evals not needed).
 
 ### 2026-12-19 (afternoon): Curso de Invierno — free trial day on Monday, only when the parent asks — branch `feat/course-free-monday`, committed locally, **NOT live until pushed**
 

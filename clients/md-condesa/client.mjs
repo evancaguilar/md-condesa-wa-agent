@@ -441,6 +441,9 @@ export default {
     // prefill). Text columns; written fill-if-empty, id and time together.
     gclid: "gclid",
     gclidTime: "gclid_time",
+    // First visit to the website ("Google Maps · llegó a /mma/ · 2026-12-21"),
+    // from the code in the site's WhatsApp prefill. Text; fill-if-empty.
+    webSource: "Fuente web",
     // Raw answer to the bot's "¿cómo nos encontraste?" (fill-if-empty; the
     // pre-trial questionnaire writes the same column). The classified value
     // goes to Canal, which the Origen formula reads.

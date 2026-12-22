@@ -2575,7 +2575,7 @@ async function loadWaiting(){
   waitKey=key;
   if(!items.length){ box.innerHTML=""; return; }
   box.innerHTML='<h2 style="margin:22px 0 4px">💬 Esperando respuesta <span class="muted sm">('+items.length+')</span></h2>'
-    +'<div class="muted sm" style="margin-bottom:10px">El lead escribió último y nadie le ha contestado (≥ 20 min). Primero dinero, quejas y promesas de contacto; luego por tiempo de espera. Contesta (✨ Responder con IA te escribe el borrador) o marca «Ya lo atendí» si ya se resolvió por fuera.</div>'
+    +'<div class="muted sm" style="margin-bottom:10px">El lead escribió último y nadie le ha contestado (≥ 20 min), o el bot le prometió que alguien del equipo le escribe y ninguna persona lo ha hecho (🤝: solo un mensaje tuyo por el panel o WhatsApp lo quita, las respuestas del bot no). Primero dinero, quejas y promesas de contacto; luego por tiempo de espera. Contesta (✨ Responder con IA te escribe el borrador) o marca «Ya lo atendí» si ya se resolvió por fuera.</div>'
     +items.map(waitCard).join("");
   items.forEach(function(it,i){ wireWaitCard(it,i); });
 }

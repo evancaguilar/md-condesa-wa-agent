@@ -56,6 +56,26 @@ make the bot do *early* what the cron would do anyway; the key is anti-spam.
 Slack: success is silent from the hook (the kit already posts its 🎟️ note in
 #bot-ops). Failures (Airtable read, welcome, kit) post ONE ⚠️ note each.
 
+## Online sign-ups (website payment)
+
+The website (md-condesa-site, `/inscripcion/`) marks the Leads record
+**Se inscribió** itself after an approved online membership payment. Those
+people may have no trial date, or one older than the 14-day window, so the
+welcome would be skipped. Just **before** marking the record, the site calls:
+
+`POST /api/enrolment/online` — `Authorization: Bearer <COURSE_PAID_SECRET>`
+(the same secret as `/api/course/paid`), body
+`{"recordId":"rec…","ref":"INS-XXXXXXXXXX"}`. Answers `200 {ok:true}`; `400`
+`bad_json`/`bad_body`/`recordId`/`ref`, `401`, `405`, `413` (> 8 KB), `503`
+`not_configured` (secret unset), `500` `server` (retry).
+
+It only stores kv `online_enrol:<recordId>` = epoch seconds (idempotent; sends
+nothing). When `processResult` then handles the "Se inscribió" (cron or this
+hook), a marker at most **48 h** old makes the enrolment fresh: welcome + kit
+go out whatever the trial date. Opt-out, the `resultado:` marker and the lock
+work exactly as above. Switch: kv `online_enrol_welcome` = "0" turns the
+marker reading off (back to the 14-day trial window only).
+
 ## Setup (Evan)
 
 1. Generate a random key, e.g. `openssl rand -hex 24`.
