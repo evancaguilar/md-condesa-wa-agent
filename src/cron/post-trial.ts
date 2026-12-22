@@ -66,6 +66,8 @@ import {
 import { slotPhrase, type NextSlot } from "./next-slot.js";
 import { bookingRecordedKey } from "../services/booking-core.js";
 import { isCancelledTrial, trialCancelledKey } from "../pipeline/lead-cancel.js";
+import { REMINDER_COVERAGE_SWITCH, staleNoShowCovers, staleNoShowKey } from "./reminder-coverage.js";
+import { isConfirmedTrial, trialConfirmedKey } from "../services/trial-confirm.js";
 import type { BookingRecord } from "../services/airtable.js";
 import { activeCourseFor, coursePostClassText } from "../services/course.js";
 import { courseTrackFor } from "./course-followups.js";
@@ -867,7 +869,22 @@ export async function processPostTrial(
     if (chain.rec && /^rec/.test(chain.rec) && deps.getRecord) {
       record = await deps.getRecord(env, chain.rec.split("#")[0] ?? chain.rec);
     }
-    const result = noShowResultState(record, chain.trial);
+    let result = noShowResultState(record, chain.trial);
+    // «No asistió» that was on the row BEFORE this class started is about an
+    // earlier class (cron/reminder-coverage.ts): unmarked for this one, so the
+    // chat evidence below decides. Read only when the result says no-show.
+    if (result === "no_show" && chain.trial !== null) {
+      try {
+        if (
+          staleNoShowCovers(await kvGet(env.DB, staleNoShowKey(row.phone)), chain.trial) &&
+          (await kvGet(env.DB, REMINDER_COVERAGE_SWITCH)) !== "0"
+        ) {
+          result = "empty";
+        }
+      } catch (err) {
+        console.warn(`[post-trial] stale no-show read failed for ${row.phone}: ${String(err)}`);
+      }
+    }
     // ONE indexed read (idx_messages_phone_ts, ≤ 50 rows): the lead's messages
     // since the start of the class day — only when Resultado is unmarked and
     // the trial is known (legacy rows without a trial epoch send as before).
@@ -875,6 +892,17 @@ export async function processPostTrial(
     if ((result === "empty" || result === "unchecked") && chain.trial !== null) {
       const msgs = await recentMessages(env.DB, row.phone, EVIDENCE_MSG_LIMIT, cdmxDayStart(chain.trial));
       evidence = noShowEvidence(msgs, chain.trial);
+      // A confirmation recorded for THIS class (services/trial-confirm.ts) —
+      // including one typed the evening before, which the day's messages miss.
+      if (!evidence.confirmed) {
+        try {
+          if (isConfirmedTrial(await kvGet(env.DB, trialConfirmedKey(row.phone)), chain.trial)) {
+            evidence = { ...evidence, confirmed: true };
+          }
+        } catch (err) {
+          console.warn(`[post-trial] confirmation read failed for ${row.phone}: ${String(err)}`);
+        }
+      }
     }
     const step = row.kind === "no_show_hoy" ? "hoy" : row.kind === "no_show_d7" ? "d7" : row.kind === "no_show_d2" ? "d2" : "d3";
     const base = { step, result, evidence, leadWroteSinceArmed: wroteSinceArmed } as const;

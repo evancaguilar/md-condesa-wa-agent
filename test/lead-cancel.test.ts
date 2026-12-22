@@ -58,6 +58,8 @@ const RESCHEDULES = [
   "¿Podemos posponerla una semana?",
   "mejor la próxima semana",
   "Can we reschedule?",
+  "¿Puedo modificar la fecha?",
+  "¿La podemos modificar para el viernes?",
   "Ya no podré ir, ¿la pasamos para el lunes? Lo dejamos para el lunes mejor",
 ];
 

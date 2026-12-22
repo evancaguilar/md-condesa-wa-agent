@@ -185,6 +185,23 @@ export interface ClientCopy {
   /** Kids/bfc twin of reminderMotivo (to the parent): also {kid}. */
   reminderMotivoKidsEs?: string;
   reminderMotivoKidsEn?: string;
+  /**
+   * Fixed acknowledgement when a lead confirms a class reminder in WORDS
+   * ("sí", "confirmo" — pipeline/reminder-reply.ts; the «Ahí estaré» button
+   * keeps reminderAckEs/En). Placeholders: {name} (first name or dropped) and
+   * {cuando} ("hoy a las 8:00 pm" / "mañana lunes a las 8:00 pm", written by
+   * code from the booking at send time). Absent ⇒ silence.
+   */
+  reminderConfirmAckEs?: string;
+  reminderConfirmAckEn?: string;
+  /**
+   * The second ask (cron/second-ask.ts): ONE free-form message when a class
+   * reminder got no answer, window open. Placeholders: {name}, {cuando}.
+   * Absent ⇒ the second ask never sends free-form. Closed window ⇒ the
+   * `trial_reconfirm` template (docs/templates.md §21), only once Meta approved it.
+   */
+  secondAskEs?: string;
+  secondAskEn?: string;
 }
 
 export interface ClientFeatures {
@@ -307,6 +324,12 @@ export interface AirtableLeadsMap {
   booked?: string;
   attended?: string;
   closed?: string;
+  /** Checkbox ticked when the lead confirms the booked class (button or words,
+   *  services/trial-confirm.ts). Absent ⇒ never written. */
+  confirmed?: string;
+  /** Checkbox ticked as well when that confirmation came on a day before the
+   *  class. Absent ⇒ never written. */
+  confirmedNightBefore?: string;
   /** Sales-conversation recordings (src/cron/sales-audio.ts). Absent = feature off. */
   salesAudio?: {
     /** Attachment column staff upload the recording to. */

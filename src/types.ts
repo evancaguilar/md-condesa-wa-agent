@@ -327,6 +327,12 @@ export type FollowupKind =
   /** The entrance clip for a lead who has not confirmed on the day-of reminder
    *  (services/directions-video.ts). Armed with the booking. */
   | "directions_video"
+  /** The second ask (src/cron/second-ask.ts): ONE "¿sigues en pie?" per trial
+   *  when the class reminder got no answer. Armed with the reminders. */
+  | "reconfirm"
+  /** No message: a class the lead called off in advance and did not rebook has
+   *  its Airtable trial date cleared (services/trial-cancel-crm.ts). */
+  | "cancel_crm"
   | "attendance_check"
   | "no_show_1"
   | "reengage_7d"

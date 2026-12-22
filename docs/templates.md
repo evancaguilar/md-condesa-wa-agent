@@ -912,6 +912,52 @@ Sample `{{1}}`: "Curso completo 9 am – 2 pm".
 
 ---
 
+## 21. trial_reconfirm — Utility (quick-reply buttons) — DRAFT 2026-12-15, **not submitted**
+
+The second ask (src/cron/second-ask.ts): ONE message per booked trial when the
+class reminder got no answer, and only when the 24 h window is closed (inside
+the window the bot sends the same question free-form, `copy.secondAskEs/En` in
+client.mjs). Morning classes get it at 19:30 the evening before; all others
+90 min after the same-day reminder. The cron reads Meta's catalog before every
+template send: until `trial_reconfirm_es` shows **APPROVED** the row closes
+quietly (ops line "plantilla trial_reconfirm sin aprobar") — nothing is sent
+and nothing retries. Switch: kv `reminder_second_ask` (starts OFF).
+
+Copy is a proposal for Evan to edit before submitting. Category Utility: it is
+about a booking the person made, with no offer.
+
+**ES (`trial_reconfirm_es`)**
+> Hola {{1}} 👋 ¿Sigues en pie para tu clase de prueba de {{2}} en MD Condesa? Confírmanos para apartar tu lugar:
+
+Buttons (quick reply):
+- `Ahí estaré`
+- `Necesito reagendar`
+
+**EN (`trial_reconfirm_en`)** — optional; an English lead falls back to the Spanish one.
+> Hi {{1}} 👋 Are we still on for your trial class {{2}} at MD Condesa? Let us know so we hold your spot:
+
+Buttons (quick reply):
+- `I'll be there`
+- `I need to reschedule`
+
+Variables: {{1}} name · {{2}} when, written by code from the booking
+("hoy a las 7:00 pm" / "mañana jueves a las 7:00 am"; EN "today at 7:00 pm" /
+"tomorrow Thursday at 7:00 am"). Samples for Meta: {{1}} = Ana · {{2}} = hoy a las 7:00 pm.
+The button texts MUST match §3 exactly — pipeline/reminder-reply.ts reads them
+(«Ahí estaré» = confirmed, no brain turn; «Necesito reagendar» = a brain turn
+that offers new days). No address in the body on purpose: the reminder before
+it already carried it.
+
+> **Status of the reminder templates (checked 2026-12-15 against three weeks of
+> sends):** `trial_reminder_day_before_es` and `trial_reminder_same_day_es` send
+> normally. `trial_reminder_day_before_en` and `trial_reminder_same_day_en`
+> (§2, §3) never sent once — every attempt failed and the reminder was dropped.
+> Since 2026-12-15 an English lead gets the free-form English text (window
+> open) or the Spanish template (window closed). Submitting the two `_en`
+> templates in WhatsApp Manager removes the need for that fallback.
+
+---
+
 # Blast templates (bulk sends, docs/blasts.md) — Marketing
 
 The dashboard's **Envíos** tab sends ANY approved template on the live WABA

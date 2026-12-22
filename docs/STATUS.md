@@ -133,6 +133,43 @@ Why: the site's thank-you page promises «Te escribimos por WhatsApp para confir
 
 **Not verified:** `npm run evals` (not run: persona/intake/src/brain changed — run it before pushing), live model, real traffic. The live chats behind fix 3 were not read (no D1 access in this session): the code paths that could drop the steps are listed in the branch's report.
 
+### 2026-12-15: show rate — reminders, confirmations, reschedules — branch `claude/show-rate-reminders-9eddec` (NOT pushed, NOT deployed; waiting on Evan)
+
+Why: Dec 1–14, adults who confirmed a reminder showed 71 % of the time; adults who did not, 3 %. Three weeks of sends showed why so few confirm and why some never get asked:
+
+- **A rebooked class got no reminders, then "no pudiste llegar".** Airtable keeps one row per lead, so after a missed class the row still says «No asistió». The send guard read that as "result marked" and cancelled day-before and same-day for the NEW class; two hours after it the no-show touch took the old mark as the answer. (12 of 12 cancelled `day_before` rows checked in Airtable had this.)
+- **English leads got no reminders at all**: `trial_reminder_day_before_en` / `_same_day_en` never sent once (0 messages vs ~200 each in Spanish); every row failed three times and was dropped.
+- **Two-person bookings got "mañana es tu clase" twice** in the same second (rows `rec…` and `rec…#1`; same-day had a one-per-date claim, day-before did not).
+- **A typed "sí" after the reminder went through the brain and Aprobar.** The day-before template has no buttons, so every answer to it is typed. One waited 20 h and left edited to "mañana martes" for a Monday class.
+- **Confirmations were recorded nowhere**, and a lead who cancelled in advance stayed on the Airtable agenda to be marked «No asistió».
+
+What changed (all pure modules + tests; nothing under `src/brain/`, persona or intake):
+
+- **Reminder coverage** — `src/cron/reminder-coverage.ts`. «No asistió» on a class that has not started no longer blocks its reminders (Asistió / Se inscribió still do); the mark is remembered as stale (kv `stale_no_show:<phone>`) so the no-show touch treats that class as unmarked and the chat evidence decides. One day-before per phone per class date (kv `day_before_sent:<phone>:<date>`). An English lead whose `_en` template fails gets the free-form English text (window open) or the Spanish template (closed). «Enviar confirmación» in Agenda follows the same rules. Safety net: an Airtable trial the booking sync has still not armed 30 min after the net first saw it gets its reminders, without a second confirmation message (checked every 15 min with the list's Airtable read). `detectLeadCancel` now reads "¿puedo modificar la fecha?".
+- **Confirmations recorded** — `src/services/trial-confirm.ts`. «Ahí estaré», the exact phrases, and a yes in words while the reminder is the last thing we said (`confirmsInWords`: "Sipi", "Sí confirmo", "claro, ahí nos vemos"; never "sí pero…", "creo que sí") write kv `trial_confirmed:<phone>` and, behind a switch, tick Airtable through `airtableLeads.confirmed` / `confirmedNightBefore` in client.mjs («Reservación confirmada», «Confirmado la noche anterior» — the second only when the yes came on an earlier day than the class). The ticks are cleared when the class is cancelled or moved. A recorded confirmation counts as evidence for the no-show gate (an unmarked class the lead confirmed is held for staff, as the button already was). Both columns are free today: 0 and 1 ticks on the 164 trials of Dec 1–14. `Confirmación En Turno` (70 of 164 ticked, by something outside this repo) is not touched.
+- **Fixed reply to a typed yes** — `src/pipeline/reminder-reply.ts` + step 5b' of the inbound pipeline (one call, `handleReminderReply`). A bare yes ends the turn with `copy.reminderConfirmAckEs/En` — "¡Listo Ana! 🙌 Confirmado, nos vemos mañana lunes a las 8:00 pm." — the day and hour written by code from the booking at send time. A yes with a question keeps its brain turn.
+- **Second ask** — `src/cron/second-ask.ts`, follow-up kind `reconfirm`. One "¿sigues en pie?" per trial: morning classes (before 12:00) at 19:30 the evening before, the rest 90 min after the same-day reminder, never under 45 min before class. One send-time decision with a closed reason list (confirmed, cancelled, lead wrote since the reminder, staff wrote, control humano, draft in Aprobar, declined, not a lead, booking changed, result marked, no reminder went out, quiet hours, too late). No retry slot: if it cannot go then, it does not go. Free-form (`copy.secondAskEs/En`) in the 24 h window; outside it the template `trial_reconfirm_es` (draft in docs/templates.md §21), only once Meta's catalog shows it APPROVED — until then the row closes quietly.
+- **Front-desk list** — `src/cron/unconfirmed-list.ts`, every 15 min 09:00–21:00 behind a kv claim, one Airtable read (trials from now to the end of tomorrow, so bookings with no bot chat are in). Posts to #wa-leads the unconfirmed trials as they come due — morning classes at 20:15 the evening before, others 45 min after the second-ask slot — each once: class time, programme, first name (and who trains), chat link or phone, last thing the lead said. Leaves out confirmed (chat or Airtable tick), cancelled, students, Perdido, and a lead who wrote in the last 2 h.
+- **Advance cancellations leave the agenda** — `src/services/trial-cancel-crm.ts`, follow-up kind `cancel_crm` (no message). A lead-side cancel / reschedule of a class that has not started clears `Fecha Clase Prueba` 30 min later (never after class start) unless the lead rebooked, someone changed the date, or the row says Asistió / Se inscribió. The #wa-leads cancel note says so. A rebook re-arms reminders for the new date (and, with the stale-mark fix above, they now actually send).
+
+**Switches** (all in `/admin/api/switches`). New convention: a switch with `startsOff` is on only at kv "1" — used for anything that sends new copy, posts a new kind of note to staff, or writes Airtable. Every older switch keeps "missing = ON".
+
+| kv key | Rests | What it gates |
+|---|---|---|
+| `reminder_coverage` | **ON** ("0" = off) | stale «No asistió», one day-before per date, English fallback, the unseen-booking net |
+| `reminder_second_ask` | **OFF** ("1" = on) | the second ask (applies to bookings armed after the flip) |
+| `reminder_confirm_words` | **OFF** | the fixed reply to a typed yes (off: recorded, the brain still answers) |
+| `unconfirmed_list` | **OFF** | the #wa-leads list |
+| `confirmation_crm` | **OFF** | ticking / unticking the two Airtable checkboxes |
+| `reschedule_crm` | **OFF** | clearing the Airtable date after an advance cancel |
+
+- **No D1 migration.** `followups.kind` has no CHECK; the new kinds are `reconfirm` and `cancel_crm`.
+- Tests: `test/show-rate-2026-12-15.test.ts` (22: each defect reproduced from a neutral fixture with the switch off, fixed with it on; fake CDMX clock; WhatsApp and Airtable stubbed). `test/wp2-chains.test.ts` no longer expects «No asistió» to skip a reminder. No change under `src/brain/`, persona or intake, so no eval run.
+
+**Not verified:** anything live — no WhatsApp send, no Airtable write, no Slack post was made. Specifically: that Meta's failure on the `_en` templates is the "template missing" kind the fallback catches (the fallback fires on any failure of the English template, so it should hold either way); the look of the #wa-leads list in Slack and whether 20:15 is before the front desk leaves; the two Airtable checkboxes accepting `true` / `false` through the API with `typecast`; that clearing a date does not trip an Airtable automation; the free-form copy and the template wording (proposals). The inbound pipeline edit is confined to step 5b' — the gate order is unchanged.
+
+**Evan to do:** (1) approve or edit the copy in `clients/md-condesa/client.mjs` — `reminderConfirmAckEs/En`, `secondAskEs/En`; (2) submit `trial_reconfirm_es` (docs/templates.md §21) and the two `_en` reminder templates (§2, §3) in WhatsApp Manager; (3) decide each OFF switch above; (4) say what `Confirmación En Turno` means and who ticks it; (5) say when the front desk stops for the day (the evening list is at 20:15) and whether a cancelled class should be cleared (built) or marked «Reprogramó» instead.
+
 ### 2026-12-15: interest level per offer — pushed to main 2026-12-15 (branch `feat/lead-interest`)
 
 Why: Evan wants to see who showed real buying interest in a paid offer (Curso de Verano, Curso de Invierno, the Yazmin Jauregui seminar), to follow them up now and invite them first next time. The only "stage" so far was about the free trial (`lead-stage.ts`).
