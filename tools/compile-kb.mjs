@@ -448,6 +448,7 @@ function renderClientTs(cfg, persona, version) {
     ...(cfg.safety ? { safety: cfg.safety } : {}),
     ...(cfg.airtableLeads ? { airtableLeads: cfg.airtableLeads } : {}),
     ...(cfg.airtableMetrics ? { airtableMetrics: cfg.airtableMetrics } : {}),
+    ...(cfg.gifts ? { gifts: cfg.gifts } : {}),
     ...(cfg.whatsappPricing ? { whatsappPricing: cfg.whatsappPricing } : {}),
     ...(cfg.dropIn ? { dropIn: cfg.dropIn } : {}),
     ...(Array.isArray(cfg.courses) && cfg.courses.length ? { courses: cfg.courses } : {}),

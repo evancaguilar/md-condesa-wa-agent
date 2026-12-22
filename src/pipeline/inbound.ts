@@ -1,5 +1,5 @@
 // Inbound pipeline. Gate order is EXACTLY as architecture.md §Inbound pipeline:
-// dedupe → kill switch → opt-out → reto login → campaign tagging → promo button → student → arrival help
+// dedupe → kill switch → opt-out → reto login → gift → campaign tagging → promo button → student → arrival help
 // → human override → crisis → campaign first-reply → 8s debounce → acknowledgement gate → brain → route reply.
 // Brain/Slack/Airtable arrive as injected ports.
 
@@ -108,6 +108,8 @@ import { detectDecline, routeDeclineSource, shouldClearDecline } from "./decline
 import { applyDecline, clearDecline, getDeclineMarker } from "../services/decline-stop.js";
 import { isRetoLoginRequest, retoLoginConfigured } from "./reto-login.js";
 import { requestRetoLogin } from "../services/reto-login.js";
+import { giftRequest } from "./gift.js";
+import { handleGift } from "../services/gift-reply.js";
 import { hasBuyIntent } from "../cron/nudge-signals.js";
 import { skipAcknowledgementTurn } from "./ack-gate.js";
 import { compileSafetyPatterns, matchesSafety } from "./safety.js";
@@ -562,6 +564,14 @@ export async function processInbound(
     await handleRetoLogin(env, ports, msg.phone);
     return;
   }
+
+  // 3a'. Gift memberships (md-condesa-site /regalo/, pipeline/gift.ts): the buyer
+  // saving the link, or the recipient of an activated gift. Deterministic: the
+  // row in Airtable «Regalos» is checked by reference and by the sender's number.
+  // Before campaign tagging and the human-override pause on purpose: these people
+  // already paid, and a paused chat must still answer them. kv `gift_whatsapp` "0" = off.
+  const giftReq = channelOf(msg.phone) === "wa" && CLIENT.gifts ? giftRequest(body) : null;
+  if (giftReq && (await handleGift(env, ports.slack, msg.phone, body, giftReq))) return;
 
   // 3b. Campaign tagging. Precedence: trigger phrase (designed prefill — one
   // ad's several ice-breaker prefills can route to DIFFERENT campaigns) →

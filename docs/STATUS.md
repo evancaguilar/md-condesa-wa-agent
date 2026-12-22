@@ -2,6 +2,16 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-22** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
+### 2026-12-22 (later): the bot delivers and verifies gifts by phone number
+
+Why: the site has no email key, so gift buyers never got their link by email. Evan asked to launch the same day on WhatsApp + Airtable alone.
+
+- New gate 3a' (docs/architecture.md): the buyer's button on mdcondesa.com/regalo/ opens this chat with the reference; the bot checks «Regalos» (reference AND number) and sends the link. A recipient of an activated gift is confirmed and #wa-leads gets a `<!here>` task with plan, start date and what they wrote.
+- Works in a chat that staff paused (the first test message got silence there, most likely for that reason).
+- Fixed texts sent without approval. Off switch: kv `gift_whatsapp` = "0".
+- No KB, persona or `src/brain/` change. After the first answer, the recipient's next message goes to the brain as before.
+- Not verified in the repo: that `AIRTABLE_PAT` can read «Regalos» (same base as Leads). If it cannot, the person is told someone will write and the task says "no pude leer Airtable".
+
 ### 2026-12-22: gift memberships in the knowledge base — shipped on Evan's OK
 
 Why: the site gets a gift-membership page (`mdcondesa.com/regalo/`, md-condesa-site same branch name) and Evan wants the bot to know it and sell it.

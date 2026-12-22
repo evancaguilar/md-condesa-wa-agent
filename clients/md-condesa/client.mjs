@@ -489,6 +489,9 @@ export default {
       processed: "Audio venta procesado",
     },
   },
+  // Gift memberships (md-condesa-site /regalo/): the gate that sends the buyer
+  // the link and confirms the recipient's gift (src/pipeline/gift.ts).
+  gifts: { table: "Regalos", openUrl: "https://mdcondesa.com/regalo/abrir/" },
   // Marketing-metrics contract (docs/marketing-metrics.md). Airtable does the
   // math; these are the table/column names the worker writes and reads.
   airtableMetrics: {

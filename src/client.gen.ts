@@ -278,6 +278,10 @@ export const CLIENT: ClientConfig = {
       "provisional": "Provisional"
     }
   },
+  "gifts": {
+    "table": "Regalos",
+    "openUrl": "https://mdcondesa.com/regalo/abrir/"
+  },
   "whatsappPricing": {
     "currency": "USD",
     "marketing": 0.0305,
