@@ -77,6 +77,12 @@ export function firstLinkedId(v: unknown): string | null {
   return (id as string | undefined) ?? null;
 }
 
+/** Pure. Every record id of an Airtable link field value, in order (first = firstLinkedId). */
+export function linkedIds(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((x): x is string => typeof x === "string" && /^rec[A-Za-z0-9]{14}$/.test(x));
+}
+
 /** Pure. `Responsiva OK` is "✅" when signed, "⚠️ Falta" otherwise. */
 export function responsivaSigned(v: unknown): boolean {
   return str(v).includes("✅");
@@ -139,7 +145,8 @@ export function responsivaTemplateComponents(alumnoId: string): unknown[] {
 
 export interface KitIo {
   now(): number;
-  /** Ids in the lead's `Alumnos` link field (empty while the automation runs). */
+  /** Ids in the lead's `Alumnos` link field (empty while the automation runs).
+   *  The kit uses the first; the trial-QR branch needs to know there is ONE. */
   leadAlumnoIds(leadRecordId: string): Promise<string[]>;
   /** null when the record is gone. */
   alumno(alumnoId: string): Promise<AlumnoInfo | null>;
@@ -147,6 +154,11 @@ export interface KitIo {
   kvSet(key: string, value: string): Promise<void>;
   /** PNG of the check-in QR, uploaded to Graph; returns the media id. */
   qrMediaId(alumnoId: string): Promise<string>;
+  /** features.trialQr only (wired when ctx.trialQr is set): did this Lead's
+   *  trial QR reach them (kv trial_qr_sent:<lead>)? And the media id of THAT
+   *  QR (trialCheckinUrl(lead)). Absent ⇒ the kit's own QR, as before. */
+  trialQrSent?(leadRecordId: string): Promise<boolean>;
+  trialQrMediaId?(leadRecordId: string): Promise<string>;
   /** Free-form sends; throw a window-closed error when the 24h window is shut. */
   sendImage(mediaId: string, caption: string): Promise<void>;
   sendText(body: string): Promise<void>;
@@ -182,6 +194,18 @@ export interface KitContext {
   /** Human label for Slack (phone, or "IG 12345…6789"). */
   who: string;
   copy: { qr: string; responsiva: string };
+  /** features.trialQr on: caption (studentQrSame*) for re-sending the Lead's
+   *  trial QR instead of a new Alumno QR. Absent ⇒ unchanged kit. */
+  trialQr?: { caption: string };
+}
+
+/**
+ * Pure. The kit re-sends the TRIAL QR (same code for life, plan §6) only when
+ * the flag gave a caption, the Lead links to exactly ONE Alumno (siblings on
+ * one Lead each need their own code) and the trial QR was actually sent.
+ */
+export function useTrialQr(a: { caption: string | null | undefined; alumnoIds: readonly string[]; trialQrSent: boolean }): boolean {
+  return !!a.caption && a.alumnoIds.length === 1 && a.trialQrSent;
 }
 
 type PartOutcome = "sent" | "template_failed" | "error" | "opted_out";
@@ -200,8 +224,9 @@ export async function runStudentKit(io: KitIo, ctx: KitContext, note: string | n
   //    the one "mándaselos a mano" note) — the generic followup retry would
   //    give up silently.
   let alumno: AlumnoInfo | null;
+  let ids: string[] = [];
   try {
-    const ids = await io.leadAlumnoIds(ctx.leadRecordId);
+    ids = await io.leadAlumnoIds(ctx.leadRecordId);
     const alumnoId = ids[0] ?? null;
     alumno = alumnoId ? await io.alumno(alumnoId) : null;
   } catch (err) {
@@ -255,12 +280,26 @@ export async function runStudentKit(io: KitIo, ctx: KitContext, note: string | n
     await io.mark("cancelled");
   };
 
+  // Trial QR (features.trialQr): the Lead's own QR instead of a new one. Only
+  // decided when a QR is owed; a marker read that fails = the kit's own QR.
+  let trialQr = false;
+  if (wantQr && ctx.trialQr && io.trialQrSent && io.trialQrMediaId) {
+    let sent = false;
+    try {
+      sent = await io.trialQrSent(ctx.leadRecordId);
+    } catch (err) {
+      console.warn(`[student_kit] trial QR marker read failed for ${ctx.leadRecordId}: ${String(err)}`);
+    }
+    trialQr = useTrialQr({ caption: ctx.trialQr.caption, alumnoIds: ids, trialQrSent: sent });
+  }
+
   if (wantQr) {
     if (await io.contactOptedOut()) return optedOut();
     const out = await sendPart(io, async () => {
-      const mediaId = await io.qrMediaId(alumno.id);
+      const mediaId = trialQr ? await io.trialQrMediaId!(ctx.leadRecordId) : await io.qrMediaId(alumno.id);
+      const caption = trialQr ? ctx.trialQr!.caption : ctx.copy.qr;
       return {
-        freeform: () => io.sendImage(mediaId, ctx.copy.qr),
+        freeform: () => io.sendImage(mediaId, caption),
         template: () => io.sendTemplate(tpl("student_qr", ctx.lang), ctx.lang, qrTemplateComponents(mediaId)),
       };
     });
@@ -330,7 +369,7 @@ export async function runStudentKit(io: KitIo, ctx: KitContext, note: string | n
 
   await io.kvSet(guard, "sent");
   await io.mark("sent");
-  await io.postNote(doneNote(alumno, ctx, st));
+  await io.postNote(doneNote(alumno, ctx, st) + (trialQr && st.qr ? " (el mismo QR de su clase de prueba)" : ""));
 }
 
 async function sendPart(

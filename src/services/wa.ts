@@ -340,6 +340,44 @@ export async function sendMedia(
   return wamid;
 }
 
+/**
+ * Trial-QR image send (services/trial-qr.ts) — Graph POST of an uploaded
+ * image with a caption, split in two phases so the caller can tell "nothing
+ * was delivered" from "delivered, bookkeeping failed":
+ *  - the POST throws ⇒ nothing reached the lead (the caller may fall back);
+ *  - the POST returned a wamid ⇒ this function NEVER throws: the outbound row
+ *    is best-effort and `recorded:false` says it failed (logged).
+ * NO window / opt-out check here: the caller (sendTrialQrWithCaption) checks
+ * both with sendText's exact semantics before drawing the PNG. sendMedia is
+ * left untouched so no other caller changes behaviour.
+ */
+export async function postImageWithCaption(
+  env: Env,
+  phone: string,
+  mediaId: string,
+  caption: string,
+  opts?: { direction?: MessageDirection; metaExtra?: Record<string, unknown> },
+): Promise<{ wamid: string; recorded: boolean }> {
+  const image: Record<string, unknown> = { id: mediaId };
+  if (caption) image.caption = caption;
+  const wamid = await post(env, {
+    messaging_product: "whatsapp",
+    recipient_type: "individual",
+    to: phone,
+    type: "image",
+    image,
+  });
+  try {
+    const meta: Record<string, unknown> = { type: "image", mediaId, ...(opts?.metaExtra ?? {}) };
+    if (caption) meta.caption = caption;
+    await recordOutbound(env, phone, wamid, caption || "[imagen]", meta, opts?.direction ?? "out_bot");
+    return { wamid, recorded: true };
+  } catch (err) {
+    console.error(`[wa] image ${wamid} to ${phone} delivered but not recorded: ${String(err)}`);
+    return { wamid, recorded: false };
+  }
+}
+
 /** Default booking-confirmation video (already live). Overridable via env. */
 export const DEFAULT_BOOKING_VIDEO_URL =
   "https://mdcondesa.com/media/confirmar-reserva.mp4";

@@ -82,6 +82,8 @@ naturally ("¡Hola {{1}}!" ✅) and avoid mid-sentence vocatives if you reword.
 
 ---
 
+> **Trial-class QR (2026-11-24, `features.trialQr`, off):** no new templates were added. The QR rides only on free-form sends inside the 24 h window; closed-window confirmations (`trial_confirm`, `primera_clase*`, `cuestionario_invite*`) go out without it. The student kit's `student_qr` (§17) is unchanged and may carry the Lead QR in its IMAGE header.
+
 ## 1. trial_confirm — Utility
 
 Fallback when the free-form confirmation can't be sent (24h window closed).

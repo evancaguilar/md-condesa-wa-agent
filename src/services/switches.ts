@@ -161,33 +161,28 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
   },
   {
     key: "reminder_second_ask",
-    label: "Segunda pregunta si no contestan el recordatorio (empieza apagado)",
+    label: "Segunda pregunta si no contestan el recordatorio",
     off: "El bot no manda «¿sigues en pie?» a quien no contestó el recordatorio de su clase de prueba.",
-    startsOff: true,
   },
   {
     key: "reminder_confirm_words",
-    label: "Respuesta fija al «sí» escrito tras el recordatorio (empieza apagado)",
+    label: "Respuesta fija al «sí» escrito tras el recordatorio",
     off: "Un «sí» escrito después del recordatorio pasa por la IA y Aprobar como antes (la confirmación se registra de todos modos).",
-    startsOff: true,
   },
   {
     key: "unconfirmed_list",
-    label: "Lista de pruebas sin confirmar en #wa-leads (empieza apagado)",
+    label: "Lista de pruebas sin confirmar en #wa-leads",
     off: "No se publica la lista de clases de prueba sin confirmar para que recepción llame o mande nota de voz.",
-    startsOff: true,
   },
   {
     key: "confirmation_crm",
-    label: "Confirmaciones en Airtable (empieza apagado)",
+    label: "Confirmaciones en Airtable",
     off: "El bot no marca «Reservación confirmada» / «Confirmado la noche anterior» cuando el lead confirma su clase.",
-    startsOff: true,
   },
   {
     key: "reschedule_crm",
-    label: "Cancelaciones anticipadas en Airtable (empieza apagado)",
+    label: "Cancelaciones anticipadas en Airtable",
     off: "El bot no borra en Airtable la fecha de una prueba que el lead canceló con anticipación y no reagendó.",
-    startsOff: true,
   },
   {
     key: "schedule_image_enabled",

@@ -25,6 +25,7 @@ import {
 } from "../db/queries.js";
 import { sendText, WindowClosedError } from "../services/send.js";
 import { afterBookingConfirmed } from "./cuestionario.js";
+import { sendTextWithTrialQr, trialQrEnabled } from "./trial-qr.js";
 import { sendScheduleImageForApproval } from "./schedule-image.js";
 import { bookingSlot, claimBookingConfirmation } from "./confirm-once.js";
 import { bookingRecordedKey, parseBookingRecordedMarker } from "./booking-core.js";
@@ -186,8 +187,31 @@ export async function escalationReason(env: Env, id: number): Promise<string | n
   return await kvGet(env.DB, escalationKey(id));
 }
 
-async function isBookingApproval(env: Env, id: number): Promise<boolean> {
+export async function isBookingApproval(env: Env, id: number): Promise<boolean> {
   return (await kvGet(env.DB, bookingApprovalKey(id))) === "1";
+}
+
+/**
+ * features.trialQr: the sender for an approval's draft. A booking-origin
+ * draft is THE confirmation → it goes as the caption of the lead's QR image
+ * (record id from the text's signed link; services/trial-qr.ts). Flag off ⇒
+ * `plain` itself, with NO extra read (identical to before).
+ */
+export async function approvalSender(
+  env: Env,
+  id: number,
+  plain: (env: Env, phone: string, body: string) => Promise<string>,
+  deps: { enabled?: boolean; isBooking?: (env: Env, id: number) => Promise<boolean> } = {},
+): Promise<(env: Env, phone: string, body: string) => Promise<string>> {
+  if (!(deps.enabled ?? trialQrEnabled())) return plain;
+  let booking = false;
+  try {
+    booking = await (deps.isBooking ?? isBookingApproval)(env, id);
+  } catch (err) {
+    console.warn(`[approvals] booking marker read failed for #${id}: ${String(err)}`);
+  }
+  if (!booking) return plain;
+  return (e, p, body) => sendTextWithTrialQr(e, p, body, { deps: { sendText: (e2, p2, b2) => plain(e2, p2, b2) } });
 }
 
 /** The slot of the phone's booking_recorded marker (finalizeBooking writes it), or null. */
@@ -248,7 +272,9 @@ async function claimAndSend(
   if (!won) return NOT_PENDING; // lost the race (already resolved elsewhere)
 
   try {
-    await sendText(env, a.phone, bodyToSend);
+    // features.trialQr: a booking-origin draft rides on the lead's QR image.
+    const send = await approvalSender(env, id, sendText);
+    await send(env, a.phone, bodyToSend);
   } catch (err) {
     if (err instanceof WindowClosedError) {
       await resolveApproval(env.DB, id, "expired");

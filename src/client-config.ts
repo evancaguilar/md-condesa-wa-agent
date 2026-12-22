@@ -134,6 +134,20 @@ export interface ClientCopy {
   studentResponsivaEs?: string;
   studentResponsivaEn?: string;
   /**
+   * Trial-class QR (features.trialQr, services/trial-qr.ts). Line appended to
+   * the booking-confirmation caption; the attendance-confirm caption ({name} =
+   * first name or dropped); the student-kit caption when the kit re-sends the
+   * trial QR. Optional: a missing line ⇒ the caption is the text alone; a
+   * missing reconfirm ⇒ no QR on the confirm reply; a missing studentQrSame ⇒
+   * the kit keeps its own QR.
+   */
+  trialQrLineEs?: string;
+  trialQrLineEn?: string;
+  trialQrReconfirmEs?: string;
+  trialQrReconfirmEn?: string;
+  studentQrSameEs?: string;
+  studentQrSameEn?: string;
+  /**
    * "¿Cómo nos encontraste?" (src/services/origin-question.ts): asked once, a
    * few minutes after the booking confirmation, to leads with no ad / Google
    * click / campaign. Numbered options in ORIGIN_OPTIONS order (Anuncio, Post
@@ -268,6 +282,11 @@ export interface ClientFeatures {
    *  brain as a continuation of the open thread (src/cron/ai-followup.ts);
    *  any guard trip / brain failure sends the fixed copy. Absent = off. */
   aiFollowups?: boolean;
+  /** Trial-class QR check-in (docs/trial-checkin-qr-plan.md §4/§6): the
+   *  booking confirmation goes out as the lead's `?Lead=` QR image with the
+   *  text as caption, the QR rides again on the attendance-confirm reply, and
+   *  the student kit re-sends that same QR (services/trial-qr.ts). Absent = off. */
+  trialQr?: boolean;
 }
 
 /**

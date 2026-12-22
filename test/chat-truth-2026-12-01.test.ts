@@ -641,7 +641,7 @@ for (const [label, newRecord] of [
       kind: string;
       due_at: number;
     }[];
-    assert.deepEqual(armed.map((r) => r.kind).sort(), ["day_before", "no_show_hoy", "same_day"]);
+    assert.deepEqual(armed.map((r) => r.kind).sort(), ["day_before", "no_show_hoy", "reconfirm", "same_day"]);
 
     // book_trial for Wednesday → finalizeBooking → scheduleTrialSequence.
     await scheduleTrialSequence(env, PHONE, newRecord, "2026-12-02T07:00:00-06:00", { nowEpoch: MOVED_AT, includeConfirm: false });
@@ -650,7 +650,7 @@ for (const [label, newRecord] of [
       due_at: number;
       note: string | null;
     }[];
-    assert.deepEqual(live.map((r) => r.kind).sort(), ["day_before", "no_show_hoy", "same_day"]);
+    assert.deepEqual(live.map((r) => r.kind).sort(), ["day_before", "no_show_hoy", "reconfirm", "same_day"]);
     // Nothing still scheduled is tied to Monday's class.
     for (const r of live) {
       assert.ok(r.due_at > MOVED_AT && r.due_at <= WED + 3 * 3600, JSON.stringify(r));

@@ -10,8 +10,7 @@
 //    read. Always written.
 //  - Airtable, through the client config (`airtableLeads.confirmed` /
 //    `confirmedNightBefore` — never a hardcoded column). kv switch
-//    `confirmation_crm` — STARTS OFF (a CRM write waits for the owner's go):
-//    on only at "1". Fail-soft: an Airtable error never blocks the turn.
+//    `confirmation_crm` (missing = ON since 2026-12-21, "0" = off). Fail-soft: an Airtable error never blocks the turn.
 //
 // Airtable keeps ONE row per lead, so a tick must not outlive its class: when
 // the class is cancelled or moved, the ticks this module wrote are cleared
@@ -253,7 +252,7 @@ async function outboundSince(db: D1Database, phone: string, since: number): Prom
  *  - reply "reschedule" → a brain turn with the <reschedule> hint;
  *  - reply null         → an ordinary turn (the confirmation, if any, is recorded).
  * A bare yes in words is "confirm" only with the switch `reminder_confirm_words`
- * on (it starts off); off, it is recorded and the brain answers as before.
+ * on; off, it is recorded and the brain answers as before.
  * Throws only on a D1 failure reading the rows (the caller already fails soft).
  */
 export async function handleReminderReply(
@@ -269,7 +268,7 @@ export async function handleReminderReply(
   // … then a yes in words, which needs "the reminder is the last thing we said".
   // It is always RECORDED as a confirmation; whether it also ends the turn
   // with the fixed acknowledgement is the switch `reminder_confirm_words`
-  // (starts off ⇒ the brain still answers, as before).
+  // (off ⇒ the brain still answers, as before).
   const askAt = latestAskAt(reminders, input.now);
   if (!verdict.reply && askAt !== null && reminderReplyVerdict({ ...base, outboundSinceAsk: null }).confirmed) {
     const n = await outboundSince(env.DB, input.phone, askAt - ASK_SLOT_SLACK_SEC);

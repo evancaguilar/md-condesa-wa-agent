@@ -850,14 +850,16 @@ export async function scheduledFollowupsOfKind(
 export async function trialReminderRows(
   db: D1Database,
   phone: string,
-): Promise<Array<{ kind: string; due_at: number }>> {
+): Promise<Array<{ kind: string; due_at: number; status: string; airtable_record_id: string | null }>> {
+  // status + airtable_record_id ride along for the trial QR on the confirm
+  // reply (features.trialQr): same rows, same index, just two more columns.
   const { results } = await db
     .prepare(
-      `SELECT kind, due_at FROM followups
+      `SELECT kind, due_at, status, airtable_record_id FROM followups
        WHERE phone = ?1 AND kind IN ('day_before', 'same_day') AND status IN ('scheduled', 'sent')`,
     )
     .bind(phone)
-    .all<{ kind: string; due_at: number }>();
+    .all<{ kind: string; due_at: number; status: string; airtable_record_id: string | null }>();
   return results ?? [];
 }
 

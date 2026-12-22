@@ -357,23 +357,19 @@ test("armedTrial + marker: the soonest class that has not started, with its reco
   assert.equal(isConfirmedTrial("garbage", MON_20), false);
 });
 
-test("switches: the six new ones are listed; only the bug fixes start ON — new messages, the staff list and CRM writes start OFF", () => {
+test("switches: the six are listed and rest ON (Evan, 2026-12-21); a `startsOff` switch would still need kv \"1\"", () => {
   const by = new Map(RELEASE_SWITCHES.map((s) => [s.key, s]));
-  const startsOff = [SECOND_ASK_SWITCH, CONFIRM_WORDS_SWITCH, UNCONFIRMED_LIST_SWITCH, CONFIRMATION_CRM_SWITCH, RESCHEDULE_CRM_SWITCH];
-  for (const k of [...startsOff, REMINDER_COVERAGE_SWITCH]) assert.ok(by.has(k), k);
-  for (const k of startsOff) assert.equal(by.get(k)?.startsOff, true, k);
-  assert.equal(by.get(REMINDER_COVERAGE_SWITCH)?.startsOff ?? false, false);
-  // Every switch that existed before keeps "missing = ON".
-  assert.deepEqual(RELEASE_SWITCHES.filter((s) => s.startsOff).map((s) => s.key).sort(), [...startsOff].sort());
+  const six = [SECOND_ASK_SWITCH, CONFIRM_WORDS_SWITCH, UNCONFIRMED_LIST_SWITCH, CONFIRMATION_CRM_SWITCH, RESCHEDULE_CRM_SWITCH, REMINDER_COVERAGE_SWITCH];
+  for (const k of six) assert.ok(by.has(k), k);
+  assert.deepEqual(RELEASE_SWITCHES.filter((s) => s.startsOff).map((s) => s.key), []);
   assert.equal(switchValueOn({ startsOff: true }, null), false);
   assert.equal(switchValueOn({ startsOff: true }, "0"), false);
   assert.equal(switchValueOn({ startsOff: true }, "1"), true);
   assert.equal(switchValueOn({}, null), true);
   assert.equal(switchValueOn({}, "0"), false);
-  const states = new Map(switchStates([{ key: SECOND_ASK_SWITCH, value: "1" }]).map((s) => [s.key, s.on]));
-  assert.equal(states.get(SECOND_ASK_SWITCH), true);
-  assert.equal(states.get(RESCHEDULE_CRM_SWITCH), false);
-  assert.equal(states.get(REMINDER_COVERAGE_SWITCH), true);
+  const states = new Map(switchStates([{ key: SECOND_ASK_SWITCH, value: "0" }]).map((s) => [s.key, s.on]));
+  assert.equal(states.get(SECOND_ASK_SWITCH), false);
+  assert.equal(states.get(RESCHEDULE_CRM_SWITCH), true);
 });
 
 test("staff list rules: when a trial enters the list and who is left out", () => {
@@ -714,7 +710,7 @@ test("a confirmation in words: same-day only ticks «confirmed»; a later questi
   const setup = async (on: readonly string[] = [CONFIRM_WORDS_SWITCH, CONFIRMATION_CRM_SWITCH]) => {
     const { raw, env } = openDb();
     seedContact(raw);
-    for (const k of on) setKv(raw, k, "1");
+    for (const k of [CONFIRM_WORDS_SWITCH, CONFIRMATION_CRM_SWITCH]) setKv(raw, k, on.includes(k) ? "1" : "0");
     await scheduleTrialSequence(env, PHONE, REC, iso(MON_20), { nowEpoch: SUN_18 - 5 * H, includeConfirm: false });
     raw.prepare(`UPDATE followups SET status = 'sent' WHERE phone = ? AND kind IN ('day_before', 'same_day')`).run(PHONE);
     seedMessage(raw, "out_bot", "[plantilla] hoy es tu clase", MON_20 - 4 * H + 30);
@@ -755,7 +751,7 @@ test("a confirmation in words: same-day only ticks «confirmed»; a later questi
     assert.equal(isConfirmedTrial(kv(raw, trialConfirmedKey(PHONE)), MON_20), true);
   }
   {
-    // reminder_confirm_words off (the resting state): a typed yes keeps its brain turn — and is
+    // reminder_confirm_words off: a typed yes keeps its brain turn — and is
     // still recorded as a confirmation. The button confirms as it always did.
     const { raw, patches, reply } = await setup([CONFIRMATION_CRM_SWITCH]);
     assert.deepEqual(await reply("Sí"), { reply: null, ack: null, confirmed: true });
@@ -764,7 +760,7 @@ test("a confirmation in words: same-day only ticks «confirmed»; a later questi
     assert.equal((await reply("Ahí estaré", "button")).reply, "confirm");
   }
   {
-    // confirmation_crm off (the resting state): the marker is still written, Airtable is not touched.
+    // confirmation_crm off: the marker is still written, Airtable is not touched.
     const { raw, patches, reply } = await setup([CONFIRM_WORDS_SWITCH]);
     assert.equal((await reply("Confirmo")).reply, "confirm");
     assert.deepEqual(patches, []);
@@ -778,7 +774,7 @@ test("a confirmation in words: same-day only ticks «confirmed»; a later questi
   }
 });
 
-test("advance cancellation: the Airtable date is cleared 30 min later — unless the lead rebooked; off by default", async () => {
+test("advance cancellation: the Airtable date is cleared 30 min later — unless the lead rebooked, or the switch is off", async () => {
   const BOOKED = WED_19 - 2 * DAY - 9 * H;
   const CANCEL_AT = WED_19 - DAY - 7 * H; // Tuesday 12:00
   const m = leadsMap();
@@ -791,10 +787,10 @@ test("advance cancellation: the Airtable date is cleared 30 min later — unless
     const res = await applyLeadCancellation(env, PHONE, "Ya no voy a poder ir mañana", "cancel", { postTaskNote: async (t) => void notes.push(t) }, CANCEL_AT);
     return { raw, env, notes, res };
   };
-  // Default (switch off): exactly the old behaviour — staff are told to fix Airtable by hand.
+  // Switch off: exactly the old behaviour — staff are told to fix Airtable by hand.
   {
-    const { raw, notes, res } = await arm(null);
-    assert.deepEqual(res, { cancelled: 3, trials: [WED_19] });
+    const { raw, notes, res } = await arm("0");
+    assert.deepEqual(res, { cancelled: 4, trials: [WED_19] });
     assert.deepEqual(statusOf(raw, "cancel_crm"), []);
     assert.ok(!notes[0]!.includes(CANCEL_CRM_NOTE_LINE));
     assert.match(notes[0]!, /mueve o borra la fecha de prueba/);
@@ -826,7 +822,7 @@ test("advance cancellation: the Airtable date is cleared 30 min later — unless
     const NEW = cdmxToEpoch(2026, 10, 23, 19, 0, 0);
     await scheduleTrialSequence(env, PHONE, REC, iso(NEW), { nowEpoch: CANCEL_AT + 10 * MIN, includeConfirm: false });
     const live = rowsOf(raw).filter((r) => r.status === "scheduled" && r.kind !== "cancel_crm").map((r) => r.kind);
-    assert.deepEqual(live.sort(), ["day_before", "no_show_hoy", "same_day"]);
+    assert.deepEqual(live.sort(), ["day_before", "no_show_hoy", "reconfirm", "same_day"]);
     const patches: unknown[] = [];
     const updateRecord = (async (_e: Env, _t: string, rec: string, fields: Record<string, unknown>) => {
       patches.push(fields);
@@ -855,14 +851,15 @@ test("advance cancellation: the Airtable date is cleared 30 min later — unless
   }
 });
 
-test("second ask: off by default; on ⇒ one «¿sigues en pie?» to a reminded lead who said nothing, never to one who answered", async () => {
+test("second ask: off ⇒ no row; on ⇒ one «¿sigues en pie?» to a reminded lead who said nothing, never to one who answered", async () => {
   const BOOKED = WED_19 - 2 * DAY - 9 * H;
   const ASK_AT = cdmxToEpoch(2026, 10, 21, 16, 30, 0);
   const REMINDER_AT = cdmxToEpoch(2026, 10, 21, 15, 0, 0);
-  // Off (default): no row is armed at all.
+  // Off: no row is armed at all.
   {
     const { raw, env } = openDb();
     seedContact(raw);
+    setKv(raw, SECOND_ASK_SWITCH, "0");
     await scheduleTrialSequence(env, PHONE, REC, iso(WED_19), { nowEpoch: BOOKED, includeConfirm: false });
     assert.deepEqual(statusOf(raw, "reconfirm"), []);
   }

@@ -24,8 +24,7 @@
 // this system has NEVER armed, still unarmed 30 min after the net first saw it
 // (the booking sync missed it), gets its sequence — switch `reminder_coverage`.
 //
-// kv switch `unconfirmed_list` — STARTS OFF (the front desk should hear what the
-// list is for before it appears): on only at "1". Runs every 15 min
+// kv switch `unconfirmed_list` (missing = ON since 2026-12-21, "0" = off). Runs every 15 min
 // inside 09:00–21:00 CDMX, behind a kv claim: one Airtable call per run, D1
 // reads only for trials that are due and not yet listed.
 //

@@ -19,8 +19,7 @@
 // (docs/templates.md §21). Until Meta approves it the row closes quietly with
 // `template_not_approved`.
 //
-// kv switch `reminder_second_ask` — STARTS OFF (a new message to leads waits
-// for the owner's go): on only at "1". Off ⇒ no row is armed and a row already
+// kv switch `reminder_second_ask` (missing = ON since 2026-12-21, "0" = off). Off ⇒ no row is armed and a row already
 // armed closes without sending.
 
 import { cdmxParts, cdmxToEpoch, DAY } from "./time.js";

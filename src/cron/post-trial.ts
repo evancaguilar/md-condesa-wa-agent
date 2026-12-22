@@ -171,6 +171,18 @@ export function chainKey(family: "pt" | "ns", trialEpoch: number): string {
   return `${family}:${cdmxDateStr(trialEpoch)}`;
 }
 
+/**
+ * kv marker: this phone CAME to the class of that CDMX date. Written by the
+ * result watcher on "Asistió" (followups.ts reactToResult — a kiosk scan or a
+ * manual mark, on ANY Leads row of the phone) and read by every no-show touch
+ * and by the "No asistió" branch. The no-show chain re-reads ONE record (the
+ * row it was armed from); a duplicate or sibling row of the same phone can be
+ * the one that was marked, and attendance must win whichever row carries it.
+ */
+export function trialAttendedKey(phone: string, trialEpoch: number): string {
+  return `trial_attended:${phone}:${cdmxDateStr(trialEpoch)}`;
+}
+
 export interface ChainNote {
   /** The Airtable record the chain came from (re-read at send time). */
   rec: string | null;
@@ -861,6 +873,13 @@ export async function processPostTrial(
   if (noShow && isCancelledTrial(await kvGet(env.DB, trialCancelledKey(row.phone)), chain.trial)) {
     console.log(`[post-trial] ${row.kind} ${row.phone} stopped: lead cancelled that class in chat`);
     return { outcome: "cancelled", stopChain: true, ...skipNote(row, "lead_cancelled") };
+  }
+  // Attendance on ANY row of this phone for that class date (trialAttendedKey)
+  // beats the one record this chain re-reads. No stopChain: that would cancel
+  // the attended chain the same mark armed; the other no-show rows re-check.
+  if (noShow && chain.trial !== null && (await kvGet(env.DB, trialAttendedKey(row.phone, chain.trial))) !== null) {
+    console.log(`[post-trial] ${row.kind} ${row.phone} stopped: marked attended (another row of this phone)`);
+    return { outcome: "cancelled", ...skipNote(row, "result_or_chat_stop", "attended_marker") };
   }
   // No-show chain: Airtable is the truth about whether they came — and when it
   // says nothing, the chat may (cron/no-show-evidence.ts, 2026-12-01).

@@ -333,6 +333,13 @@ export default {
     // Ships DARK (2026-11-11): the instruction has never met the real model.
     // Check POST /admin/api/nudges/ai-followup-preview first; flip only with Evan's OK.
     aiFollowups: false,
+    // Trial-class QR check-in (docs/trial-checkin-qr-plan.md §4/§6): the booking
+    // confirmation goes out as the lead's QR image (confirmation = caption), the
+    // QR rides again on the reply to "Ahí estaré"/"sí" after a reminder, and the
+    // student kit re-sends that same Lead QR. Ships DARK: flip only with Evan's
+    // OK and only AFTER the md-checkin kiosk that understands `?Lead=` QRs is
+    // deployed (a QR the kiosk can't read is worse than none).
+    trialQr: true,
   },
   // Extended drip (d2…d7, paid MARKETING templates once the 24h window closes)
   // by engagement — 2026-11-09, after Meta flagged the number for spam twice in
@@ -657,6 +664,22 @@ export default {
       "Este es tu código QR de acceso 🥋 Guárdalo en tus fotos y escanéalo en recepción al llegar a cada clase.\n\nCon eso registramos tu asistencia, y es lo que usamos para seguir tu avance: grados, graduaciones y quién está listo para competir.",
     studentQrEn:
       "This is your check-in QR code 🥋 Save it to your photos and scan it at the front desk when you arrive for each class.\n\nThat's how we log your attendance, and it's what we use to track your progress: stripes, promotions and who's ready to compete.",
+    // Trial-class QR check-in (docs/trial-checkin-qr-plan.md §4/§6, features.trialQr).
+    // DRAFTS pending Evan's approval — nothing sends them while the flag is off.
+    //  - trialQrLine*: appended to the booking confirmation, which goes out as
+    //    the caption of the lead's QR image (only when it still fits in 1,024).
+    //  - trialQrReconfirm*: caption of the QR image sent when the lead confirms
+    //    attendance after a reminder ({name} = first name or dropped).
+    //  - studentQrSame*: the student kit's caption when the new student already
+    //    got the trial QR (the kit re-sends that same Lead QR).
+    trialQrLineEs: "📲 Guarda este QR: es tu pase de entrada. Enséñalo en recepción al llegar.",
+    trialQrLineEn: "📲 Save this QR: it's your entry pass. Show it at the front desk when you arrive.",
+    trialQrReconfirmEs: "¡Perfecto {name}! Te esperamos 🥋 Aquí va tu QR otra vez: enséñalo en recepción al llegar.",
+    trialQrReconfirmEn: "Perfect {name}! See you there 🥋 Here's your QR again: show it at the front desk when you arrive.",
+    studentQrSameEs:
+      "Tu QR de la clase de prueba ya es tu código de acceso de alumno 🥋 Es este mismo: guárdalo en tus fotos y escanéalo en recepción al llegar a cada clase.\n\nCon eso registramos tu asistencia, y es lo que usamos para seguir tu avance: grados, graduaciones y quién está listo para competir.",
+    studentQrSameEn:
+      "Your trial-class QR is now your member check-in code 🥋 It's this same one: save it to your photos and scan it at the front desk when you arrive for each class.\n\nThat's how we log your attendance, and it's what we use to track your progress: stripes, promotions and who's ready to compete.",
     studentResponsivaEs:
       "Último paso: tu responsiva. Toma 2 minutos desde tu cel y la necesitamos firmada antes de tu siguiente clase 📝\n\n👉 {link}",
     studentResponsivaEn:

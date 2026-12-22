@@ -163,6 +163,7 @@ import {
   ATTENDED_CHAIN_KINDS,
   attendedCardText,
   chainKey,
+  trialAttendedKey,
   computeNoShowSequence,
   computePostTrialCardAt,
   computePostTrialSequence,
@@ -197,7 +198,9 @@ import {
   bodyParams,
   templateFirstName,
 } from "../services/template-params.js";
-import { checkinUrl, qrPng } from "../services/qr-png.js";
+import { checkinUrl, qrPng, trialCheckinUrl } from "../services/qr-png.js";
+import { sendTextWithTrialQr, trialQrEnabled } from "../services/trial-qr.js";
+import { studentQrSameCaption, trialQrSentKey } from "../services/trial-qr-core.js";
 import { sendOriginQuestion } from "../services/origin-question.js";
 import {
   ALUMNOS_TABLE,
@@ -205,7 +208,7 @@ import {
   STUDENT_KIT_DELAY,
   STUDENT_KIT_KIND,
   alumnoFromFields,
-  firstLinkedId,
+  linkedIds,
   runStudentKit,
   type KitIo,
 } from "./student-kit.js";
@@ -1263,9 +1266,17 @@ async function processOne(
         await markFollowup(env.DB, f.id, "cancelled");
         return;
       }
+      // features.trialQr: the kit may re-send the Lead's trial QR (plan §6).
+      const sameQr = trialQrEnabled() ? studentQrSameCaption(lang, CLIENT.copy) : null;
       await runStudentKit(
         studentKitIo(env, deps, f),
-        { leadRecordId: recordId, lang, who: displayContact(f.phone), copy },
+        {
+          leadRecordId: recordId,
+          lang,
+          who: displayContact(f.phone),
+          copy,
+          ...(sameQr ? { trialQr: { caption: sameQr } } : {}),
+        },
         f.note,
       );
       return;
@@ -1375,8 +1386,9 @@ function studentKitIo(env: Env, deps: { slack: CronSlackDeps }, f: Followup): Ki
     async leadAlumnoIds(leadId) {
       if (!leadId) return [];
       const fields = await getRecord(env.AIRTABLE_TRIALS_TABLE, leadId);
-      const first = firstLinkedId(fields?.[LEAD_ALUMNOS_FIELD]);
-      return first ? [first] : [];
+      // Every linked Alumno (the kit uses the first, as before; the trial-QR
+      // branch only fires when there is exactly one).
+      return linkedIds(fields?.[LEAD_ALUMNOS_FIELD]);
     },
     async alumno(id) {
       const fields = await getRecord(ALUMNOS_TABLE, id);
@@ -1387,6 +1399,14 @@ function studentKitIo(env: Env, deps: { slack: CronSlackDeps }, f: Followup): Ki
     async qrMediaId(alumnoId) {
       // PNG, not Airtable's qr.gif: WhatsApp images are JPEG/PNG only.
       const png = await qrPng(checkinUrl(alumnoId));
+      return uploadMedia(env, new Blob([png], { type: "image/png" }), "qr-mdcondesa.png");
+    },
+    async trialQrSent(leadId) {
+      return !!leadId && (await kvGet(env.DB, trialQrSentKey(leadId))) !== null;
+    },
+    async trialQrMediaId(leadId) {
+      // The SAME code the lead got with the booking confirmation.
+      const png = await qrPng(trialCheckinUrl(leadId));
       return uploadMedia(env, new Blob([png], { type: "image/png" }), "qr-mdcondesa.png");
     },
     async sendImage(mediaId, caption) {
@@ -1564,7 +1584,9 @@ async function sendTrialConfirm(
   const after = (): Promise<void> => afterBookingConfirmed(env, phone, { recordId, postNote });
   const text = confirmText(name, lang);
   try {
-    await sendText(env, phone, text);
+    // features.trialQr: the same text as the caption of the lead's QR image
+    // (flag off ⇒ exactly sendText(env, phone, text)).
+    await sendTextWithTrialQr(env, phone, text, { recordId });
   } catch (err) {
     if (err instanceof WindowClosedError) {
       // IG/FB: no template escape — the 7d window is closed, nothing to send.
@@ -2496,6 +2518,9 @@ async function reactToResult(
     // plus any lead drip), then arm the post-trial chain. Status stays `lead`:
     // they are still a prospect, and marking them a student would silence
     // everything else the system does for them.
+    // First: remember that this phone came to that class, whichever row says
+    // so (post-trial.ts trialAttendedKey) — no no-show touch after this.
+    if (Number.isFinite(trialEpoch)) await kvSet(env.DB, trialAttendedKey(phone, trialEpoch), recordId);
     await cancelFollowupsByKinds(
       env.DB,
       phone,
@@ -2557,6 +2582,18 @@ async function reactToResult(
       await kvSet(env.DB, kvKey, marker);
       return "other";
     }
+    // ANOTHER row of this phone says they CAME to that class (a kiosk scan or
+    // "Asistió" on a duplicate / sibling row): attendance wins. The attended
+    // chain stays, no no-show row is armed, and this value is not re-processed.
+    // The SAME row going from "Asistió" to "No asistió" is staff correcting a
+    // wrong tap: the marker goes and the no-show branch runs as always.
+    const attendedBy = Number.isFinite(trialEpoch) ? await kvGet(env.DB, trialAttendedKey(phone, trialEpoch)) : null;
+    if (attendedBy !== null && attendedBy !== recordId) {
+      console.log(`[result] ${phone} ${recordId}: "No asistió" ignored — ${attendedBy} marks that class attended`);
+      await kvSet(env.DB, kvKey, marker);
+      return "other";
+    }
+    if (attendedBy !== null) await kvDelete(env.DB, trialAttendedKey(phone, trialEpoch));
     // Drip + pre-class rows go; the no-show chain itself stays (the first
     // touch may already be armed from the booking).
     await cancelFollowupsByKinds(env.DB, phone, [

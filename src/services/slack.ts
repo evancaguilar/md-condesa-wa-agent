@@ -69,6 +69,7 @@ import {
   guardedApprovalKey,
   reasonKindKey,
   runPostSendEffects,
+  approvalSender,
   surenessKey,
 } from "./approvals.js";
 import {
@@ -1374,7 +1375,10 @@ export async function runApprovalTimeouts(
           continue;
         }
         try {
-          await deps.sendText(env, a.phone, bestBetText);
+          // features.trialQr: a booking-origin draft rides on the lead's QR
+          // image (flag off ⇒ deps.sendText itself, no extra read).
+          const send = await approvalSender(env, a.id, (e, p, body) => deps.sendText(e, p, body));
+          await send(env, a.phone, bestBetText);
         } catch (err) {
           if (night) await releaseAutoSendSlot(env.DB, day).catch(() => {});
           if (err instanceof WindowClosedError) {

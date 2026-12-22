@@ -203,11 +203,11 @@ test("applyLeadCancellation: cancels the armed reminders + first no-show touch, 
   raw.prepare(`INSERT INTO contacts(phone, name, status, created_at, updated_at) VALUES(?, 'Ana', 'lead', 1, 1)`).run(PHONE);
   await scheduleTrialSequence(env, PHONE, "recA", CLASS_ISO, { nowEpoch: BOOKED_AT, includeConfirm: false });
   const armed = rows(raw);
-  assert.deepEqual(armed.map((r) => `${r.kind}:${r.status}`), ["day_before:scheduled", "no_show_hoy:scheduled", "same_day:scheduled"]);
+  assert.deepEqual(armed.map((r) => `${r.kind}:${r.status}`), ["day_before:scheduled", "no_show_hoy:scheduled", "reconfirm:scheduled", "same_day:scheduled"]);
 
   const notes: string[] = [];
   const res = await applyLeadCancellation(env, PHONE, "Ya no voy a poder ir", "cancel", { postTaskNote: async (t) => void notes.push(t) }, CANCEL_AT);
-  assert.deepEqual(res, { cancelled: 3, trials: [CLASS] });
+  assert.deepEqual(res, { cancelled: 4, trials: [CLASS] });
   assert.ok(rows(raw).every((r) => r.status === "cancelled"));
   const marker = (raw.prepare(`SELECT value FROM kv WHERE key = ?`).get(trialCancelledKey(PHONE)) as { value: string }).value;
   assert.equal(isCancelledTrial(marker, CLASS), true);
@@ -225,7 +225,7 @@ test("applyLeadCancellation: cancels the armed reminders + first no-show touch, 
   const NEW_CLASS = cdmxToEpoch(2026, 10, 23, 9, 0, 0);
   await scheduleTrialSequence(env, PHONE, "recA", "2026-10-23T09:00:00-06:00", { nowEpoch: CANCEL_AT + 900, includeConfirm: false });
   const after = rows(raw).filter((r) => r.status === "scheduled");
-  assert.deepEqual(after.map((r) => r.kind).sort(), ["day_before", "no_show_hoy", "same_day"]);
+  assert.deepEqual(after.map((r) => r.kind).sort(), ["day_before", "no_show_hoy", "reconfirm", "same_day"]);
   assert.ok(after.every((r) => r.due_at > CANCEL_AT && r.due_at <= NEW_CLASS + 3 * 3600), JSON.stringify(after));
   assert.equal(isCancelledTrial(marker, NEW_CLASS), false);
 });

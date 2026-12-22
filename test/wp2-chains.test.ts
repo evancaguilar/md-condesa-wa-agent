@@ -835,6 +835,7 @@ test("SQL: cancelReminderRowsForRecord retires that record's reminders (+#n rows
     "day_before@recA#1",
     "day_before@recOTHER",
     "no_show_hoy@ns:2026-10-06",
+    "reconfirm@recA", // the second ask: one per phone + class date
     "same_day@recA",
     "same_day@recA#1",
   ].sort());

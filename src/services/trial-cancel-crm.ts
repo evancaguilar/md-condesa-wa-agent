@@ -13,8 +13,7 @@
 // in the meantime (book_trial already moved the date), the date was changed by
 // someone, or the record says Asistió / Se inscribió. No message is sent.
 //
-// kv switch `reschedule_crm` — STARTS OFF (a CRM write waits for the owner's
-// go): on only at "1". Checked when the row is armed AND when it runs.
+// kv switch `reschedule_crm` (missing = ON since 2026-12-21, "0" = off). Checked when the row is armed AND when it runs.
 // The trial-date column comes from the client config (leadsMap), never a
 // hardcoded name. Pure rules here; services/trial-cancel.ts arms the row and
 // cron/followups.ts runs it.

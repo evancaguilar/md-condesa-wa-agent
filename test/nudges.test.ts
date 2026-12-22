@@ -526,6 +526,7 @@ test("syncBookings: 'No asistió' result (trial today) → arms the no-show chai
     if (sql.includes("SELECT value FROM kv")) {
       if (String(binds[0]).startsWith("resultado:")) return { first: null }; // not acted yet
       if (String(binds[0]).startsWith("no_show_held:")) return { first: null }; // chain never held
+      if (String(binds[0]).startsWith("trial_attended:")) return { first: null }; // no row says they came
       return { first: { value: "2026-01-01T00:00:00Z" } };
     }
     if (sql.includes("INSERT OR IGNORE INTO followups")) {
