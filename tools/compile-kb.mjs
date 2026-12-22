@@ -398,6 +398,7 @@ function renderClientTs(cfg, persona, version) {
       schedule: cfg.links?.schedule ?? cfg.links?.booking ?? "",
       // Enrolment welcome ({link} / {group}); optional, the sender falls back.
       ...(cfg.links?.welcome ? { welcome: cfg.links.welcome } : {}),
+      ...(cfg.links?.enrol ? { enrol: cfg.links.enrol } : {}),
       ...(cfg.links?.group ? { group: cfg.links.group } : {}),
     },
     services: cfg.services ?? [],
@@ -439,6 +440,7 @@ function renderClientTs(cfg, persona, version) {
       metaAudiences: !!cfg.features?.metaAudiences,
       autoConfirmBookings: !!cfg.features?.autoConfirmBookings,
       aiFollowups: !!cfg.features?.aiFollowups,
+      trialQr: !!cfg.features?.trialQr,
     },
     ...(cfg.safety ? { safety: cfg.safety } : {}),
     ...(cfg.airtableLeads ? { airtableLeads: cfg.airtableLeads } : {}),

@@ -61,6 +61,7 @@ import {
   extendedCopy,
   extendedTemplateName,
   isGenericExtendedStep,
+  extendedTemplateV2Name,
   noShowCopy,
   parseQualification,
   programLink,
@@ -1636,6 +1637,22 @@ export async function processExtendedNudge(
             ],
           },
         ];
+  // The rewritten day-2 / day-7 (question + tap answers) go first; until Meta
+  // approves them the send fails as "missing" and the approved v1 goes out.
+  // Same parameters as v1. Any other failure is ours and surfaces below.
+  const v2 = extendedTemplateV2Name(kind, program);
+  if (v2) {
+    try {
+      await deps.sendTemplate(env, phone, deps.templateName(v2, lang), lang, componentsFor(lang));
+      return { outcome: "sent" };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      if (!isTemplateMissingError(error)) {
+        await kvDelete(env.DB, claim);
+        return { outcome: "template_missing", template: deps.templateName(v2, lang), missing: false, error };
+      }
+    }
+  }
   try {
     await deps.sendTemplate(env, phone, template, lang, componentsFor(lang));
     return { outcome: "sent" };

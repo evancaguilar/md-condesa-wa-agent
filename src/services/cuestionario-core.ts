@@ -461,26 +461,158 @@ export function confirmationText(i: InviteInput, copy: Partial<typeof CLIENT.cop
   return en ? text : fixSpanishOne(text);
 }
 
+/** Which first-class page a link in a text points at. */
+function pageVersion(url: string): CuestionarioVersion {
+  return /-bebes/i.test(url) ? "bfc" : /-ninos/i.test(url) ? "kids" : "adultos";
+}
+
+/**
+ * Pure. Questionnaire version of ONE booking of a turn, from what was booked
+ * (book_trial's age band, else its audience). null ⇒ unknown: the record decides.
+ * 2026-12-14: a parent booked a 3-year-old (Mini Muay Thai) and a baby in one
+ * turn; both generic links became the single record's page, the babies one.
+ */
+export function bookingVersion(b: { program?: ProgramBand | null; audience?: string | null }): CuestionarioVersion | null {
+  return versionFromBand(b.program ?? null) ?? (b.audience === "kid" ? "kids" : null);
+}
+
+/**
+ * Pure. The versions a turn's bookings need a signed link for, in booking
+ * order, no repeats. One booking with no band ⇒ [] (the record's version, as
+ * before). Several ⇒ an unknown one counts as adultos (mamá + hijo).
+ */
+export function bookingVersions(
+  bookings: readonly { program?: ProgramBand | null; audience?: string | null }[],
+): CuestionarioVersion[] {
+  const out: CuestionarioVersion[] = [];
+  for (const b of bookings) {
+    const v = bookingVersion(b) ?? (bookings.length > 1 ? "adultos" : null);
+    if (v && !out.includes(v)) out.push(v);
+  }
+  return out;
+}
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Pure. The same link twice in one text ("X y X") → once. */
+export function dedupeLinks(text: string, links: readonly string[]): string {
+  let out = text;
+  for (const l of new Set(links)) {
+    const first = out.indexOf(l);
+    if (first < 0) continue;
+    const head = out.slice(0, first + l.length);
+    const tail = out
+      .slice(first + l.length)
+      .replace(new RegExp(String.raw`[ \t]*(?:(?:,|·|\+|/|\by\b|\band\b)[ \t]*)?` + escapeRe(l), "g"), "");
+    out = head + tail;
+  }
+  return out;
+}
+
+/** The street as a lead reads it in any of our texts ("Av. México 49", "Avenida Mexico #49"). */
+const STREET_RE = /\bm[eé]xico\s*(?:#|no\.?|n[uú]m\.?)?\s*49\b/i;
+
+/** Pure. One of our texts already names the academy's street. */
+export function namesStreet(text: string | null | undefined): boolean {
+  return STREET_RE.test(text ?? "");
+}
+
+/**
+ * Pure. The lines the code adds to a booking confirmation (2026-12-15, kv
+ * `confirm_extras`): the questionnaire as the step that holds the spot (only
+ * when the text carries the signed link — the questions live on that page),
+ * then how to get in. Trials with an unanswered questionnaire showed 22 %
+ * (n=97); answered ones 33–88 %. Leads were lost at the door on the day.
+ * Every fact comes from clients/<id>/client.mjs `copy` (arrival*), which
+ * copies the site; a missing copy key drops its line. The street is left out
+ * when the text already names it.
+ */
+export function confirmExtrasLines(
+  text: string,
+  lang: Language,
+  hasLink: boolean,
+  copy: Partial<typeof CLIENT.copy> = CLIENT.copy,
+): string[] {
+  const en = lang === "en";
+  const out: string[] = [];
+  const step = (en ? copy.confirmCuestionarioEn : copy.confirmCuestionarioEs) ?? "";
+  if (hasLink && step.trim()) out.push(step.trim());
+  const arrival = arrivalLine(lang, { street: !namesStreet(text), copy });
+  if (arrival) out.push(arrival);
+  return out;
+}
+
+/**
+ * Pure. "📍 Cómo llegar: <where>. <how> <door> <map>" from the client's copy,
+ * or "" when the client has none. `street: false` leaves the address out (the
+ * text around it already has it). `door` is the owner's entrance hint: empty
+ * until he writes it (never invented here).
+ */
+export function arrivalLine(
+  lang: Language,
+  opts: { street?: boolean; map?: boolean; copy?: Partial<typeof CLIENT.copy> } = {},
+): string {
+  const copy = opts.copy ?? CLIENT.copy;
+  const en = lang === "en";
+  const where = ((en ? copy.arrivalWhereEn : copy.arrivalWhereEs) ?? "").trim();
+  const how = ((en ? copy.arrivalHowEn : copy.arrivalHowEs) ?? "").trim();
+  const door = ((en ? copy.arrivalDoorEn : copy.arrivalDoorEs) ?? "").trim();
+  const map = opts.map === false ? "" : (copy.arrivalMapUrl ?? "").trim();
+  const parts = [opts.street === false ? "" : where, how, door].filter(Boolean).map((p) => (/[.!?]$/.test(p) ? p : `${p}.`));
+  if (!parts.length) return "";
+  return `📍 ${en ? "Getting here" : "Cómo llegar"}: ${[...parts, map].filter(Boolean).join(" ")}`;
+}
+
+/** Pure. `lines` as their own paragraph right before the closing (or at the end). */
+function insertBeforeClosing(text: string, lines: readonly string[]): string {
+  if (!lines.length) return text;
+  const block = lines.join("\n");
+  const rows = text.split("\n");
+  const at = rows.findIndex((l) => CLOSING_RE.test(l));
+  if (at > 0) {
+    const head = rows.slice(0, at).join("\n").trimEnd();
+    return `${head}\n\n${block}\n\n${rows.slice(at).join("\n").trim()}`;
+  }
+  return `${text.trimEnd()}\n\n${block}`;
+}
+
+export interface PersonalizeOpts {
+  /** Signed link per questionnaire version booked this turn (2+ versions only). */
+  links?: Partial<Record<CuestionarioVersion, string>>;
+  /** Add confirmExtrasLines (kv `confirm_extras`). Absent = no. */
+  extras?: boolean;
+}
+
 /**
  * Pure. The brain's (or a human-edited) booking confirmation, made to carry
  * `link` — the signed first-class page:
  *  - every mdcondesa.com/tu-primera-clase(-ninos|-bebes)/ link in it becomes
  *    `link` (the record's version picks the page, not the brain's choice);
+ *    with `opts.links` (a turn that booked people of different programs) each
+ *    link becomes the signed link of ITS page, a booked page the text left
+ *    out is added, and the same link is never there twice;
  *  - no such link at all → `link` goes at the end of the paragraph before the
  *    closing (or at the end);
+ *  - `opts.extras` → the questionnaire step + how to get in, before the closing;
  *  - the closing paragraph is appended when missing; an old "súper 💪" → 👊.
  * `link` null (signing failed / feature off) ⇒ the text keeps whatever link
- * it had; only the closing is ensured.
+ * it had; only the extras that need no link and the closing are ensured.
  */
 export function personalizeConfirmation(
   text: string,
   link: string | null,
   lang: Language,
   copy: Partial<typeof CLIENT.copy> = CLIENT.copy,
+  opts: PersonalizeOpts = {},
 ): string {
   let out = text.trim();
   if (link) {
-    const replaced = out.replace(FIRST_CLASS_URL_RE, () => link);
+    const byVersion = opts.links ?? {};
+    const all = [...new Set([link, ...Object.values(byVersion).filter((l): l is string => !!l)])];
+    const multi = all.length > 1;
+    const replaced = out.replace(FIRST_CLASS_URL_RE, (m) => (multi ? (byVersion[pageVersion(m)] ?? link) : link));
     if (replaced !== out) {
       out = replaced;
     } else {
@@ -493,8 +625,21 @@ export function personalizeConfirmation(
         out = `${out} ${link}`;
       }
     }
+    if (multi) {
+      // A page that was booked but the text never linked: right after the last link.
+      for (const l of all) {
+        if (out.includes(l)) continue;
+        const present = all.filter((x) => out.includes(x));
+        const last = present.sort((a, b) => out.lastIndexOf(a) - out.lastIndexOf(b)).pop();
+        if (!last) break;
+        const i = out.lastIndexOf(last) + last.length;
+        out = `${out.slice(0, i)} ${lang === "en" ? "and" : "y"} ${l}${out.slice(i)}`;
+      }
+    }
+    out = dedupeLinks(out, all);
   }
   out = out.replace(/(estaría súper|that'd be awesome|that would be awesome) 💪/gu, "$1 👊");
+  if (opts.extras) out = insertBeforeClosing(out, confirmExtrasLines(out, lang, !!link, copy));
   const closing = confirmClosing(lang, copy);
   if (closing && !CLOSING_RE.test(out)) out = `${out}\n\n${closing}`;
   return lang === "en" ? out : fixSpanishOne(out);

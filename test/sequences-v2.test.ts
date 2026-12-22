@@ -368,11 +368,29 @@ test("processExtendedNudge: the template fallback sends {{1}} = first name", asy
     extendedDeps(calls),
   );
   assert.deepEqual(res, { outcome: "sent" });
+  // The rewritten day-2 template goes first (2026-12-21), same {{1}}.
   assert.deepEqual(calls[0], [
-    "nudge_d2_adults_es",
+    "nudge_d2v2_adults_es",
     "es",
     [{ type: "body", parameters: [{ type: "text", text: "Ana" }] }],
   ]);
+  assert.equal(calls.length, 1);
+});
+
+test("processExtendedNudge: until Meta approves v2, the approved v1 template goes out with the same parameters", async () => {
+  const calls: unknown[][] = [];
+  const { db } = extendedDb("Ana Pérez");
+  const deps = extendedDeps(calls);
+  const send = deps.sendTemplate;
+  deps.sendTemplate = async (e, p, name, lang, components) => {
+    await send(e, p, name, lang, components);
+    if (name.includes("v2")) throw new Error("WA send failed (404) [132001]: Template name does not exist in the translation");
+    return "wamid.1";
+  };
+  const res = await processExtendedNudge(envWith(db), "5215512345678", "nudge_d2", deps);
+  assert.deepEqual(res, { outcome: "sent" });
+  assert.deepEqual(calls.map((c) => c[0]), ["nudge_d2v2_adults_es", "nudge_d2_adults_es"]);
+  assert.deepEqual(calls[0]![2], calls[1]![2]);
 });
 
 test("processExtendedNudge: a nameless lead gets the readable filler, never ''", async () => {
@@ -426,18 +444,18 @@ test("processExtendedNudge: flag on, d5 sends nudge_d5v2_* with ZERO parameters"
   });
 });
 
-test("processExtendedNudge: flag on, d7 sends nudge_d7_* with ZERO parameters; d2 keeps {{1}}", async () => {
+test("processExtendedNudge: flag on, d7 sends nudge_d7v2_* with ZERO parameters; d2 keeps {{1}}", async () => {
   await withDay7(true, async () => {
     const calls: unknown[][] = [];
     const { db } = extendedDb("Ana");
     const res = await processExtendedNudge(envWith(db), "5215512345678", "nudge_d7", extendedDeps(calls));
     assert.deepEqual(res, { outcome: "sent" });
-    assert.deepEqual(calls[0], ["nudge_d7_adults_es", "es", []]);
+    assert.deepEqual(calls[0], ["nudge_d7v2_adults_es", "es", []]);
 
     const { db: db2 } = extendedDb("Ana");
     await processExtendedNudge(envWith(db2), "5215512345678", "nudge_d2", extendedDeps(calls));
     assert.deepEqual(calls[1], [
-      "nudge_d2_adults_es",
+      "nudge_d2v2_adults_es",
       "es",
       [{ type: "body", parameters: [{ type: "text", text: "Ana" }] }],
     ]);

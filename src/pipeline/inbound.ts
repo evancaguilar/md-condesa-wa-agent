@@ -1,6 +1,6 @@
 // Inbound pipeline. Gate order is EXACTLY as architecture.md §Inbound pipeline:
-// dedupe → kill switch → opt-out → reto login → campaign tagging → promo button → student → human override
-// → crisis → campaign first-reply → 8s debounce → acknowledgement gate → brain → route reply.
+// dedupe → kill switch → opt-out → reto login → campaign tagging → promo button → student → arrival help
+// → human override → crisis → campaign first-reply → 8s debounce → acknowledgement gate → brain → route reply.
 // Brain/Slack/Airtable arrive as injected ports.
 
 import type {
@@ -51,6 +51,7 @@ import {
   hasScheduledFollowupOfKind,
   setContactAdRef,
   setContactCampaign,
+  liveTrialRows,
   trialReminderRows,
 } from "../db/queries-admin.js";
 import { upcomingTrialDateFromReminders } from "../services/booking-guard.js";
@@ -71,9 +72,13 @@ import {
 } from "./campaigns.js";
 import { nextTrialSlot } from "../cron/next-slot.js";
 import { greetingName } from "../cron/display-name.js";
-import { classifyReminderReply, reminderAckText } from "./reminder-reply.js";
+import { handleReminderReply } from "../services/trial-confirm.js";
+import { typedAffirmativeConfirms } from "./reminder-reply.js";
+import { reconfirmWithTrialQr, sendTextWithTrialQr, trialQrEnabled } from "../services/trial-qr.js";
+import { firstTimeQrCaption, reminderRecordId, trialQrReconfirmCaption, trialQrSentKey } from "../services/trial-qr-core.js";
 import {
   detectLeadCancel,
+  isCancelledTrial,
   recentCancelIntent,
   trialCancelledKey,
   type LeadCancelIntent,
@@ -118,7 +123,7 @@ import {
   lastConfirmationAt,
   releaseBookingConfirmation,
 } from "../services/confirm-once.js";
-import { channelOf } from "../services/channel.js";
+import { channelOf, displayContact } from "../services/channel.js";
 import {
   bookingApprovalKey,
   awaitingReplyKey,
@@ -190,6 +195,17 @@ import { writeOpsLog } from "../services/ops-log.js";
 import { mergeQualUpdate, programSignalUpdate } from "../services/program-signal.js";
 import { leadRunBodies, loadChatTruthSwitches, profileUpdateForTurn, reviveAskedDaysFor } from "../services/chat-truth.js";
 import { loadReplySwitches } from "../services/reply-switches.js";
+import { ARRIVAL_HELP_SWITCH, BLAST_TAP_CONFIRM_SWITCH, loadBookingQualitySwitches } from "../services/booking-quality.js";
+import {
+  ARRIVAL_COOLDOWN_SECONDS,
+  arrivalHelpKey,
+  arrivalHelpText,
+  arrivalTaskNote,
+  isArrivalQuestion,
+  trialToday,
+} from "./arrival-help.js";
+import { blastBookingKey, blastBookingMarker, isSoftExcuse, releasesBlastBooking } from "./blast-reply.js";
+import { bookingVersions } from "../services/cuestionario-core.js";
 import {
   attachScheduleFor,
   scheduleImageOnFor,
@@ -433,6 +449,31 @@ export async function processInbound(
       if (res) leadCancel = cancelIntent;
     } catch (err) {
       console.warn("[inbound] lead cancellation failed", msg.phone, err);
+    }
+  }
+
+  // 1c'. A soft "can't" ("es que trabajo", "no puedo", "me equivoqué") within
+  // 48 h of a booking that followed a template button tap releases that class
+  // (pipeline/blast-reply.ts, kv `blast_tap_confirm`; deep dive 2026-12-15: a
+  // tapped «Domingo» stayed booked after the lead said they work that day).
+  // Same path and same hint as 1c. A kv read only on a detector hit. Fail-soft.
+  if (!leadCancel && isSoftExcuse(body)) {
+    try {
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (
+        releasesBlastBooking(await kvGet(env.DB, blastBookingKey(msg.phone)), body, nowSec) &&
+        (await kvGet(env.DB, BLAST_TAP_CONFIRM_SWITCH)) !== "0"
+      ) {
+        const res = await applyLeadCancellation(env, msg.phone, body, "reschedule", {
+          postTaskNote: (t) => taskNote(ports.slack, t),
+        });
+        if (res) {
+          leadCancel = "reschedule";
+          await kvDelete(env.DB, blastBookingKey(msg.phone));
+        }
+      }
+    } catch (err) {
+      console.warn("[inbound] blast booking release failed", msg.phone, err);
     }
   }
 
@@ -727,8 +768,48 @@ export async function processInbound(
     return;
   }
 
-  // 5. Human override active.
+  // 4b. Arrival help (pipeline/arrival-help.ts, kv `arrival_help`). A lead with
+  // a trial TODAY who asks where the door is / says it is closed gets the fixed,
+  // owner-approved directions at once — BEFORE the human-override pause and the
+  // approval queue, because that is where those messages were lost (deep dive
+  // 2026-12-15). Narrow: text only, lead only, arrival/access wording only,
+  // once per 20 min. A detector miss costs nothing; a hit costs three small
+  // reads. Sends, posts a task so someone goes to the door, and ENDS the turn.
+  // Anything that does not qualify falls through untouched. Fail-soft.
   const nowSec = Math.floor(Date.now() / 1000);
+  if ((msg.kind ?? "text") === "text" && contact.status === "lead" && isArrivalQuestion(body)) {
+    try {
+      const help = arrivalHelpText(CLIENT.copy, contact.lang);
+      if (help && (await kvGet(env.DB, ARRIVAL_HELP_SWITCH)) !== "0") {
+        const cancelledRaw = await kvGet(env.DB, trialCancelledKey(msg.phone));
+        const trial = trialToday(
+          await liveTrialRows(env.DB, msg.phone),
+          parseBookingRecordedMarker(await kvGet(env.DB, bookingRecordedKey(msg.phone))),
+          nowSec,
+          (t) => isCancelledTrial(cancelledRaw, t),
+        );
+        if (trial && (await kvClaimIfAbsentOrOlder(env.DB, arrivalHelpKey(msg.phone), nowSec, ARRIVAL_COOLDOWN_SECONDS))) {
+          await sendText(env, msg.phone, help);
+          const name = greetingName(contact.name);
+          await taskNote(
+            ports.slack,
+            arrivalTaskNote({
+              who: name ? `${name} (${displayContact(msg.phone)})` : displayContact(msg.phone),
+              body,
+              start: trial.start,
+              held: !!(contact.human_override_until && contact.human_override_until > nowSec),
+            }),
+          );
+          return;
+        }
+      }
+    } catch (err) {
+      // Window closed, kv or Slack down: the ordinary gates below still run.
+      console.warn("[inbound] arrival help failed", msg.phone, err);
+    }
+  }
+
+  // 5. Human override active.
   if (contact.human_override_until && contact.human_override_until > nowSec) {
     // Override v2: after a STAFF REPLY, a lead who writes again is not left
     // for the whole 8 h pause (…1521, …5625 waited a day). Arm a 60-min
@@ -804,9 +885,13 @@ export async function processInbound(
   // automated (pipeline/auto-responder.ts) there is no brain turn, and the
   // declined stop (source autoresponder) cancels every chase; ONE ops note.
   // The first message that does not look automated lifts the stop and goes on.
+  // Newest outbound ts from the same read (features.trialQr, gate 5b'): a typed
+  // "sí" only confirms when the reminder is the last thing we sent.
+  let lastOutboundTs: number | null = null;
   try {
     const marker = await getDeclineMarker(env.DB, msg.phone);
     const recentAuto = await recentMessages(env.DB, msg.phone, 20, nowSec - 3 * 24 * 3600);
+    for (const m of recentAuto) if (m.direction !== "in") lastOutboundTs = Math.max(lastOutboundTs ?? 0, m.ts);
     const signal = msg.kind === "button" ? null : autoResponderSignal(body, recentAuto);
     if (signal) {
       // A stop already set for another reason (objection, complaint…) is kept
@@ -828,28 +913,52 @@ export async function processInbound(
     console.warn("[inbound] auto-responder check failed", msg.phone, err);
   }
 
-  // 5b'. Trial-reminder quick replies (owner decision 2026-10-11; …2139 got
-  // "te esperamos hoy a las 9 am" 6.5 h late, after the class). "Ahí estaré"
-  // → no brain turn: silence, or CLIENT.copy.reminderAckEs/En when set.
-  // "Necesito reagendar" → brain turn with a <reschedule> hint. Nothing is
-  // written to Airtable here; since 2026-10-21 step 1c already cancelled the
-  // old class's reminders (the phrase reads as a reschedule), and the NEW
-  // booking's sequence re-arms them for the new slot.
+  // 5b'. Replies to a class reminder (owner decision 2026-10-11; …2139 got
+  // "te esperamos hoy a las 9 am" 6.5 h late, after the class). «Ahí estaré»
+  // or a bare yes in words while the reminder is the last thing we said → no
+  // brain turn: a fixed acknowledgement (CLIENT.copy.reminderAckEs/En for the
+  // button, reminderConfirmAckEs/En for words) or silence when the copy is not
+  // set. «Necesito reagendar» → brain turn with a <reschedule> hint. The
+  // confirmation is recorded in kv + Airtable (services/trial-confirm.ts);
+  // step 1c already cancelled the old class's reminders on a reschedule, and
+  // the NEW booking's sequence re-arms them for the new slot.
+  // features.trialQr: a confirm (or a typed "sí"/"ok" right after the reminder)
+  // is answered with the lead's QR instead of the fixed text, once per Leads
+  // record; when the QR does not go, everything above applies unchanged.
   let reschedule = false;
   try {
     const reminderRows = await trialReminderRows(env.DB, msg.phone);
-    const reminderReply = classifyReminderReply({
+    const reminderReply = await handleReminderReply(env, {
+      phone: msg.phone,
       body,
       kind: msg.kind,
-      reminders: reminderRows,
+      lang: contact.lang,
+      name: contact.name,
       now: nowSec,
     });
-    if (reminderReply === "confirm") {
-      const copy = CLIENT.copy as unknown as Record<string, string | undefined>;
-      const ack = contact.lang === "en" ? copy.reminderAckEn : copy.reminderAckEs;
-      if (ack) {
+    const qrOn = trialQrEnabled();
+    const affirmative =
+      qrOn &&
+      reminderReply.reply === null &&
+      typedAffirmativeConfirms({ enabled: qrOn, body, kind: msg.kind, reminders: reminderRows, lastOutboundTs, now: nowSec });
+    if (qrOn && (reminderReply.reply === "confirm" || affirmative)) {
+      const recordId = reminderRecordId(reminderRows, nowSec);
+      const caption = trialQrReconfirmCaption(contact.lang, greetingName(contact.name), CLIENT.copy);
+      const hadQr = recordId !== null && (await kvGet(env.DB, trialQrSentKey(recordId))) !== null;
+      if (await reconfirmWithTrialQr(env, msg.phone, { recordId, caption: hadQr ? caption : firstTimeQrCaption(caption), nowSec })) {
+        // Same as the plain confirm below: a day-of «Ahí estaré» also gets the
+        // entrance clip (once per lead, never throws), right after the QR.
+        if (reminderReply.reply === "confirm" && isSameDayConfirm(reminderRows, nowSec)) {
+          await sendDirectionsVideo(env, msg.phone, "confirm");
+        }
+        console.log(`[inbound] reminder confirm from ${msg.phone}; QR sent, no brain turn`);
+        return;
+      }
+    }
+    if (reminderReply.reply === "confirm") {
+      if (reminderReply.ack) {
         try {
-          await sendText(env, msg.phone, reminderAckText(ack, greetingName(contact.name)));
+          await sendText(env, msg.phone, reminderReply.ack);
         } catch (err) {
           if (!(err instanceof WindowClosedError)) throw err;
         }
@@ -860,7 +969,7 @@ export async function processInbound(
       console.log(`[inbound] reminder confirm from ${msg.phone}; no brain turn`);
       return;
     }
-    reschedule = reminderReply === "reschedule";
+    reschedule = reminderReply.reply === "reschedule";
   } catch (err) {
     console.warn("[inbound] reminder reply check failed", msg.phone, err);
   }
@@ -1225,6 +1334,8 @@ export async function buildBrainContext(
   const offer = await loadOfferContext(env.DB, fresh, nowSec);
   // Slot-offer switches (services/reply-switches.ts): one kv read, two rows.
   const replySwitches = await loadReplySwitches(env.DB);
+  // Booking-quality switches (services/booking-quality.ts): one kv read, five rows.
+  const bookingQuality = await loadBookingQualitySwitches(env.DB);
 
   const cdmx = cdmxNow();
   const brainCtx: ConvoContext = {
@@ -1247,6 +1358,7 @@ export async function buildBrainContext(
     ...(offer ? { offer } : {}),
     chatTruth,
     replySwitches,
+    bookingQuality,
     residencyGate,
     courseGate,
     courseFreeDay,
@@ -1596,6 +1708,16 @@ async function routeResult(
         await writeOpsLog(env.DB, { level: "info", kind: BOOKING_LEAD_KIND, message: bookingLeadMessage(meta), meta: { ...meta } }, bookedAt);
       }
     }
+    // A booking in a chat where a template button was tapped: remembered 48 h
+    // so a soft "can't" releases it (step 1c', pipeline/blast-reply.ts).
+    if (ctx.bookingQuality?.blastTapConfirm === true) {
+      try {
+        const marker = blastBookingMarker(ctx.history, Math.floor(Date.now() / 1000));
+        if (marker) await kvSet(env.DB, blastBookingKey(phone), JSON.stringify(marker));
+      } catch (err) {
+        console.warn("[inbound] blast booking marker failed", phone, err);
+      }
+    }
     // ONE confirmation message (owner, 2026-10-16): the brain's text carries
     // the lead's signed /tu-primera-clase/?t= link (its generic link swapped,
     // or added) and the closing paragraph. Done BEFORE queueing, so the
@@ -1604,6 +1726,11 @@ async function routeResult(
     const confirmation = await personalizeBookingConfirmation(env, phone, result.followupMessage, {
       recordId: result.recordId ?? list[0]?.recordId,
       lang: ctx.contact.lang,
+      // Each program booked this turn gets its own page (a 3-year-old's link
+      // is never the baby's), and the questionnaire step + how to get in ride
+      // on the confirmation (kv `confirm_extras`).
+      versions: bookingVersions(list),
+      extras: ctx.bookingQuality?.confirmExtras === true,
     });
     // Auto-confirm (owner, 2026-11-10): with training wheels ON, a booking
     // that book_trial validated and wrote sends its confirmation at once —
@@ -1660,6 +1787,8 @@ async function routeResult(
           "high",
           history,
           true,
+          false,
+          result.recordId,
         );
       } finally {
         // Not delivered (send threw / window closed → a draft): give the claim
@@ -1907,9 +2036,14 @@ async function deliverOrDraft(
   bookingOrigin = false,
   /** send_reply.attach_schedule: the schedule image right after the text. */
   attachSchedule = false,
+  /** Booking's Leads record (features.trialQr: the QR it carries). */
+  qrRecordId?: string | null,
 ): Promise<boolean> {
   try {
-    await sendText(env, ctx.phone, message);
+    // THE booking confirmation rides on the lead's QR image (features.trialQr;
+    // flag off ⇒ exactly sendText(env, phone, message)).
+    if (bookingOrigin) await sendTextWithTrialQr(env, ctx.phone, message, { recordId: qrRecordId ?? null });
+    else await sendText(env, ctx.phone, message);
   } catch (err) {
     if (err instanceof WindowClosedError) {
       // Window closed: can't free-form. Surface as an approval so a human can
@@ -2263,9 +2397,10 @@ async function queueApproval(
     created_at: Math.floor(Date.now() / 1000),
     resolved_at: null,
     final_text: null,
-    contextText: reason
-      ? `${reason}${registrarHint(reason, draft)}\n\n${contextText}`
-      : contextText,
+    contextText:
+      // features.trialQr: say on the card that the confirmation goes with the QR.
+      (bookingOrigin && trialQrEnabled() ? "📷 Se enviará con su QR de check-in\n\n" : "") +
+      (reason ? `${reason}${registrarHint(reason, draft)}\n\n${contextText}` : contextText),
   });
   await setApprovalSlackTs(env.DB, id, slackTs);
   return id;

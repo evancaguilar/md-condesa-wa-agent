@@ -82,6 +82,8 @@ naturally ("¡Hola {{1}}!" ✅) and avoid mid-sentence vocatives if you reword.
 
 ---
 
+> **Trial-class QR (2026-11-24, `features.trialQr`, off):** no new templates were added. The QR rides only on free-form sends inside the 24 h window; closed-window confirmations (`trial_confirm`, `primera_clase*`, `cuestionario_invite*`) go out without it. The student kit's `student_qr` (§17) is unchanged and may carry the Lead QR in its IMAGE header.
+
 ## 1. trial_confirm — Utility
 
 Fallback when the free-form confirmation can't be sent (24h window closed).
@@ -912,6 +914,52 @@ Sample `{{1}}`: "Curso completo 9 am – 2 pm".
 
 ---
 
+## 21. trial_reconfirm — Utility (quick-reply buttons) — submitted by the worker 2026-12-21 (final wording in §22)
+
+The second ask (src/cron/second-ask.ts): ONE message per booked trial when the
+class reminder got no answer, and only when the 24 h window is closed (inside
+the window the bot sends the same question free-form, `copy.secondAskEs/En` in
+client.mjs). Morning classes get it at 19:30 the evening before; all others
+90 min after the same-day reminder. The cron reads Meta's catalog before every
+template send: until `trial_reconfirm_es` shows **APPROVED** the row closes
+quietly (ops line "plantilla trial_reconfirm sin aprobar") — nothing is sent
+and nothing retries. Switch: kv `reminder_second_ask` (ON since 2026-12-21).
+
+Copy is a proposal for Evan to edit before submitting. Category Utility: it is
+about a booking the person made, with no offer.
+
+**ES (`trial_reconfirm_es`)**
+> Hola {{1}} 👋 ¿Sigues en pie para tu clase de prueba de {{2}} en MD Condesa? Confírmanos para apartar tu lugar:
+
+Buttons (quick reply):
+- `Ahí estaré`
+- `Necesito reagendar`
+
+**EN (`trial_reconfirm_en`)** — optional; an English lead falls back to the Spanish one.
+> Hi {{1}} 👋 Are we still on for your trial class {{2}} at MD Condesa? Let us know so we hold your spot:
+
+Buttons (quick reply):
+- `I'll be there`
+- `I need to reschedule`
+
+Variables: {{1}} name · {{2}} when, written by code from the booking
+("hoy a las 7:00 pm" / "mañana jueves a las 7:00 am"; EN "today at 7:00 pm" /
+"tomorrow Thursday at 7:00 am"). Samples for Meta: {{1}} = Ana · {{2}} = hoy a las 7:00 pm.
+The button texts MUST match §3 exactly — pipeline/reminder-reply.ts reads them
+(«Ahí estaré» = confirmed, no brain turn; «Necesito reagendar» = a brain turn
+that offers new days). No address in the body on purpose: the reminder before
+it already carried it.
+
+> **Status of the reminder templates (checked 2026-12-15 against three weeks of
+> sends):** `trial_reminder_day_before_es` and `trial_reminder_same_day_es` send
+> normally. `trial_reminder_day_before_en` and `trial_reminder_same_day_en`
+> (§2, §3) never sent once — every attempt failed and the reminder was dropped.
+> Since 2026-12-15 an English lead gets the free-form English text (window
+> open) or the Spanish template (window closed). Submitting the two `_en`
+> templates in WhatsApp Manager removes the need for that fallback.
+
+---
+
 # Blast templates (bulk sends, docs/blasts.md) — Marketing
 
 The dashboard's **Envíos** tab sends ANY approved template on the live WABA
@@ -977,4 +1025,91 @@ a copy change needs a new template name + seed key + review.
 > [VIDEO] Hi {{1}}, your trial class at MD Condesa is today 🥋 Here's a video so you find us easily. We're at Av. México 49, 1st floor, across from Parque México, above Santas Conchas.
 
 Variables: {{1}} name. No buttons.
+
+---
+
+## 22. Show-rate pass (2026-12-21) — submitted by the worker
+
+`src/cron/template-seed-show-rate.ts` (one-shot). Bodies come from the free-form
+copy (client.mjs, nudge-copy.ts). The marketing ones carry the opt-out footer and
+button; three buttons at most, so the opt-out stays in sight. Until Meta approves
+one, its sender uses the older approved template (second ask: stays quiet).
+
+**`trial_reconfirm_es`** — UTILITY — buttons: «Ahí estaré» · «Necesito reagendar»
+> Hola {{1}} 👋 ¿Sigues en pie para tu clase de prueba de {{2}} en MD Condesa? Tu lugar está apartado; si prefieres otro día, te lo cambio.
+
+**`trial_reconfirm_en`** — UTILITY — buttons: «I'll be there» · «I need to reschedule»
+> Hi {{1}} 👋 Are we still on for your trial class {{2}} at MD Condesa? Your spot is held for you; if another day works better, I can move it.
+
+**`nudge_d2v2_adults_es`** — MARKETING — buttons: «Quiero agendar» · «Me queda lejos» · «No recibir mensajes»
+> ¡Hola {{1}}! 👋 ¿Sigues con ganas de probar una clase en MD Condesa? La primera es gratis, sin experiencia ni equipo, y estamos en Av. México 49, junto al Parque México.
+> Toca una opción y te ayudo con el horario 🥋
+
+**`nudge_d7v2_adults_es`** — MARKETING — buttons: «Quiero agendar» · «No recibir mensajes»
+> ¡Hola! Este es nuestro último mensaje, para no llenarte el chat 🙂 Tu primera clase gratis en MD Condesa sigue en pie: cuando te acomode, escríbenos «clase» y te decimos los horarios de esa semana.
+
+**`post_trial_d3v2_es`** — MARKETING — buttons: «No recibir mensajes»
+> ¡Hola {{1}}! Ya tuviste unos días para pensarlo 🙂 ¿Te animas a unirte a la academia? Aquí eliges tu plan y te inscribes en línea: https://mdcondesa.com/inscripcion/
+> 
+> Si tienes alguna duda, aquí estoy para ayudarte.
+
+**`nudge_d2v2_adults_en`** — MARKETING — buttons: «Book a class» · «It's too far» · «Stop messages»
+> Hi {{1}}! 👋 Still up for trying a class at MD Condesa? The first one is free, no experience or gear needed, and we're at Av. México 49, next to Parque México.
+> Tap an option and I'll help you with the times 🥋
+
+**`nudge_d7v2_adults_en`** — MARKETING — buttons: «Book a class» · «Stop messages»
+> Hi! This is our last message, so we don't crowd your chat 🙂 Your free first class at MD Condesa still stands: whenever it suits you, write «class» and we'll send you that week's times.
+
+**`post_trial_d3v2_en`** — MARKETING — buttons: «Stop messages»
+> Hi {{1}}! You've had a few days to think it over 🙂 Ready to join the academy? You can pick your plan and sign up online here: https://mdcondesa.com/inscripcion/?lang=en
+> 
+> If you have any questions, I'm here to help.
+
+**`nudge_d2v2_kids_es`** — MARKETING — buttons: «Quiero agendar» · «Me queda lejos» · «No recibir mensajes»
+> ¡Hola {{1}}! 👋 ¿Tu peque sigue con ganas de probar una clase en MD Condesa? La primera es gratis, sin experiencia ni equipo, y estamos en Av. México 49, junto al Parque México.
+> Toca una opción y te ayudo con el horario 🥋
+
+**`nudge_d7v2_kids_es`** — MARKETING — buttons: «Quiero agendar» · «No recibir mensajes»
+> ¡Hola! Este es nuestro último mensaje, para no llenarles el chat 🙂 La primera clase gratis de tu peque sigue en pie: cuando les acomode, escríbannos «clase» y les decimos los horarios de esa semana.
+
+**`post_trial_d3v2_kids_es`** — MARKETING — buttons: «No recibir mensajes»
+> ¡Hola {{1}}! Ya tuvieron unos días para pensarlo 🙂 ¿Se animan a inscribir a su peque en la academia? Aquí eligen su plan y se inscriben en línea: https://mdcondesa.com/inscripcion/
+> 
+> Si tienen alguna duda, aquí estoy para ayudarles.
+
+**`nudge_d2v2_kids_en`** — MARKETING — buttons: «Book a class» · «It's too far» · «Stop messages»
+> Hi {{1}}! 👋 Is your kid still up for trying a class at MD Condesa? The first one is free, no experience or gear needed, and we're at Av. México 49, next to Parque México.
+> Tap an option and I'll help you with the times 🥋
+
+**`nudge_d7v2_kids_en`** — MARKETING — buttons: «Book a class» · «Stop messages»
+> Hi! This is our last message, so we don't crowd your chat 🙂 Your kid's free first class still stands: whenever it suits you, write «class» and we'll send you that week's times.
+
+**`post_trial_d3v2_kids_en`** — MARKETING — buttons: «Stop messages»
+> Hi {{1}}! You've had a few days to think it over 🙂 Ready to enroll your little one at the academy? You can pick a plan and sign up online here: https://mdcondesa.com/inscripcion/?lang=en
+> 
+> If you have any questions, I'm here to help.
+
+**`nudge_d2v2_baby_es`** — MARKETING — buttons: «Quiero agendar» · «Me queda lejos» · «No recibir mensajes»
+> ¡Hola {{1}}! 👋 ¿Siguen con ganas de probar Baby Fight Club con tu bebé? La primera clase es gratis, y estamos en Av. México 49, junto al Parque México.
+> Toca una opción y te ayudo con el horario 🥋
+
+**`nudge_d7v2_baby_es`** — MARKETING — buttons: «Quiero agendar» · «No recibir mensajes»
+> ¡Hola! Este es nuestro último mensaje, para no llenarles el chat 🙂 La primera clase gratis de Baby Fight Club sigue en pie: cuando les acomode, escríbannos «clase» y les decimos los horarios de esa semana.
+
+**`post_trial_d3v2_baby_es`** — MARKETING — buttons: «No recibir mensajes»
+> ¡Hola {{1}}! Ya tuvieron unos días para pensarlo 🙂 ¿Se animan a inscribir a su bebé en Baby Fight Club? Aquí eligen su plan y se inscriben en línea: https://mdcondesa.com/inscripcion/
+> 
+> Si tienen alguna duda, aquí estoy para ayudarles.
+
+**`nudge_d2v2_baby_en`** — MARKETING — buttons: «Book a class» · «It's too far» · «Stop messages»
+> Hi {{1}}! 👋 Still up for trying Baby Fight Club with your baby? The first class is free, and we're at Av. México 49, next to Parque México.
+> Tap an option and I'll help you with the times 🥋
+
+**`nudge_d7v2_baby_en`** — MARKETING — buttons: «Book a class» · «Stop messages»
+> Hi! This is our last message, so we don't crowd your chat 🙂 Your free first Baby Fight Club class still stands: whenever it suits you, write «class» and we'll send you that week's times.
+
+**`post_trial_d3v2_baby_en`** — MARKETING — buttons: «Stop messages»
+> Hi {{1}}! You've had a few days to think it over 🙂 Ready to enroll your baby in Baby Fight Club? You can pick a plan and sign up online here: https://mdcondesa.com/inscripcion/?lang=en
+> 
+> If you have any questions, I'm here to help.
 

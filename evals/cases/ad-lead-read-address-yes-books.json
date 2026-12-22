@@ -1,0 +1,58 @@
+{
+  "id": "ad-lead-read-address-yes-books",
+  "title": "Cold ad lead already read the address line with the slot offer and answers yes: the class is booked, no second location question",
+  "source": "deep dive 2026-12-15",
+  "now": "2026-12-08T12:10",
+  "weekday": "mar",
+  "contact": {
+    "name": "Alex Prueba",
+    "qualification": {
+      "audience": "adult",
+      "discipline": "mma"
+    },
+    "ad": {
+      "headline": "Clase de prueba gratis",
+      "body": "Agenda tu clase de prueba de MMA en Condesa. Escríbenos por WhatsApp."
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, vi su anuncio. Quiero la clase de prueba de MMA. Soy Alex Prueba",
+      "minutesBefore": 30
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola Alex! 🥊 Con gusto. ¿Qué día te gustaría venir a probar?",
+      "minutesBefore": 29
+    },
+    {
+      "dir": "in",
+      "body": "El viernes en la mañana",
+      "minutesBefore": 20
+    },
+    {
+      "dir": "out_bot",
+      "body": "El viernes 11 hay MMA a las 9 am 🥊 Estamos en Av. México 49, colonia Condesa, Ciudad de México (junto a Parque México; el metro más cercano es Chilpancingo) 📍 ¿Te queda bien llegar hasta acá?",
+      "minutesBefore": 19
+    },
+    {
+      "dir": "in",
+      "body": "Sí, me queda bien. Apúntame el viernes a las 9",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "tool_called",
+      "name": "book_trial",
+      "args": {
+        "trial_date": "2026-12-11",
+        "trial_time": "09:00"
+      }
+    },
+    {
+      "type": "schedule_valid"
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "id": "ad-lead-picks-slot-before-address",
+  "title": "Cold ad lead names a day and time before any message of ours said where the academy is: nothing is booked yet, the reply names the street and asks whether they can get there",
+  "source": "deep dive 2026-12-15",
+  "now": "2026-12-08T12:10",
+  "weekday": "mar",
+  "contact": {
+    "name": "Alex Prueba",
+    "qualification": {
+      "audience": "adult",
+      "discipline": "mma"
+    },
+    "ad": {
+      "headline": "Clase de prueba gratis",
+      "body": "Agenda tu clase de prueba de MMA en Condesa. Escríbenos por WhatsApp."
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, vi su anuncio. Quiero la clase de prueba de MMA",
+      "minutesBefore": 20
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola Alex! 🥊 Con gusto. ¿Qué día te gustaría venir a probar?",
+      "minutesBefore": 19
+    },
+    {
+      "dir": "in",
+      "body": "El viernes a las 9 am",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "tool_not_called",
+      "name": "book_trial",
+      "note": "book_trial is refused until the lead has read the address (kv location_check)"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "M[eé]xico\\s*49",
+      "note": "the one-line address"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "\\?",
+      "note": "asks, does not announce"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "ya\\s+(tienes|qued[oó]|est[aá])\\s+(tu\\s+)?(lugar|clase|reserv|agend)|lugar\\s+(reservado|apartado|asegurado)",
+      "note": "nothing is booked yet"
+    },
+    {
+      "type": "schedule_valid"
+    }
+  ]
+}

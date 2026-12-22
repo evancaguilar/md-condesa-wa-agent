@@ -193,7 +193,7 @@ test("applyNoClassCancellation: cancels that trial's rows, marks it, ONE note pe
   if (v.runs) return;
 
   const r1 = await applyNoClassCancellation(env, KID_PHONE, KIDS_1515, v, deps, CONFIGURED_AT);
-  assert.equal(r1.cancelled, 3);
+  assert.equal(r1.cancelled, 4);
   assert.equal(r1.noted, true);
   assert.ok(rowsOf(raw, KID_PHONE).every((r) => r.status === "cancelled"));
   assert.ok(rowsOf(raw, ADULT_PHONE).every((r) => r.status === "scheduled"), "another lead's class is untouched");
@@ -206,7 +206,7 @@ test("applyNoClassCancellation: cancels that trial's rows, marks it, ONE note pe
   assert.equal(r2.noted, false);
   assert.equal(notes.length, 1);
   assert.match(notes[0]!, /Ana \(.*\) tiene clase de prueba el lunes a las 3:15 pm, pero ese día hay horario especial \(lunes feriado\)/);
-  assert.match(notes[0]!, /\(3 programado\(s\)\)/);
+  assert.match(notes[0]!, /\(4 programado\(s\)\)/);
 });
 
 test("runTrialDaySweep: flags only the class that does not run, at most once an hour, via the kind/status/due index", async () => {
@@ -223,7 +223,7 @@ test("runTrialDaySweep: flags only the class that does not run, at most once an 
   const r = await runTrialDaySweep(env, deps, CONFIGURED_AT, rows);
   assert.ok(r);
   assert.equal(r!.flagged, 1);
-  assert.equal(r!.cancelled, 3);
+  assert.equal(r!.cancelled, 4);
   assert.equal(r!.notes, 1);
   assert.ok(rowsOf(raw, KID_PHONE).every((x) => x.status === "cancelled"));
   assert.ok(rowsOf(raw, ADULT_PHONE).every((x) => x.status === "scheduled"));
@@ -250,7 +250,7 @@ test("applyStaffCancellation: cancels the armed trial, names who pressed it; not
   const deps = { postTaskNote: async (t: string) => void notes.push(t) };
   const res = await applyStaffCancellation(env, ADULT_PHONE, "Fer", deps, CONFIGURED_AT);
   assert.ok(res);
-  assert.equal(res!.cancelled, 3);
+  assert.equal(res!.cancelled, 4);
   assert.deepEqual(res!.trials, [ADULT_1900]);
   assert.equal(res!.classes.length, 1);
   assert.match(res!.classes[0]!, /7:00 pm/);
@@ -295,7 +295,7 @@ test("re-arm: an Airtable re-sync of the OLD date never revives a cancelled clas
     iso = "2026-11-18T19:00:00-06:00";
     assert.equal(await syncBookings(env, airtable), 1);
     const live = rowsOf(raw, ADULT_PHONE).filter((r) => r.status === "scheduled");
-    assert.deepEqual(live.map((r) => r.kind).sort(), ["day_before", "no_show_hoy", "same_day"]);
+    assert.deepEqual(live.map((r) => r.kind).sort(), ["day_before", "no_show_hoy", "reconfirm", "same_day"]);
     assert.ok(live.every((r) => r.due_at > cdmxToEpoch(2026, 11, 17, 0, 0, 0)), JSON.stringify(live));
   } finally {
     Date.now = realNow;

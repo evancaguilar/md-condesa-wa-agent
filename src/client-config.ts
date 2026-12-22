@@ -134,6 +134,20 @@ export interface ClientCopy {
   studentResponsivaEs?: string;
   studentResponsivaEn?: string;
   /**
+   * Trial-class QR (features.trialQr, services/trial-qr.ts). Line appended to
+   * the booking-confirmation caption; the attendance-confirm caption ({name} =
+   * first name or dropped); the student-kit caption when the kit re-sends the
+   * trial QR. Optional: a missing line ⇒ the caption is the text alone; a
+   * missing reconfirm ⇒ no QR on the confirm reply; a missing studentQrSame ⇒
+   * the kit keeps its own QR.
+   */
+  trialQrLineEs?: string;
+  trialQrLineEn?: string;
+  trialQrReconfirmEs?: string;
+  trialQrReconfirmEn?: string;
+  studentQrSameEs?: string;
+  studentQrSameEn?: string;
+  /**
    * "¿Cómo nos encontraste?" (src/services/origin-question.ts): asked once, a
    * few minutes after the booking confirmation, to leads with no ad / Google
    * click / campaign. Numbered options in ORIGIN_OPTIONS order (Anuncio, Post
@@ -172,6 +186,37 @@ export interface ClientCopy {
   primeraClaseKidsEn?: string;
   primeraClaseBfcEs?: string;
   primeraClaseBfcEn?: string;
+  /**
+   * Booking-quality release (2026-12-15). Facts copied from the site repo
+   * (address block, the first-class pages, site.js mapsUrl); nothing here is
+   * invented. `arrivalDoor*` is the owner's entrance hint (which door, what the
+   * lead sees from the street): EMPTY until he writes it.
+   *  - arrivalWhere/How/Door + arrivalMapUrl build the "📍 Cómo llegar" line of
+   *    the booking confirmation (cuestionario-core.ts arrivalLine) and fill
+   *    {donde} / {como} / {mapa} in arrivalHelp* (pipeline/arrival-help.ts);
+   *  - arrivalHelp*: THE fixed answer to an arrival / access question on the
+   *    day of the trial (sent without approval; kv `arrival_help`);
+   *  - confirmCuestionario*: the questionnaire as the step that holds the spot,
+   *    added to every confirmation that carries the signed link;
+   *  - locationLine* / locationAsk*: the one-line address + zone and the "can
+   *    you get here?" question a cold ad lead reads before a booking
+   *    (services/location-check.ts).
+   */
+  arrivalWhereEs?: string;
+  arrivalWhereEn?: string;
+  arrivalHowEs?: string;
+  arrivalHowEn?: string;
+  arrivalDoorEs?: string;
+  arrivalDoorEn?: string;
+  arrivalMapUrl?: string;
+  arrivalHelpEs?: string;
+  arrivalHelpEn?: string;
+  confirmCuestionarioEs?: string;
+  confirmCuestionarioEn?: string;
+  locationLineEs?: string;
+  locationLineEn?: string;
+  locationAskEs?: string;
+  locationAskEn?: string;
   confirmClosingEs?: string;
   confirmClosingEn?: string;
   /**
@@ -185,6 +230,23 @@ export interface ClientCopy {
   /** Kids/bfc twin of reminderMotivo (to the parent): also {kid}. */
   reminderMotivoKidsEs?: string;
   reminderMotivoKidsEn?: string;
+  /**
+   * Fixed acknowledgement when a lead confirms a class reminder in WORDS
+   * ("sí", "confirmo" — pipeline/reminder-reply.ts; the «Ahí estaré» button
+   * keeps reminderAckEs/En). Placeholders: {name} (first name or dropped) and
+   * {cuando} ("hoy a las 8:00 pm" / "mañana lunes a las 8:00 pm", written by
+   * code from the booking at send time). Absent ⇒ silence.
+   */
+  reminderConfirmAckEs?: string;
+  reminderConfirmAckEn?: string;
+  /**
+   * The second ask (cron/second-ask.ts): ONE free-form message when a class
+   * reminder got no answer, window open. Placeholders: {name}, {cuando}.
+   * Absent ⇒ the second ask never sends free-form. Closed window ⇒ the
+   * `trial_reconfirm` template (docs/templates.md §21), only once Meta approved it.
+   */
+  secondAskEs?: string;
+  secondAskEn?: string;
 }
 
 export interface ClientFeatures {
@@ -220,6 +282,11 @@ export interface ClientFeatures {
    *  brain as a continuation of the open thread (src/cron/ai-followup.ts);
    *  any guard trip / brain failure sends the fixed copy. Absent = off. */
   aiFollowups?: boolean;
+  /** Trial-class QR check-in (docs/trial-checkin-qr-plan.md §4/§6): the
+   *  booking confirmation goes out as the lead's `?Lead=` QR image with the
+   *  text as caption, the QR rides again on the attendance-confirm reply, and
+   *  the student kit re-sends that same QR (services/trial-qr.ts). Absent = off. */
+  trialQr?: boolean;
 }
 
 /**
@@ -307,6 +374,12 @@ export interface AirtableLeadsMap {
   booked?: string;
   attended?: string;
   closed?: string;
+  /** Checkbox ticked when the lead confirms the booked class (button or words,
+   *  services/trial-confirm.ts). Absent ⇒ never written. */
+  confirmed?: string;
+  /** Checkbox ticked as well when that confirmation came on a day before the
+   *  class. Absent ⇒ never written. */
+  confirmedNightBefore?: string;
   /** Sales-conversation recordings (src/cron/sales-audio.ts). Absent = feature off. */
   salesAudio?: {
     /** Attachment column staff upload the recording to. */
@@ -531,6 +604,8 @@ export interface ClientConfig {
     schedule?: string;
     /** New-member guide page (enrolment welcome). Falls back to `schedule`. */
     welcome?: string;
+    /** Online sign-up page for someone who already came (post-trial {enrol} + the attended line). */
+    enrol?: string;
     /** Members' WhatsApp group invite (enrolment welcome, {group}). */
     group?: string;
   };

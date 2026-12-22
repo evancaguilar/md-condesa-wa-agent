@@ -36,6 +36,8 @@ import { bandFromQualification } from "./age-band.js";
 import { cdmxDateStr } from "../cron/time.js";
 import { postNote as slackOpsNote } from "./slack.js";
 import { armOriginQuestion } from "./origin-question.js";
+import { CONFIRM_EXTRAS_SWITCH } from "./booking-quality.js";
+import { sendTextWithTrialQr, type TrialQrDeps } from "./trial-qr.js";
 import { TOKEN_TTL_SEC, signToken, tokenId, verifyToken, type CuestionarioVersion } from "./cuestionario-token.js";
 import {
   F_SENT,
@@ -176,6 +178,25 @@ export interface CuestionarioDeps {
   sendText?: (env: Env, phone: string, body: string, opts?: SendTextOpts) => Promise<string>;
   sendTemplate?: (env: Env, phone: string, name: string, lang: string, components?: unknown[]) => Promise<string>;
   patch?: (env: Env, recordId: string, fields: Record<string, unknown>) => Promise<unknown>;
+  /** Trial-QR seams (services/trial-qr.ts); `sendText` above stays the plain path. */
+  trialQr?: Omit<TrialQrDeps, "sendText">;
+}
+
+/** The plain free-form send, or (features.trialQr) the same text as the caption
+ *  of the lead's QR image. Flag off ⇒ exactly `(deps.sendText ?? sendText)(…)`. */
+function confirmationSend(
+  env: Env,
+  deps: Pick<CuestionarioDeps, "sendText" | "trialQr">,
+  phone: string,
+  text: string,
+  recordId: string,
+  sendOpts: SendTextOpts,
+): Promise<string> {
+  return sendTextWithTrialQr(env, phone, text, {
+    recordId,
+    sendOpts,
+    deps: { ...(deps.trialQr ?? {}), ...(deps.sendText ? { sendText: deps.sendText } : {}) },
+  });
 }
 
 export interface SendCuestionarioInput {
@@ -185,6 +206,11 @@ export interface SendCuestionarioInput {
   /** Exact contact id to send to (the bot hook knows the webhook wa_id).
    *  Absent ⇒ the record's phone, normalized. */
   phone?: string;
+  /** This invite IS the booking confirmation the lead gets (the Airtable sync
+   *  of a re-armed record, syncCuestionario) ⇒ it may carry the trial QR
+   *  (features.trialQr). Absent for the post-confirmation fallback invite and
+   *  the admin / Airtable-automation sends, which are not a confirmation. */
+  withTrialQr?: boolean;
 }
 
 export type SendCuestionarioResult =
@@ -372,7 +398,9 @@ export async function sendCuestionario(
 
   let via: "text" | "template" = "text";
   try {
-    await (deps.sendText ?? sendText)(env, phone, text, { metaExtra: { cuestionario: version } });
+    const sendOpts: SendTextOpts = { metaExtra: { cuestionario: version } };
+    if (input.withTrialQr) await confirmationSend(env, deps, phone, text, rec.id, sendOpts);
+    else await (deps.sendText ?? sendText)(env, phone, text, sendOpts);
   } catch (err) {
     if (!(err instanceof WindowClosedError)) {
       await release();
@@ -486,7 +514,11 @@ export async function syncCuestionario(
     if (cellFilled(rec.cuestionarioEnviado)) return null;
     if (await kvGet(env.DB, sentKey(rec.id))) return null;
     if (!(await kvSetIfAbsent(env.DB, syncTryKey(rec.id), String(nowSec)))) return null;
-    const r = await sendCuestionario(env, { postNote, now: () => nowSec }, { recordId: rec.id, phone });
+    const r = await sendCuestionario(
+      env,
+      { postNote, now: () => nowSec },
+      { recordId: rec.id, phone, withTrialQr: true },
+    );
     if (!r.ok && r.reason !== "already_sent") console.warn(`[cuestionario] sync ${rec.id}: ${r.reason}`);
     return r;
   } catch (err) {
@@ -516,22 +548,43 @@ export async function personalizeBookingConfirmation(
   env: Env,
   phone: string,
   text: string,
-  opts: { recordId?: string | null; lang?: Language | null; deps?: Pick<CuestionarioDeps, "getRecord" | "getContact">; now?: number } = {},
+  opts: {
+    recordId?: string | null;
+    lang?: Language | null;
+    deps?: Pick<CuestionarioDeps, "getRecord" | "getContact">;
+    now?: number;
+    /** Versions booked this turn (cuestionario-core.ts bookingVersions): each
+     *  gets its own signed link, so a sibling's page is never the baby's. [] /
+     *  absent ⇒ the record's version, as before. */
+    versions?: readonly CuestionarioVersion[];
+    /** kv `confirm_extras` as the caller read it: the questionnaire step + how to get in. */
+    extras?: boolean;
+  } = {},
 ): Promise<string> {
   const lang: Language = opts.lang === "en" ? "en" : "es";
   let link: string | null = null;
+  const links: Partial<Record<CuestionarioVersion, string>> = {};
   if (cuestionarioEnabled(env)) {
     try {
       const recordId = bareRecordId(opts.recordId) ?? (await recordIdForPhone(env, phone));
       if (recordId) {
-        const prep = await prepareFirstClassLink(
-          env,
-          opts.deps ?? {},
-          { recordId, phone },
-          opts.now ?? Math.floor(Date.now() / 1000),
-        );
-        if (prep.ok) link = prep.link;
-        else console.warn(`[cuestionario] confirmation for ${phone}: generic link (${prep.reason})`);
+        const now = opts.now ?? Math.floor(Date.now() / 1000);
+        const wanted: Array<CuestionarioVersion | undefined> = opts.versions?.length ? [...opts.versions] : [undefined];
+        for (const version of wanted) {
+          const prep = await prepareFirstClassLink(
+            env,
+            opts.deps ?? {},
+            { recordId, phone, ...(version ? { version } : {}) },
+            now,
+          );
+          if (prep.ok) {
+            link = link ?? prep.link;
+            links[prep.version] = prep.link;
+          } else {
+            console.warn(`[cuestionario] confirmation for ${phone}: generic link (${prep.reason})`);
+            break; // not configured / no record: the next version fails the same way
+          }
+        }
       } else {
         console.warn(`[cuestionario] confirmation for ${phone}: no Leads record, generic link`);
       }
@@ -540,9 +593,21 @@ export async function personalizeBookingConfirmation(
     }
   }
   try {
-    return personalizeConfirmation(text, link, lang);
+    return personalizeConfirmation(text, link, lang, undefined, {
+      ...(Object.keys(links).length > 1 ? { links } : {}),
+      ...(opts.extras ? { extras: true } : {}),
+    });
   } catch {
     return text;
+  }
+}
+
+/** kv `confirm_extras` (services/booking-quality.ts): missing / unreadable = ON. */
+async function confirmExtrasOn(env: Env): Promise<boolean> {
+  try {
+    return ((await kvGet(env.DB, CONFIRM_EXTRAS_SWITCH)) ?? "").trim() !== "0";
+  } catch {
+    return true;
   }
 }
 
@@ -562,7 +627,7 @@ export type FirstClassConfirmResult =
  */
 export async function sendFirstClassConfirmation(
   env: Env,
-  deps: Pick<CuestionarioDeps, "getRecord" | "getContact" | "sendText" | "sendTemplate" | "now">,
+  deps: Pick<CuestionarioDeps, "getRecord" | "getContact" | "sendText" | "sendTemplate" | "now" | "trialQr">,
   input: { recordId: string; phone: string },
 ): Promise<FirstClassConfirmResult> {
   if (!cuestionarioEnabled(env)) return { ok: false, reason: "disabled" };
@@ -572,10 +637,14 @@ export async function sendFirstClassConfirmation(
   const prep = await prepareFirstClassLink(env, deps, { recordId, phone: input.phone }, now);
   if (!prep.ok) return { ok: false, reason: prep.reason, ...(prep.detail ? { detail: prep.detail } : {}) };
   const { lang, version, trialEpoch, token, link, name, kid } = prep;
-  const text = confirmationText({ version, lang, name, kid, trialEpoch, link });
-  if (!text) return { ok: false, reason: "no_copy" };
+  const base = confirmationText({ version, lang, name, kid, trialEpoch, link });
+  if (!base) return { ok: false, reason: "no_copy" };
+  // Free-form only: the questionnaire step + how to get in (kv `confirm_extras`).
+  // The closed-window template below is Meta-reviewed copy and stays as it is.
+  const text = (await confirmExtrasOn(env)) ? personalizeConfirmation(base, link, lang, undefined, { extras: true }) : base;
   try {
-    await (deps.sendText ?? sendText)(env, input.phone, text, { metaExtra: { cuestionario: version } });
+    // features.trialQr: the same text as the caption of the lead's QR image.
+    await confirmationSend(env, deps, input.phone, text, recordId, { metaExtra: { cuestionario: version } });
     return { ok: true, via: "text", text, version, recordId };
   } catch (err) {
     if (!(err instanceof WindowClosedError)) throw err;
