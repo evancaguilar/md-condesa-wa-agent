@@ -342,7 +342,8 @@ export default {
   // quietly. d7 is the goodbye and must stay last. silentFreshFull: true gives
   // silent leads younger than silentFreshDays the full chain again (Evan's call).
   nudgePolicy: {
-    engaged: ["d2", "d4", "d7"],
+    // d4 off (Evan, 2026-12-21): 257 sent Dec 1-21, 2 bookings, 2 opt-outs.
+    engaged: ["d2", "d7"],
     silent: ["d2", "d7"],
     silentFreshFull: false,
     silentFreshDays: 7,

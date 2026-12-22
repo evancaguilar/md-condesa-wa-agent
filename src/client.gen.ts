@@ -522,7 +522,6 @@ export const CLIENT: ClientConfig = {
   "nudgePolicy": {
     "engaged": [
       "d2",
-      "d4",
       "d7"
     ],
     "silent": [

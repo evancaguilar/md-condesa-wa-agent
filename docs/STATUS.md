@@ -3,6 +3,12 @@
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-21** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
 
+### 2026-12-21: day-4 nudge off
+
+- `nudgePolicy.engaged` is now d2 + d7, same as silent (Evan). Dec 1–21: 257 day-4 sends, 2 bookings, 2 opt-outs.
+- `processExtendedNudge` now checks the chain for a uniform policy too, so day-4 rows armed before this change close quietly instead of sending. In the ops note they count as "silent".
+- To bring it back: add "d4" to `engaged` in client.mjs.
+
 ### 2026-12-21 (night): Curso de Invierno — the bot offers a free hour again — branch `feat/course-trial-steps`
 
 Why: Evan relaunched the poster ad for Dec 28–30 and Jan 4–6 and wants the bot to offer a one-hour trial: the course on Wed Dec 23 (9–10 am), else a regular afternoon kids class (Tue 22 / Wed 23), else Saturday Dec 26, else the course on Mon Dec 28 (9–10 am).
