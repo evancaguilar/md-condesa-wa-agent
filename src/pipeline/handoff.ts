@@ -177,6 +177,19 @@ export function promisesHumanContact(text: string | null | undefined): boolean {
   });
 }
 
+/**
+ * Pure. The sentence of OUR message that makes the promise (what the card
+ * quotes: a long reply keeps its promise at the end, past any clip). The whole
+ * message when no single sentence matches.
+ */
+export function promiseSentence(text: string | null | undefined): string {
+  const hit = clauses(text ?? "").find((c) => {
+    const n = normalizeText(c);
+    return n !== "" && PROMISE_PATTERNS.some((re) => re.test(n));
+  });
+  return (hit ?? text ?? "").replace(/\s+/g, " ").trim();
+}
+
 /** Sentence-level clauses that are not questions. */
 function clauses(body: string): string[] {
   return body
@@ -378,20 +391,93 @@ export function handoffNote(phone: string, source: HandoffSource, cancelled: num
   );
 }
 
+// ---- the #wa-leads promise task (2026-12-21) --------------------------------
+//
+// Why: Yazmin (2026-12-21) was told twice "la persona del equipo que te va a
+// escribir…" and nobody wrote. The old task went out when the DRAFT was made
+// («El bot le va a decir… (borrador en Aprobar)»): it read as a note about a
+// draft, it also went out for drafts that were later discarded or replaced
+// (so people learned to skip it), and the auto-send of the real promise 15 min
+// later only posted «Enviada automáticamente». Now the task goes out when a
+// promise actually reaches the lead (deliverOrDraft, or runPostSendEffects
+// for approve / edit / auto-send), names the lead, carries «🙋 Yo le escribo»,
+// and a second promise within PROMISE_TASK_REUSE_SEC edits the same card. The
+// chat itself stays in «Esperando respuesta» (🤝 PROMESA, reminded every 2 h)
+// until a person writes to the lead (services/unanswered.ts owedPromise).
+
+/** Slack action verb of «🙋 Yo le escribo» on the promise task. */
+export const PROMISE_CLAIM_VERB = "promise_claim";
+
+/** kv key of the open promise task (Slack ts + when + who claimed it). */
+export function promiseTaskKey(phone: string): string {
+  return `promise_task:${phone}`;
+}
+
+/** kv key: «Ya lo atendí» on any «Esperando respuesta» row — every promise before it is settled. */
+export function promiseDoneKey(phone: string): string {
+  return `promise_done:${phone}`;
+}
+
+/** A new promise within this long edits the open card instead of a new <!here>. */
+export const PROMISE_TASK_REUSE_SEC = 24 * 3600;
+
+export interface PromiseTaskState {
+  /** Slack message ts of the card. */
+  ts: string;
+  /** When the card was (last) posted or updated for a promise. Epoch s. */
+  at: number;
+  /** Who tapped «🙋 Yo le escribo», if anyone. */
+  claimedBy?: string;
+  claimedAt?: number;
+}
+
+export function parsePromiseTask(raw: string | null | undefined): PromiseTaskState | null {
+  if (!raw) return null;
+  try {
+    const p = JSON.parse(raw) as Partial<PromiseTaskState>;
+    if (typeof p.ts !== "string" || !p.ts || !Number.isFinite(Number(p.at))) return null;
+    const out: PromiseTaskState = { ts: p.ts, at: Number(p.at) };
+    if (typeof p.claimedBy === "string" && p.claimedBy) out.claimedBy = p.claimedBy;
+    if (Number.isFinite(Number(p.claimedAt)) && p.claimedAt) out.claimedAt = Number(p.claimedAt);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** Pure. Edit the open card (no new @here) or post a fresh one. */
+export function promiseTaskPlan(open: PromiseTaskState | null, now: number): "update" | "post" {
+  return open && now - open.at >= 0 && now - open.at < PROMISE_TASK_REUSE_SEC ? "update" : "post";
+}
+
+/** Pure. "Yazmin · 5215565189175" or just the number. */
+export function promiseWho(name: string | null | undefined, phone: string): string {
+  const n = (name ?? "").replace(/\s+/g, " ").trim();
+  return n ? `${n} · ${phone}` : phone;
+}
+
 /**
- * Pure. The #wa-leads task for a promise nobody was told about: the reply said
- * a person will contact the lead, but the turn carried no task-kind escalation
- * (the model left `escalation_reason` empty — 2026-11-30).
+ * Pure. The card's text. `again` = a second promise edits the card: no
+ * <!here> (the first one already pinged). `claimedBy` = someone already took it.
  */
-export function promiseTaskText(phone: string, promise: string, leadSaid: string, drafted = false): string {
-  const said = clip(leadSaid);
-  const head = drafted
-    ? `El bot le va a decir a ${phone} (borrador en Aprobar) que alguien del equipo lo contacta`
-    : `El bot le dijo a ${phone} que alguien del equipo lo contacta`;
+export function promiseTaskText(a: {
+  who: string;
+  promise: string;
+  leadSaid: string;
+  chatUrl: string | null;
+  again?: boolean;
+  claimedBy?: string;
+}): string {
+  const said = clip(a.leadSaid);
+  const head = a.claimedBy
+    ? `🙋 *${a.claimedBy} le escribe a ${a.who}*`
+    : `${a.again ? "" : "<!here> "}🤝 *Hay que escribirle a ${a.who}*`;
   return (
-    `<!here> 🤝 ${head}: «${clip(promise)}»` +
-    `${said ? `\nLo último que escribió el lead: «${said}»` : ""}` +
-    `\nContáctalo — los recordatorios automáticos de «no has agendado» quedaron en pausa.`
+    `${head} — el bot ${a.again ? "le volvió a decir" : "le dijo"} que alguien del equipo le escribe:\n` +
+    `> ${clip(promiseSentence(a.promise))}` +
+    `${said ? `\nLo último que escribió: «${said}»` : ""}` +
+    `${a.chatUrl ? `\n<${a.chatUrl}|💬 Abrir chat>` : ""}` +
+    ` · Sigue en Aprobar → «Esperando respuesta» (🤝 PROMESA, recordatorio cada 2 h) hasta que alguien le escriba por WhatsApp o marque «Ya lo atendí».`
   );
 }
 

@@ -1,5 +1,5 @@
 <!-- KB compilado por tools/compile-kb.mjs — NO editar a mano.
-     version: 2026-12-19+58f7e2821dfe
+     version: 2026-12-21+58f7e2821dfe
      approx_tokens: 12262 (chars 42914 / 3.5)
      fuentes: schedule-data.js, site.js, content/pages/*, en-hub.js, founder.js, intake.md -->
 

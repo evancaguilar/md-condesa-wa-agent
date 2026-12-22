@@ -86,6 +86,15 @@ import { cdmxDateStr } from "../cron/time.js";
 import { claimApproval, getCampaign } from "../db/queries-admin.js";
 import { lateSendIssue, staleDateLabel } from "./stale-dates.js";
 import { declinedKey, parseDeclineMarker } from "../pipeline/decline.js";
+import {
+  PROMISE_CLAIM_VERB,
+  parsePromiseTask,
+  promiseTaskKey,
+  promiseTaskPlan,
+  promiseTaskText,
+  promiseWho,
+  type PromiseTaskState,
+} from "../pipeline/handoff.js";
 import type { Proposal } from "./kb-editor.js";
 import { CLIENT } from "../client.gen.js";
 import { holdingClaimMinAge, holdingLineFor } from "./holding-line.js";
@@ -596,6 +605,75 @@ export async function updatePostTrialCard(
   const ts = await kvGet(env.DB, postTrialCardKey(phone));
   if (!ts) return; // card unknown (old kv, or the post failed) — nothing to edit
   await updateMessage(env, ts, [section(text)], text);
+}
+
+/**
+ * 🤝 promise task (pipeline/handoff.ts, 2026-12-21): a bot reply that tells
+ * the lead a person will write ACTUALLY reached them. ONE card per phone: a
+ * second promise within PROMISE_TASK_REUSE_SEC edits it (no new <!here>);
+ * after that a fresh card. «🙋 Yo le escribo» records who owns it. Never
+ * throws; a student or an opted-out contact gets no card.
+ */
+export async function postPromiseTask(
+  env: Env,
+  phone: string,
+  promise: string,
+  leadSaid: string,
+  nowSec: number = Math.floor(Date.now() / 1000),
+): Promise<void> {
+  try {
+    const contact = await getContact(env.DB, phone);
+    if (contact?.status === "student" || contact?.status === "opted_out") return;
+    const key = promiseTaskKey(phone);
+    const open = parsePromiseTask(await kvGet(env.DB, key));
+    const base = {
+      who: promiseWho(contact?.name, phone),
+      promise,
+      leadSaid,
+      chatUrl: dashboardChatUrl(env, phone),
+    };
+    const claimBtn = {
+      type: "actions",
+      block_id: `promise_${phone}`,
+      elements: [button("🙋 Yo le escribo", `${PROMISE_CLAIM_VERB}|${phone}`, "primary")],
+    };
+    if (open && promiseTaskPlan(open, nowSec) === "update") {
+      const text = promiseTaskText({ ...base, again: true, ...(open.claimedBy ? { claimedBy: open.claimedBy } : {}) });
+      try {
+        await updateMessage(env, open.ts, open.claimedBy ? [section(text)] : [section(text), claimBtn], text);
+        await kvSet(env.DB, key, JSON.stringify({ ...open, at: nowSec } satisfies PromiseTaskState));
+        return;
+      } catch (err) {
+        console.error("[slack] promise task update failed; reposting", phone, err);
+      }
+    }
+    const text = promiseTaskText(base);
+    const ts = await postMessage(env, [section(text), claimBtn], text, undefined, "task");
+    await kvSet(env.DB, key, JSON.stringify({ ts, at: nowSec } satisfies PromiseTaskState));
+  } catch (err) {
+    console.error("[slack] promise task failed", phone, err);
+  }
+}
+
+/** «🙋 Yo le escribo» on the promise card: remember who, drop the button. Never throws. */
+export async function claimPromiseTask(env: Env, phone: string, by: string | null): Promise<void> {
+  try {
+    const key = promiseTaskKey(phone);
+    const open = parsePromiseTask(await kvGet(env.DB, key));
+    if (!open) return;
+    const now = Math.floor(Date.now() / 1000);
+    const user = by && by.trim() ? by.trim() : "alguien del equipo";
+    if (open.claimedBy) return; // first click wins; the card already says who
+    await kvSet(env.DB, key, JSON.stringify({ ...open, claimedBy: user, claimedAt: now } satisfies PromiseTaskState));
+    const contact = await getContact(env.DB, phone);
+    const text =
+      `🙋 *${user} le escribe a ${promiseWho(contact?.name, phone)}*` +
+      `${dashboardChatUrl(env, phone) ? ` — <${dashboardChatUrl(env, phone)}|💬 Abrir chat>` : ""}` +
+      ` · Sigue en «Esperando respuesta» hasta que le escriba por WhatsApp o marque «Ya lo atendí».`;
+    await updateMessage(env, open.ts, [section(text)], text);
+  } catch (err) {
+    console.error("[slack] promise claim failed", phone, err);
+  }
 }
 
 /** "¿Llegó {name}?" attendance card (posted by workstream D's cron). */
@@ -1384,6 +1462,7 @@ export function makeSlackPort(env: Env): SlackPort {
     postTaskNote: (text) => postTaskNote(env, text),
     postAlert: (text, opts) => postAlert(env, text, opts),
     postEscalationTask: (phone, approvalId, text) => postEscalationTask(env, phone, approvalId, text),
+    postPromiseTask: (phone, promise, leadSaid) => postPromiseTask(env, phone, promise, leadSaid),
     postBookingFyi: (booking) => postBookingFyi(env, booking),
     postAutoSentFyi: (fyi) => postAutoSentFyi(env, fyi),
     markSuperseded: (a, newId) => markSupersededCard(env, a, newId),

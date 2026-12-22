@@ -14,13 +14,14 @@ import {
   buildPatchFields,
   extractUnknownFieldName,
   findLeadByPhone,
+  isEmpty,
   leadsMap,
   updateRecord,
   upsertLead,
 } from "./airtable.js";
 import { parseRule, ruleMatches } from "./airtable-rules.js";
 import { ctwaClidFromAdRef } from "./meta-capi.js";
-import { googleClickKey, parseStoredGoogleClick } from "./google-click.js";
+import { googleClickKey, parseStoredGoogleClick, webSourceKey } from "./google-click.js";
 import { classifyProgram, legacyProgram, parseQualification } from "../cron/nudge-copy.js";
 import { postNote } from "./slack.js";
 import { cdmxDateStr } from "../cron/time.js";
@@ -106,9 +107,43 @@ export async function syncLead(
       await setContactAirtableLeadId(env.DB, phone, res.id);
     }
 
+    await fillWebSource(env, phone, res.id, res.fields);
+
     await applyRules(env, phone, contact, campaignName, res.id, res.fields);
   } catch (err) {
     await noteSyncFailure(env, phone, event, err);
+  }
+}
+
+/**
+ * Leads «Fuente web» from kv `wsrc:<phone>`, only when the column is empty (the
+ * site's sign-up and booking forms write it too). Its own PATCH, so a refusal
+ * from Airtable never costs the lead's other columns. Never throws.
+ */
+async function fillWebSource(
+  env: Env,
+  phone: string,
+  recordId: string,
+  fields: Record<string, unknown>,
+): Promise<void> {
+  try {
+    const col = leadsMap().webSource;
+    if (!col || !isEmpty(fields[col])) return;
+    const src = await kvGet(env.DB, webSourceKey(phone));
+    if (src) await updateRecord(env, env.AIRTABLE_TRIALS_TABLE, recordId, { [col]: src });
+  } catch (err) {
+    console.warn("[lead-sync] web source not written", phone, err);
+  }
+}
+
+/** Same, for a lead that already has a row and whose message triggers no syncLead. */
+export async function syncWebSource(env: Env, phone: string): Promise<void> {
+  if (!CLIENT.features.airtableSync) return;
+  try {
+    const current = await findLeadByPhone(env, phone);
+    if (current) await fillWebSource(env, phone, current.id, current.fields);
+  } catch (err) {
+    console.warn("[lead-sync] web source lookup failed", phone, err);
   }
 }
 

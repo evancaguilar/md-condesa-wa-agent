@@ -38,7 +38,7 @@ import { HOLDING_LINE, HOLDING_LINE_EN } from "./slack-timeouts.js";
 import { HOLDING_LINE_EN as HOLDING_LINE_EN_V2 } from "./holding-line.js";
 import { cdmxParts } from "../cron/time.js";
 import { OWED_MAX_AGE_SEC } from "./owed-approvals.js";
-import { promisesHumanContact } from "../pipeline/handoff.js";
+import { HANDOFF_HOLD_SECONDS, handoffLive, promisesHumanContact, type HandoffMarker } from "../pipeline/handoff.js";
 import { comparePriority, priorityBadge, priorityRank, type PriorityVerdict, type UnansweredPriority } from "./unanswered-priority.js";
 
 /** The lead must have waited this long before the row shows (live turn + approval flow first). */
@@ -288,6 +288,12 @@ export type TailVerdict =
       streak?: TailMsg[];
       /** Our placeholders skipped in the walk (holding lines, acks, promises), newest first. */
       placeholders?: TailMsg[];
+      /**
+       * Set when the row is listed ONLY because a promise is unpaid (the bot
+       * answered after it, so the walk alone says "answered"): its wamid keys
+       * «Ya lo atendí» and the Slack markers instead of `last`'s.
+       */
+      promise?: TailMsg;
     };
 
 /**
@@ -338,6 +344,87 @@ export function judgeTail(tail: readonly TailMsg[], holding: ReadonlySet<string>
     return { kind: "waiting", last, since, streak, placeholders: placeholders.filter((p) => p.ts >= from) };
   }
   return { kind: answered ? "answered" : "quiet" };
+}
+
+// ---------------------------------------------------------------------------
+// The promise nobody paid (2026-12-21)
+// ---------------------------------------------------------------------------
+//
+// Yazmin, 2026-12-21: the bot told her twice that a person from the team
+// would write, she answered "Muchas gracias!!! Igualmente" and a 🙏, the bot
+// said "¡Felices fiestas!" back — and the walk above stopped at that goodbye
+// ("answered"). The chat left «Esperando respuesta» with the promise unpaid.
+// A promise is owed by a PERSON: only a staff message (panel `out_human`,
+// WhatsApp-app echo `out_human_echo`), «Ya lo atendí» or «Reactivar
+// seguimiento» settles it. Bot replies after it never do.
+
+function isStaffDirection(direction: string): boolean {
+  return direction === "out_human" || direction === "out_human_echo";
+}
+
+/** Pure. A BOT message that promises a person will write (reply text, or a promo hand-off ack). */
+export function isBotPromise(m: Pick<TailMsg, "direction" | "body">, promoAcks: ReadonlySet<string> = new Set()): boolean {
+  if (m.direction !== "out_bot") return false;
+  const b = (m.body ?? "").trim();
+  return promoAcks.has(b) || promisesHumanContact(b);
+}
+
+export interface OwedPromiseInput {
+  /** The chat's newest messages, newest first (any length; the walk stops early). */
+  tail: readonly TailMsg[];
+  /** kv handoff:<phone>. Its `cleared` stamp («Reactivar seguimiento») settles everything before it. */
+  marker: HandoffMarker | null;
+  /** kv promise_done:<phone> («Ya lo atendí»): everything at or before it is settled. */
+  doneTs: number | null;
+  promoAcks?: ReadonlySet<string>;
+  now: number;
+}
+
+/**
+ * Pure. The newest bot promise no person has answered yet, or null.
+ * Walk newest → oldest inside the hold window (HANDOFF_HOLD_SECONDS, after any
+ * «Reactivar» / «Ya lo atendí» stamp): a staff message first ⇒ settled; a bot
+ * promise first ⇒ owed. When the tail read does not reach back to a live
+ * marker (a long chat after the promise) and no staff message showed up, the
+ * marker stands in for the promise: listing a settled chat costs one «Ya lo
+ * atendí», missing an owed one costs a lead. A marker the tail DOES cover with
+ * no promise in it (a draft that was discarded or replaced) owes nothing.
+ */
+export function owedPromise(f: OwedPromiseInput): TailMsg | null {
+  const floor = Math.max(
+    f.now - HANDOFF_HOLD_SECONDS,
+    f.marker?.cleared ? f.marker.ts : 0,
+    f.doneTs ?? 0,
+  );
+  const acks = f.promoAcks ?? new Set<string>();
+  let oldest = Infinity;
+  for (const m of f.tail) {
+    if (m.ts <= floor) return null;
+    oldest = Math.min(oldest, m.ts);
+    if (m.direction === "in") continue;
+    if (isStaffDirection(m.direction)) return null;
+    if (isBotPromise(m, acks)) return m;
+  }
+  const mk = f.marker;
+  if (mk && handoffLive(mk, f.now) && mk.ts > floor && mk.ts < oldest) {
+    return { wamid: `handoff:${mk.ts}`, direction: "out_bot", body: mk.text ?? null, ts: mk.ts, meta: null };
+  }
+  return null;
+}
+
+/**
+ * Pure. The verdict a chat gets once its unpaid promise is known.
+ *  - Already waiting (the lead wrote last): unchanged — the promise is in its
+ *    placeholders or the hand-off marker, and the priority says 🤝 PROMESA.
+ *  - Otherwise (answered / quiet): waiting since the promise. `last` = the
+ *    lead's newest message that is not a bare reaction (the panel shows it),
+ *    or, with none in the tail, the promise itself.
+ */
+export function withOwedPromise(base: TailVerdict, tail: readonly TailMsg[], promise: TailMsg | null): TailVerdict {
+  if (!promise || base.kind === "waiting") return base;
+  const inbound = tail.filter((m) => m.direction === "in");
+  const shown = inbound.find((m) => classifyInbound(m) !== "ignore") ?? inbound[0] ?? promise;
+  return { kind: "waiting", last: shown, since: promise.ts, streak: [], placeholders: [promise], promise };
 }
 
 // ---------------------------------------------------------------------------
@@ -479,7 +566,7 @@ export function selectUnanswered(
       phone: r.phone,
       name: r.name,
       status: r.status,
-      wamid: last.wamid,
+      wamid: r.verdict.promise?.wamid ?? last.wamid,
       lastBody: truncateBody(last.body ?? ""),
       lastTs: last.ts,
       since,
@@ -713,7 +800,7 @@ export function reminderText(
   const more = items.length > shown.length ? `\n…y ${items.length - shown.length} más.` : "";
   const n = items.length;
   return (
-    `💬 *${n} ${n === 1 ? "chat espera" : "chats esperan"} respuesta* (el lead escribió último y nadie contestó en ≥ 1 h):\n` +
+    `💬 *${n} ${n === 1 ? "chat espera" : "chats esperan"} respuesta* (el lead escribió último y nadie contestó en ≥ 1 h, o le prometimos que alguien le escribe y ninguna persona lo ha hecho):\n` +
     lines.join("\n") +
     more +
     `\n<${links.panel}|Ver «Esperando respuesta» en Aprobaciones> — contesta o marca «Ya lo atendí».`

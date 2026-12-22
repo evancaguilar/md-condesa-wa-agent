@@ -14,6 +14,7 @@ import {
   inReminderWindow,
   isInOwedList,
   judgeTail,
+  owedPromise,
   parseCache,
   reasonsFor,
   reminderText,
@@ -26,7 +27,9 @@ import {
   type CandidateFacts,
   type TailMsg,
   type UnansweredItem,
+  withOwedPromise,
 } from "../src/services/unanswered.js";
+import { encodeHandoffMarker, handoffKey, promiseDoneKey } from "../src/pipeline/handoff.js";
 import {
   computeUnanswered,
   getUnansweredForPanel,
@@ -447,7 +450,7 @@ test("«Ya lo atendí» hides the row until a NEW inbound arrives; an outbound r
   assert.equal((await computeUnanswered(db, NOW + 10)).length, 0);
 });
 
-test("computeUnanswered: at most five statements, none of them a table scan", async () => {
+test("computeUnanswered: at most six statements, none of them a table scan", async () => {
   const { raw, db, sqls } = openDb();
   seed(raw, "5215511111111", [["in", NOW - 2 * H, "¿Info?"]]);
   seed(raw, "5215522222222", [["in", NOW - 3 * H, "Hola"], ["out_bot", NOW - 3 * H + 5, "¡Hola! ¿En qué te ayudo?"], ["in", NOW - 2 * H, "ok"]]);
@@ -455,7 +458,7 @@ test("computeUnanswered: at most five statements, none of them a table scan", as
   sqls.length = 0;
   const items = await computeUnanswered(db, NOW);
   assert.equal(items.length, 2);
-  assert.ok(sqls.length <= 5, `statements: ${sqls.length}`);
+  assert.ok(sqls.length <= 6, `statements: ${sqls.length}`);
   for (const sql of sqls) {
     const bindsFor = (s: string): unknown[] => {
       const n = Math.max(0, ...[...s.matchAll(/\?(\d+)/g)].map((m) => Number(m[1])));
@@ -518,4 +521,128 @@ test("panel cache is shared and reused by the cron", async () => {
   sqls.length = 0;
   await runUnansweredReminder(env, { postTask: async () => {}, panelUrl: "p", chatUrl: () => null }, NOW + 120);
   assert.ok(!sqls.some((s) => /FROM \(SELECT phone/.test(s)), "cron recomputed despite a fresh panel cache");
+});
+
+// ---- the promise nobody paid (2026-12-21) ------------------------------------
+//
+// Lead B (neutral fixture of the 2026-12-21 chat): the bot promised twice that
+// a person from the team would write, the lead thanked, the bot said goodbye.
+// The walk stopped at the goodbye ("answered") and the chat left the list.
+
+const P1 = "¡Va, perfecto! 🙌 Y si prefieren las clases regulares de sábado, serían a las 11 am y 12 pm. Una persona del equipo te escribe por aquí para ver cuál les queda mejor 💪";
+const P2 =
+  "¡Claro, lo tengo presente! 🙌 Para ella serían solo los sábados. Tenemos varias opciones de planes. " +
+  "La persona del equipo que te va a escribir te lo explica y te ayuda a agendar su primer sábado 💪";
+
+function leadB(t0: number): Array<[string, number, string]> {
+  return [
+    ["in", t0, "Si, pero sería para entrando el año"],
+    ["out_bot", t0 + 10 * MIN, P1],
+    ["in", t0 + 50 * MIN, "Es para mi hija de 7, ¿qué días serían?"],
+    ["out_bot", t0 + 80 * MIN, P2],
+    ["in", t0 + 90 * MIN, "Gracias! Felices fiestas"],
+    ["out_bot", t0 + 96 * MIN, "¡A ti! ¡Felices fiestas! 🎄💪"],
+    ["in", t0 + 97 * MIN, "[reaccionó 🙏]"],
+    ["in", t0 + 97 * MIN + 20, "Muchas gracias!!! Igualmente para ustedes!!!"],
+    ["out_bot", t0 + 97 * MIN + 40, "¡Gracias! Que tengan unas felices fiestas 🎄💪"],
+    ["in", t0 + 98 * MIN, "[reaccionó 🙏]"],
+  ];
+}
+
+const toTail = (rows: Array<[string, number, string]>): TailMsg[] =>
+  tail(...rows.map(([d, ts, b]) => msg(d, ts, b)));
+
+test("owedPromise: the bot's goodbye does not settle a promise; a staff message does", () => {
+  const t0 = NOW - 3 * H;
+  const tl = toTail(leadB(t0));
+  // Before 2026-12-21 the walk alone said "answered".
+  assert.equal(judgeTail(tl, HOLD).kind, "answered");
+  const p = owedPromise({ tail: tl, marker: null, doneTs: null, now: NOW });
+  assert.equal(p?.body, P2);
+  const v = withOwedPromise(judgeTail(tl, HOLD), tl, p);
+  assert.equal(v.kind, "waiting");
+  if (v.kind !== "waiting") return;
+  assert.equal(v.since, t0 + 80 * MIN);
+  assert.equal(v.promise?.body, P2);
+  // The panel shows the lead's last words, not the 🙏 reaction.
+  assert.equal(v.last.body, "Muchas gracias!!! Igualmente para ustedes!!!");
+  // A WhatsApp-app echo or a panel message after the promise settles it…
+  for (const d of ["out_human_echo", "out_human"]) {
+    assert.equal(owedPromise({ tail: tail(...tl, msg(d, NOW - 5 * MIN, "Hola, te escribo del equipo")), marker: null, doneTs: null, now: NOW }), null);
+  }
+  // …one BEFORE the promise does not.
+  const staffFirst = toTail([["out_human", t0 - 5 * MIN, "Hola"], ...leadB(t0)]);
+  assert.equal(owedPromise({ tail: staffFirst, marker: null, doneTs: null, now: NOW })?.body, P2);
+  // «Ya lo atendí» / «Reactivar seguimiento» stamps settle everything before them.
+  assert.equal(owedPromise({ tail: tl, marker: null, doneTs: NOW - 10 * MIN, now: NOW }), null);
+  const cleared = { ts: NOW - 10 * MIN, source: "promise" as const, cleared: true as const };
+  assert.equal(owedPromise({ tail: tl, marker: cleared, doneTs: null, now: NOW }), null);
+  // Older than the hold (7 days) = not owed any more.
+  assert.equal(owedPromise({ tail: toTail(leadB(NOW - 8 * 86400)), marker: null, doneTs: null, now: NOW }), null);
+});
+
+test("owedPromise: a marker past the tail read stands in; a discarded draft's marker owes nothing", () => {
+  // Tail read does not reach back to the marker (long chat after the promise), no staff in it.
+  const recent = tail(msg("in", NOW - 2 * H, "ok"), msg("out_bot", NOW - 2 * H + 30, "¡Listo! 💪"));
+  const marker = { ts: NOW - 5 * H, source: "promise" as const, text: "Alguien del equipo te escribe en breve." };
+  const p = owedPromise({ tail: recent, marker, doneTs: null, now: NOW });
+  assert.equal(p?.ts, NOW - 5 * H);
+  assert.equal(p?.wamid, `handoff:${NOW - 5 * H}`);
+  // Same marker, but the tail covers it and holds no promise: the draft was
+  // discarded / replaced and the bot said something else.
+  const covered = tail(
+    msg("in", NOW - 6 * H, "¿Me respetan el precio?"),
+    msg("out_bot", NOW - 4 * H, "Sí, el precio queda igual hasta el viernes."),
+    msg("in", NOW - 2 * H, "gracias"),
+  );
+  assert.equal(owedPromise({ tail: covered, marker, doneTs: null, now: NOW }), null);
+  // A lead still waiting keeps its own verdict (the promise is its priority).
+  const waiting = tail(msg("out_bot", NOW - 3 * H, P1), msg("in", NOW - 2 * H, "¿Y a qué hora?"));
+  const base = judgeTail(waiting, HOLD);
+  assert.equal(withOwedPromise(base, waiting, owedPromise({ tail: waiting, marker: null, doneTs: null, now: NOW })), base);
+});
+
+test("computeUnanswered: lead B stays listed as 🤝 PROMESA until a person writes or «Ya lo atendí»", async () => {
+  const { raw, db } = openDb();
+  const phone = "5215533333333";
+  const t0 = NOW - 3 * H;
+  const ids = seed(raw, phone, leadB(t0));
+  raw.prepare(`INSERT INTO kv(key, value) VALUES(?, ?)`).run(handoffKey(phone), encodeHandoffMarker({ ts: t0 + 80 * MIN, source: "promise", text: P2 }));
+  const items = await computeUnanswered(db, NOW);
+  assert.equal(items.length, 1);
+  const it = items[0]!;
+  assert.equal(it.phone, phone);
+  assert.equal(it.priority, "promesa");
+  assert.equal(it.wamid, ids[3]); // the second promise keys the markers
+  assert.equal(it.since, t0 + 80 * MIN);
+  assert.equal(it.lastBody, "Muchas gracias!!! Igualmente para ustedes!!!");
+  assert.match(it.priorityWhy ?? "", /le dijimos que alguien le escribe/);
+  // The urgent reminder machinery picks it up (≥ 60 min, repeats every 2 h).
+  assert.equal(dueForReminder(items, NOW).length, 1);
+
+  // «Ya lo atendí» settles it — and a later bot goodbye does not bring it back.
+  await markUnansweredDone(db, phone, it.wamid, "fer", NOW);
+  assert.ok(raw.prepare(`SELECT 1 FROM kv WHERE key = ?`).get(promiseDoneKey(phone)));
+  raw.prepare(`INSERT INTO messages(wamid, phone, direction, body, ts) VALUES('g1', ?, 'out_bot', '¡Buen día! 🙌', ?)`).run(phone, NOW + 60);
+  assert.equal((await computeUnanswered(db, NOW + 120)).length, 0);
+});
+
+test("computeUnanswered: a staff message after the promise takes lead B off the list", async () => {
+  const { raw, db } = openDb();
+  const phone = "5215544444444";
+  const t0 = NOW - 3 * H;
+  seed(raw, phone, [...leadB(t0), ["out_human_echo", NOW - 20 * MIN, "¡Hola! Te escribo del equipo para lo de los sábados"]]);
+  raw.prepare(`INSERT INTO kv(key, value) VALUES(?, ?)`).run(handoffKey(phone), encodeHandoffMarker({ ts: t0 + 80 * MIN, source: "promise" }));
+  assert.equal((await computeUnanswered(db, NOW)).length, 0);
+});
+
+test("computeUnanswered: no promise, no marker — a bot goodbye still answers the chat", async () => {
+  const { raw, db } = openDb();
+  seed(raw, "5215555555555", [
+    ["in", NOW - 2 * H, "¿Tienen clases el sábado?"],
+    ["out_bot", NOW - 2 * H + 30, "Sí, a las 11 am. ¿Te aparto lugar?"],
+    ["in", NOW - H, "Gracias"],
+    ["out_bot", NOW - H + 30, "¡A ti! 🙌"],
+  ]);
+  assert.equal((await computeUnanswered(db, NOW)).length, 0);
 });

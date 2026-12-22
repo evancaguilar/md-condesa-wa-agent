@@ -37,6 +37,7 @@ import {
   scheduleOrReviveFollowup,
 } from "../db/queries.js";
 import { noShowHeldKey } from "./no-show-evidence.js";
+import { enrolledReactionFresh, loadOnlineEnrol } from "../services/online-enrol.js";
 import {
   bookingRecordedKey,
   bookingRecordedValue,
@@ -2150,7 +2151,24 @@ async function reactToResult(
       : action === "attended"
         ? POST_TRIAL_MAX_AGE
         : RESULT_ENROLLED_MAX_AGE;
-  const sendReaction = Number.isFinite(ageSec) && ageSec >= -DAY && ageSec <= maxAge;
+  // Online sign-ups (2026-12-21, services/online-enrol.ts): the website marks
+  // "Se inscribió" itself after an approved payment and, just before, stores
+  // kv `online_enrol:<recordId>`. A marker ≤ 48 h old makes an enrolment fresh
+  // even with no trial date or one older than 14 days. Enrolled branch only;
+  // a kv read failure falls back to the age window (loadOnlineEnrol never throws).
+  const inWindow = Number.isFinite(ageSec) && ageSec >= -DAY && ageSec <= maxAge;
+  let sendReaction = inWindow;
+  if (action === "enrolled" && !inWindow) {
+    const online = await loadOnlineEnrol(env.DB, recordId);
+    sendReaction = enrolledReactionFresh({
+      ageSec,
+      maxAgeSec: maxAge,
+      dayBeforeSec: DAY,
+      marker: online.marker,
+      now: nowSec(),
+      switchOn: online.switchOn,
+    });
+  }
 
   await upsertContact(env.DB, { phone, name });
   const contact = await getContact(env.DB, phone);

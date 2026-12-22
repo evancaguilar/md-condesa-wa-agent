@@ -156,6 +156,11 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     label: "Imagen del horario",
     off: "El bot deja de mandar la imagen del horario aunque el lead la pida; solo sale el texto.",
   },
+  {
+    key: "online_enrol_welcome",
+    label: "Bienvenida a quien se inscribe en la página",
+    off: "Quien paga su inscripción en la página sin clase de prueba reciente (o sin fecha de prueba) ya no recibe la bienvenida ni el QR y la responsiva; el equipo tendría que mandarlos a mano.",
+  },
 ];
 
 const KEYS: ReadonlySet<string> = new Set(RELEASE_SWITCHES.map((s) => s.key));

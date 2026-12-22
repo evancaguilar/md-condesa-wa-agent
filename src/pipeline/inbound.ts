@@ -40,7 +40,7 @@ import {
   upsertContact,
 } from "../db/queries.js";
 import { withTemplateText } from "../services/template-text.js";
-import { flagOptOutInAirtable, syncLead } from "../services/lead-sync.js";
+import { flagOptOutInAirtable, syncLead, syncWebSource } from "../services/lead-sync.js";
 import { refreshLeadInterest } from "../services/lead-interest-db.js";
 import {
   appendCampaignAdId,
@@ -168,6 +168,8 @@ import {
   parseGoogleClickCode,
   parseGoogleClickRef,
   parseStoredGoogleClick,
+  parseStoredWebSource,
+  webSourceKey,
   type GoogleClick,
 } from "../services/google-click.js";
 import {
@@ -180,7 +182,7 @@ import {
 } from "../services/booking-core.js";
 import { armNudges, BOOKING_KINDS, cancelNudges } from "../cron/nudges.js";
 import { loadCoursePaid } from "../cron/course-followups.js";
-import { asksPrivateClass, promiseOwnerAlertText, promiseTaskText, routeHandoffSource } from "./handoff.js";
+import { asksPrivateClass, promiseOwnerAlertText, promisesHumanContact, routeHandoffSource } from "./handoff.js";
 import { applyHandoff } from "../services/handoff-hold.js";
 import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
 import { BOOKING_LEAD_KIND, bookingLeadMessage, bookingLeadMeta } from "../services/booking-lead-time.js";
@@ -306,6 +308,9 @@ export async function processInbound(
   // kv. The long ref above is still parsed for pages cached before v8.
   const gRef = parseGoogleClickRef(body);
   let googleClick: GoogleClick | null = null;
+  // Where the visitor first reached the site (attribution.js v13: every
+  // visitor's prefill carries a code, ad or not) → Leads «Fuente web».
+  let webSource: string | null = null;
   if (gRef.click) {
     googleClick = gRef.click;
     body = gRef.body;
@@ -318,11 +323,14 @@ export async function processInbound(
       meta = meta ?? {};
       meta.googleCode = gCode.code;
       try {
-        googleClick = parseStoredGoogleClick(await kvGet(env.DB, googleRefKey(gCode.code)));
+        const stored = await kvGet(env.DB, googleRefKey(gCode.code));
+        googleClick = parseStoredGoogleClick(stored);
+        webSource = parseStoredWebSource(stored);
       } catch (err) {
         console.warn("[inbound] google code lookup failed", msg.phone, err);
       }
       if (googleClick) meta.googleClick = googleClick;
+      if (webSource) meta.webSource = webSource;
     }
   }
   // Per-message ad context: lets the dashboard show "respondió a un anuncio"
@@ -390,6 +398,13 @@ export async function processInbound(
       await kvSetIfAbsent(env.DB, googleClickKey(msg.phone), JSON.stringify(googleClick));
     } catch (err) {
       console.warn("[inbound] google click store failed", msg.phone, err);
+    }
+  }
+  if (webSource) {
+    try {
+      await kvSetIfAbsent(env.DB, webSourceKey(msg.phone), webSource);
+    } catch (err) {
+      console.warn("[inbound] web source store failed", msg.phone, err);
     }
   }
 
@@ -636,6 +651,9 @@ export async function processInbound(
         if (campaignJustMatched) {
           await syncLead(env, msg.phone, "campaign_matched");
         }
+        // syncLead already writes the web source; this is a known lead whose
+        // message triggered no sync.
+        if (webSource && !needsLeadCreate && !campaignJustMatched) await syncWebSource(env, msg.phone);
         // Interest level per offer (services/lead-interest.ts, kv switch
         // `lead_interest`): graded from the lead's own messages by fixed
         // rules, stored when it rises. In the SAME chain, after the sync, so
@@ -1441,10 +1459,13 @@ async function routeResult(
       text: handoffSource === "promise" ? promised : (escReason ?? ""),
       postNote: (t, meta) => ports.slack.postNote(t, { kind: "followup", meta }),
     });
+    // The #wa-leads 🤝 task is NOT posted here any more (2026-12-21): a draft
+    // can still be discarded or replaced, and «El bot le va a decir…
+    // (borrador en Aprobar)» read as a note about a draft. It goes out when
+    // the promise actually reaches the lead: deliverOrDraft below, or
+    // runPostSendEffects (approve / edit / auto-send).
     if (handoffSource === "promise" && held.fresh) {
-      const lastIn = [...history].reverse().find((m) => m.direction === "in");
       try {
-        await taskNote(ports.slack, promiseTaskText(phone, promised, lastIn?.body ?? "", result.action === "draft"));
         // Private classes also alert the owner (owner rule, 2026-11-10).
         if (history.slice(-8).some((m) => m.direction === "in" && asksPrivateClass(m.body))) {
           await alertNote(ports.slack, promiseOwnerAlertText(phone), {
@@ -1919,6 +1940,12 @@ async function deliverOrDraft(
   // no override, and under the rolling cap — so booking-confirmation sends and
   // student/opted-out contacts are no-ops.
   await armNudges(env, ctx.phone);
+  // The reply told the lead a person will write: that is a task for the team
+  // now, not when it was drafted (pipeline/handoff.ts, 2026-12-21). Never throws.
+  if (ports.slack.postPromiseTask && ctx.contact.status !== "student" && promisesHumanContact(message)) {
+    const lastIn = [...history].reverse().find((m) => m.direction === "in");
+    await ports.slack.postPromiseTask(ctx.phone, message, lastIn?.body ?? "").catch(() => {});
+  }
   return true;
 }
 

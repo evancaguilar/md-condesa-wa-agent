@@ -289,6 +289,10 @@ export interface AirtableLeadsMap {
   /** Click time of `gclid`, ISO with the CDMX offset, e.g. "gclid_time".
    *  Written only together with `gclid`. */
   gclidTime?: string;
+  /** Where the lead first reached the website, e.g. "Fuente web" (text). The
+   *  site's forms write it; the bot fills it if empty from the WhatsApp prefill
+   *  code (src/services/google-click.ts). Absent = not synced. */
+  webSource?: string;
   /** Lifetime revenue of the lead (rollup of the linked student's payments),
    *  e.g. "Ingresos Lead". Read-only: the Purchase value sent to Meta. */
   leadIncome?: string;
