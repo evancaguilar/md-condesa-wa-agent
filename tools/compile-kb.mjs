@@ -44,7 +44,7 @@ const REPO = join(__dirname, "..");
 // drop-in FAQs pushed the compile past 12 100 (~12 178) and blocked every push.
 // Raised 12300 → 12800 (2026-12-20): the gift-membership section in intake.md
 // (~470 tokens; HEAD sat at ~12 262). Owner asked for the bot to sell gifts;
-// the raise itself is his to confirm when this merges.
+// he shipped it 2026-12-22.
 const TOKEN_LIMIT = 12800;
 
 async function main() {
@@ -401,6 +401,7 @@ function renderClientTs(cfg, persona, version) {
       schedule: cfg.links?.schedule ?? cfg.links?.booking ?? "",
       // Enrolment welcome ({link} / {group}); optional, the sender falls back.
       ...(cfg.links?.welcome ? { welcome: cfg.links.welcome } : {}),
+      ...(cfg.links?.enrol ? { enrol: cfg.links.enrol } : {}),
       ...(cfg.links?.group ? { group: cfg.links.group } : {}),
     },
     services: cfg.services ?? [],
@@ -442,6 +443,7 @@ function renderClientTs(cfg, persona, version) {
       metaAudiences: !!cfg.features?.metaAudiences,
       autoConfirmBookings: !!cfg.features?.autoConfirmBookings,
       aiFollowups: !!cfg.features?.aiFollowups,
+      trialQr: !!cfg.features?.trialQr,
     },
     ...(cfg.safety ? { safety: cfg.safety } : {}),
     ...(cfg.airtableLeads ? { airtableLeads: cfg.airtableLeads } : {}),

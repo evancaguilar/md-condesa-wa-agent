@@ -596,7 +596,7 @@ export async function cancelReminderRowsForRecord(
     .prepare(
       `UPDATE followups SET status = 'cancelled'
        WHERE phone = ?1 AND status = 'scheduled' AND (
-         (kind IN ('trial_confirm', 'day_before', 'same_day', 'directions_video')
+         (kind IN ('trial_confirm', 'day_before', 'same_day', 'directions_video', 'reconfirm')
             AND (airtable_record_id = ?2 OR airtable_record_id LIKE ?3))
          OR (?4 = 1 AND kind = 'no_show_hoy' AND note LIKE ?5))`,
     )

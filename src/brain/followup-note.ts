@@ -27,3 +27,41 @@ export function looksInternalNote(note: string): boolean {
 
 export const INTERNAL_NOTE_ERROR =
   "error: set_followup.note is sent VERBATIM to the lead on WhatsApp when it comes due — this reads like a note for staff. Rewrite it as the exact message to the lead (second person, their language), or leave the reminder out. Staff tasks go in send_reply.escalation_reason. Then end with send_reply.";
+
+// ---- booking confirmation: a pointer is not a message (2026-12-15) ----------
+//
+// book_trial.followup_message is SENT to the lead as the booking confirmation.
+// In a turn that books two people the model writes the real text in one call
+// and, in the other, a pointer to it — «(ver confirmación conjunta)» — and the
+// LAST call's text was the one sent (2026-12-14: a parent received exactly
+// that). The confirmation is now the newest call's text that is a real message.
+
+const POINTER_RE =
+  /\b(?:confirmaci[oó]n\s+(?:conjunta|anterior|de\s+arriba|en\s+el\s+(?:otro|mismo)\s+mensaje)|ver\s+(?:la\s+)?(?:confirmaci[oó]n|mensaje)\b|mismo\s+mensaje|mensaje\s+(?:conjunto|anterior)|ver\s+arriba|igual\s+que\s+(?:el|la)\s+anterior|see\s+(?:above|the\s+(?:joint|combined|other|previous)\s+(?:confirmation|message))|same\s+(?:message|confirmation)\s+as|joint\s+confirmation)\b/i;
+
+/** Pure. Text that points at another message, or is a note, instead of being the confirmation itself. */
+export function isPlaceholderConfirmation(text: string | null | undefined): boolean {
+  const t = (text ?? "").trim();
+  if (!t) return true;
+  if (/^[(\[][^()\[\]]*[)\]]\.?$/.test(t)) return true; // the whole text is one parenthesis
+  if (t.length <= 120 && POINTER_RE.test(t)) return true;
+  return looksInternalNote(t);
+}
+
+/**
+ * Pure. The confirmation to send for a turn's bookings: the NEWEST
+ * followup_message that is a real message; when none is, the closing
+ * send_reply text if that is one. `placeholder: true` ⇒ nothing usable was
+ * written (the caller keeps the turn on the human path); `text` is then the
+ * last one, as before.
+ */
+export function pickConfirmationText(
+  followups: readonly string[],
+  replyMessage?: string | null,
+): { text: string; placeholder: boolean } {
+  for (let i = followups.length - 1; i >= 0; i--) {
+    if (!isPlaceholderConfirmation(followups[i])) return { text: followups[i]!, placeholder: false };
+  }
+  if (replyMessage && !isPlaceholderConfirmation(replyMessage)) return { text: replyMessage, placeholder: false };
+  return { text: followups[followups.length - 1] ?? "", placeholder: true };
+}

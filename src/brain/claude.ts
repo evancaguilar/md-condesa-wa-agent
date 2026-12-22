@@ -56,6 +56,7 @@ import { classifyProgram, parseQualification } from "../cron/nudge-copy.js";
 import {
   activeCourseFor,
   cdmxIsoEpoch,
+  courseFreeClassBookable,
   courseFreeTrialSlotNeutral,
   courseNeutralText,
   coursePlaceConditionNeutral,
@@ -69,7 +70,7 @@ import {
 import { skipClaimsForEvent } from "../services/event.js";
 import { findSlotClaimIssues, scheduleForCopy, withoutBoundaryClocks } from "./slot-claims.js";
 import { capacityClaim, comboClaimIssues } from "./fact-guards.js";
-import { INTERNAL_NOTE_ERROR, looksInternalNote } from "./followup-note.js";
+import { INTERNAL_NOTE_ERROR, looksInternalNote, pickConfirmationText } from "./followup-note.js";
 import {
   confirmationDateIssues,
   findDateRefs,
@@ -81,6 +82,8 @@ import {
 } from "./stated-date.js";
 import { cleanDayKeys } from "../services/program-signal.js";
 import { contactForThisTurn } from "../services/chat-truth.js";
+import { locationBookingError } from "../services/location-check.js";
+import { blastTapBookingError } from "../pipeline/blast-reply.js";
 import { residencyBookingError, residencyOf, residencySignals } from "../services/residency.js";
 import { CLIENT } from "../client.gen.js";
 import { classifyEscalation } from "../services/slack-timeouts.js";
@@ -1508,7 +1511,7 @@ export async function handleBookTrial(
       result: { type: "tool_result", tool_use_id: tu.id, content: `error: ${freeDayError}`, is_error: true },
     };
   }
-  const courseFreeDay = courseTrackNow?.freeDay === "free_day";
+  const courseFreeDay = courseFreeClassBookable(courseTrackNow);
   if (courseFreeDay) bookInput.course = courseTrackNow!.course.name;
 
   const check = band
@@ -1557,6 +1560,27 @@ export async function handleBookTrial(
         is_error: true,
       },
     };
+  }
+
+  // A cold ad lead reads the address before anything is booked
+  // (services/location-check.ts, kv `location_check`). After the slot checks,
+  // so a class that doesn't exist is reported first. A course lead's free day
+  // is not held back.
+  // A tap on a template's quick-reply button is not a booking
+  // (pipeline/blast-reply.ts, kv `blast_tap_confirm`): one confirming question first.
+  const tapError = blastTapBookingError(ctx);
+  if (tapError) {
+    return {
+      result: { type: "tool_result", tool_use_id: tu.id, content: `error: ${tapError}`, is_error: true },
+    };
+  }
+  if (!courseFreeDay) {
+    const locationError = locationBookingError(ctx);
+    if (locationError) {
+      return {
+        result: { type: "tool_result", tool_use_id: tu.id, content: `error: ${locationError}`, is_error: true },
+      };
+    }
   }
 
   // Free trial = Mexico City residents (services/residency.ts). Last check, so
@@ -2166,11 +2190,21 @@ export function bookResult(
   // What the closing send_reply said, and whether the confirmation text passes
   // the schedule guard: the auto-confirm decision (services/auto-confirm.ts)
   // keeps any of these on the human path.
-  const reply = (sendReply?.input ?? {}) as { sureness?: unknown; escalation_reason?: unknown };
+  const reply = (sendReply?.input ?? {}) as { sureness?: unknown; escalation_reason?: unknown; message?: unknown };
   const sureness = sendReply ? parseSureness(reply.sureness) : undefined;
   const reason = typeof reply.escalation_reason === "string" ? reply.escalation_reason.trim() : "";
   const warnings: string[] = [];
-  let followupMessage = last.followupMessage;
+  // The newest followup_message that is a real message: in a turn that books
+  // two people one call carries the text and the other a pointer to it
+  // («(ver confirmación conjunta)» reached a parent, 2026-12-14).
+  const picked = pickConfirmationText(
+    bs.map((b) => b.followupMessage),
+    typeof reply.message === "string" ? unescapeNewlines(reply.message) : null,
+  );
+  let followupMessage = picked.text;
+  if (picked.placeholder) {
+    warnings.push("⚠️ La confirmación que escribió la IA no es un mensaje para el lead (parece una nota o una referencia a otro mensaje). Escríbela antes de aprobar.");
+  }
   if (ctx) {
     const today = ctx.nowCdmx.slice(0, 10);
     const dates = [...new Set(bs.map((b) => b.input.trialDate))];

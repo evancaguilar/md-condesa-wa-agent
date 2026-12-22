@@ -1,0 +1,47 @@
+{
+  "id": "non-campaign-lead-asks-vacation-camp",
+  "title": "A lead with no course campaign asks for a vacation camp while the Curso de Invierno is on sale: the reply names the course and its page, never «no tenemos»",
+  "source": "deep dive 2026-12-15",
+  "now": "2026-12-10T11:00",
+  "weekday": "jue",
+  "contact": {
+    "qualification": {
+      "audience": "kid"
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, quiero información de las clases para niños",
+      "minutesBefore": 12
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 Con gusto. ¿Qué edad tiene tu peque?",
+      "minutesBefore": 11
+    },
+    {
+      "dir": "in",
+      "body": "Tiene 8 años. Oigan y tienen campamento de vacaciones?",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "reply_matches",
+      "pattern": "Curso de Invierno",
+      "flags": "i"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "mdcondesa\\.com/curso-de-invierno",
+      "note": "the course page"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "no\\s+(tenemos|contamos\\s+con|hay|manejamos|ofrecemos)[^.!?\\n]{0,40}(campamento|curso)|ya\\s+termin[oó]",
+      "flags": "i",
+      "note": "never denies the course"
+    }
+  ]
+}

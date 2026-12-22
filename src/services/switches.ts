@@ -13,6 +13,9 @@ export interface ReleaseSwitch {
   label: string;
   /** What turning it OFF does, in one sentence. */
   off: string;
+  /** true ⇒ the switch is OFF until someone turns it on (kv "1"): new messages
+   *  to leads and CRM writes that wait for the owner's go. Default: missing = ON. */
+  startsOff?: boolean;
 }
 
 export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
@@ -152,9 +155,75 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     off: "El bot deja de mandar solo el video de la entrada el día de la clase (cuando el lead toca «Ahí estaré», o unas 2 h antes si no confirmó); el equipo lo sigue pudiendo mandar a mano con 📹.",
   },
   {
+    key: "reminder_coverage",
+    label: "Recordatorios para todas las pruebas",
+    off: "Vuelven los huecos: sin recordatorio para quien reagendó después de faltar, doble «mañana es tu clase» en reservas de dos personas, sin respaldo cuando falla la plantilla en inglés, sin red para reservas que la sincronización no vio.",
+  },
+  {
+    key: "reminder_second_ask",
+    label: "Segunda pregunta si no contestan el recordatorio",
+    off: "El bot no manda «¿sigues en pie?» a quien no contestó el recordatorio de su clase de prueba.",
+  },
+  {
+    key: "reminder_confirm_words",
+    label: "Respuesta fija al «sí» escrito tras el recordatorio",
+    off: "Un «sí» escrito después del recordatorio pasa por la IA y Aprobar como antes (la confirmación se registra de todos modos).",
+  },
+  {
+    key: "unconfirmed_list",
+    label: "Lista de pruebas sin confirmar en #wa-leads",
+    off: "No se publica la lista de clases de prueba sin confirmar para que recepción llame o mande nota de voz.",
+  },
+  {
+    key: "voice_note_list",
+    label: "Aviso para mandar nota de voz a quien confirmó",
+    off: "No se publica en #wa-leads la lista de adultos que ya confirmaron su prueba para que alguien les mande una nota de voz.",
+  },
+  {
+    key: "confirmation_crm",
+    label: "Confirmaciones en Airtable",
+    off: "El bot no marca «Reservación confirmada» / «Confirmado la noche anterior» cuando el lead confirma su clase.",
+  },
+  {
+    key: "reschedule_crm",
+    label: "Cancelaciones anticipadas en Airtable",
+    off: "El bot no borra en Airtable la fecha de una prueba que el lead canceló con anticipación y no reagendó.",
+  },
+  {
     key: "schedule_image_enabled",
     label: "Imagen del horario",
     off: "El bot deja de mandar la imagen del horario aunque el lead la pida; solo sale el texto.",
+  },
+  {
+    key: "online_enrol_welcome",
+    label: "Bienvenida a quien se inscribe en la página",
+    off: "Quien paga su inscripción en la página sin clase de prueba reciente (o sin fecha de prueba) ya no recibe la bienvenida ni el QR y la responsiva; el equipo tendría que mandarlos a mano.",
+  },
+  // Booking-quality release 2026-12-15 (services/booking-quality.ts).
+  {
+    key: "location_check",
+    label: "Dirección y zona antes de agendar (leads de anuncio)",
+    off: "El bot vuelve a agendar a un lead de anuncio sin haberle dicho antes dónde estamos ni preguntarle si le queda llegar.",
+  },
+  {
+    key: "blast_tap_confirm",
+    label: "Un botón de envío masivo no agenda solo",
+    off: "Un toque en el botón de una plantilla vuelve a agendar sin pregunta de confirmación, y un \"no puedo\" después de eso ya no libera el lugar.",
+  },
+  {
+    key: "confirm_extras",
+    label: "Confirmación: cómo llegar + cuestionario",
+    off: "La confirmación de la clase deja de llevar cómo llegar y el cuestionario como paso para apartar el lugar.",
+  },
+  {
+    key: "arrival_help",
+    label: "Ayuda para llegar el día de la clase",
+    off: "Una pregunta de llegada (\"¿por dónde entro?\", \"está cerrado\") el día de la prueba vuelve a esperar a una persona o a la aprobación.",
+  },
+  {
+    key: "course_ask_any",
+    label: "Curso de vacaciones para cualquier lead",
+    off: "Un lead que no llegó por la campaña del curso y pregunta por un curso de vacaciones deja de recibir los datos del curso vigente.",
   },
 ];
 
@@ -168,10 +237,31 @@ export interface SwitchState extends ReleaseSwitch {
   on: boolean;
 }
 
-/** Pure. kv rows → the state of every switch (missing = ON, "0" = off). */
+/** Pure. One switch's state from its kv value: missing = ON and "0" = off —
+ *  except a `startsOff` switch, which is on only at "1". */
+export function switchValueOn(s: Pick<ReleaseSwitch, "startsOff">, value: string | null | undefined): boolean {
+  return s.startsOff ? value === "1" : value !== "0";
+}
+
+/** Pure. kv rows → the state of every switch (missing = ON, "0" = off; startsOff: on only at "1"). */
 export function switchStates(rows: readonly { key: string; value: string | null }[]): SwitchState[] {
-  const off = new Set(rows.filter((r) => r.value === "0").map((r) => r.key));
-  return RELEASE_SWITCHES.map((s) => ({ ...s, on: !off.has(s.key) }));
+  const by = new Map(rows.map((r) => [r.key, r.value]));
+  return RELEASE_SWITCHES.map((s) => ({ ...s, on: switchValueOn(s, by.get(s.key)) }));
+}
+
+/**
+ * One kv primary-key read: is this listed switch on? A failed read answers the
+ * switch's resting state (ON, or OFF for a `startsOff` switch) — never throws.
+ */
+export async function switchOn(db: D1Database, key: string): Promise<boolean> {
+  const s = RELEASE_SWITCHES.find((x) => x.key === key) ?? { startsOff: false };
+  try {
+    const row = await db.prepare(`SELECT value FROM kv WHERE key = ?1`).bind(key).first<{ value: string | null }>();
+    return switchValueOn(s, row?.value);
+  } catch (err) {
+    console.warn(`[switches] read of «${key}» failed: ${String(err)}`);
+    return !s.startsOff;
+  }
 }
 
 /** One primary-key IN read (≤ 14 rows). */

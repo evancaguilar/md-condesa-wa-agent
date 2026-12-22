@@ -1,18 +1,21 @@
 // I/O half of «💬 Esperando respuesta» (rules: services/unanswered.ts).
 //
 // D1 rows-read budget (free plan, 5M/day, three past outages): a computation
-// is at most FIVE set-based statements, each riding an existing index — never
+// is at most SIX set-based statements, each riding an existing index — never
 // a scan of messages or contacts, and no per-row query fan-out:
 //   1. contacts touched in the look-back (idx_contacts_updated: every inbound
 //      bumps updated_at via touchLastInbound) whose last_inbound_at is in the
 //      look-back, joined to their messages SINCE that inbound
 //      (idx_messages_phone_ts) — usually the inbound plus our reply;
-//   2. for chats not answered in (1): the last UNANSWERED_TAIL_LIMIT messages
+//   1b. the hand-off marker + «Ya lo atendí» stamp of each candidate (kv
+//      primary-key IN query, ≤ 2 rows each): a live marker re-reads a chat the
+//      bot answered last, because a promise is settled only by a person;
+//   2. for chats not answered in (1), or with an unpaid promise: the last UNANSWERED_TAIL_LIMIT messages
 //      (idx_messages_phone_ts, json_each of the phones);
 //   3. newest approval + "any pending" per waiting phone (idx_pending_approvals_phone);
 //   4. «Ya lo atendí» / «Sin responder» done markers + the priority facts
-//      (hand-off marker, decline stop, the approval's reason kind) — one kv
-//      primary-key IN query, ≤ 4 rows per waiting chat;
+//      (decline stop, the approval's reason kind) — one kv primary-key IN
+//      query, ≤ 3 rows per waiting chat;
 //   5. bot_enabled (one kv row).
 // The panel shares ONE kv-cached result for UNANSWERED_CACHE_TTL_SEC across
 // every open browser; the cron reuses it when fresh and otherwise computes the
@@ -24,7 +27,7 @@ import { isBotEnabled, kvGet, kvSet, kvSetIfAbsent } from "../db/queries.js";
 import { CLIENT } from "../client.gen.js";
 import { handoffAckTexts } from "../pipeline/promo-button.js";
 import { cdmxDateStr } from "../cron/time.js";
-import { handoffKey, parseHandoffMarker } from "../pipeline/handoff.js";
+import { handoffKey, handoffLive, parseHandoffMarker, promiseDoneKey, type HandoffMarker } from "../pipeline/handoff.js";
 import { declinedKey, parseDeclineMarker } from "../pipeline/decline.js";
 import { reasonKindKey } from "./approvals.js";
 import { classifyPriority } from "./unanswered-priority.js";
@@ -37,6 +40,7 @@ import {
   holdingTexts,
   inReminderWindow,
   judgeTail,
+  owedPromise,
   ownerAlertBatch,
   ownerAlertText,
   parseCache,
@@ -57,6 +61,7 @@ import {
   type TailMsg,
   type UnansweredCache,
   type UnansweredItem,
+  withOwedPromise,
 } from "./unanswered.js";
 
 interface ContactRow {
@@ -132,9 +137,34 @@ export async function computeUnanswered(
   for (const r of rows ?? []) if (!contacts.has(r.phone)) contacts.set(r.phone, r);
   const firstTails = groupTails((rows ?? []) as Array<{ phone: string } & Partial<TailMsg>>);
 
+  // (1b) unpaid promises (2026-12-21): the hand-off marker and the «Ya lo
+  // atendí» stamp of every candidate — one kv primary-key IN query. A chat the
+  // walk calls "answered" (the bot spoke after the lead) is re-read when its
+  // marker is live: the bot's own goodbye must not settle a promise a person owes.
+  const candidatePhones = [...firstTails.keys()];
+  const promiseKv = new Map<string, string>();
+  if (candidatePhones.length) {
+    const { results: pk } = await db
+      .prepare(`SELECT key, value FROM kv WHERE key IN (SELECT value FROM json_each(?1))`)
+      .bind(JSON.stringify(candidatePhones.flatMap((p) => [handoffKey(p), promiseDoneKey(p)])))
+      .all<{ key: string; value: string }>();
+    for (const r of pk ?? []) promiseKv.set(r.key, r.value);
+  }
+  const markerOf = (phone: string): HandoffMarker | null => parseHandoffMarker(promiseKv.get(handoffKey(phone)));
+  const doneOf = (phone: string): number | null => {
+    const raw = promiseKv.get(promiseDoneKey(phone));
+    const n = raw ? Number(raw.split(":").pop()) : NaN;
+    return Number.isFinite(n) ? n : null;
+  };
+
   const unsure: string[] = [];
   for (const [phone, tail] of firstTails) {
-    if (judgeTail(tail, holding).kind !== "answered") unsure.push(phone);
+    if (judgeTail(tail, holding).kind !== "answered") {
+      unsure.push(phone);
+      continue;
+    }
+    const mk = markerOf(phone);
+    if (handoffLive(mk, now) && mk!.ts > (doneOf(phone) ?? 0)) unsure.push(phone);
   }
   if (!unsure.length) return [];
 
@@ -156,7 +186,11 @@ export async function computeUnanswered(
   const tails = groupTails(tailRows ?? []);
 
   const waiting = unsure
-    .map((phone) => ({ phone, verdict: judgeTail(tails.get(phone) ?? [], holding) }))
+    .map((phone) => {
+      const tail = tails.get(phone) ?? [];
+      const promise = owedPromise({ tail, marker: markerOf(phone), doneTs: doneOf(phone), promoAcks: promoAckSet(), now });
+      return { phone, verdict: withOwedPromise(judgeTail(tail, holding), tail, promise) };
+    })
     .filter((w) => w.verdict.kind === "waiting");
   if (!waiting.length) return [];
   const phones = waiting.map((w) => w.phone);
@@ -180,7 +214,7 @@ export async function computeUnanswered(
   const keys: string[] = [];
   for (const w of waiting) {
     if (w.verdict.kind !== "waiting") continue;
-    keys.push(unansweredDoneKey(w.phone, w.verdict.last.wamid), handoffKey(w.phone), declinedKey(w.phone));
+    keys.push(unansweredDoneKey(w.phone, w.verdict.promise?.wamid ?? w.verdict.last.wamid), declinedKey(w.phone));
     const a = appr.get(w.phone);
     if (a && a.id !== null) keys.push(reasonKindKey(a.id));
   }
@@ -221,7 +255,7 @@ export async function computeUnanswered(
       placeholders: w.verdict.placeholders ?? [],
       lastHumanTs: human ? human.ts : null,
       status: c.status,
-      handoff: parseHandoffMarker(kvMap.get(handoffKey(w.phone))),
+      handoff: markerOf(w.phone),
       complaintOnRecord,
       promoAcks,
       now,
@@ -235,7 +269,7 @@ export async function computeUnanswered(
       verdict: w.verdict,
       latestApproval: latest,
       hasPending: !!a?.has_pending,
-      handled: set.has(unansweredDoneKey(w.phone, w.verdict.last.wamid)) || inOwed,
+      handled: set.has(unansweredDoneKey(w.phone, w.verdict.promise?.wamid ?? w.verdict.last.wamid)) || inOwed,
     });
   }
   return selectUnanswered(facts, { now, botEnabled, maxAgeSec });
@@ -266,6 +300,9 @@ export async function markUnansweredDone(
   now: number,
 ): Promise<void> {
   await kvSet(db, unansweredDoneKey(phone, wamid), `${by}:${now}`);
+  // Every promise made before this tap is settled too (services/unanswered.ts
+  // owedPromise): a bot goodbye afterwards must not bring the row back.
+  await kvSet(db, promiseDoneKey(phone), `${by}:${now}`);
   const raw = await kvGet(db, UNANSWERED_CACHE_KEY);
   if (!raw) return;
   try {

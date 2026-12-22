@@ -23,7 +23,7 @@ export type LeadCancelIntent = "cancel" | "reschedule";
 
 /** The pre-class rows a cancellation retires (the reminders + the first
  *  no-show touch armed with the booking). */
-export const TRIAL_CANCEL_KINDS = ["trial_confirm", "day_before", "same_day", "directions_video", "no_show_hoy"] as const;
+export const TRIAL_CANCEL_KINDS = ["trial_confirm", "day_before", "same_day", "directions_video", "reconfirm", "no_show_hoy"] as const;
 
 /** Lowercase, accents stripped, punctuation → space (ñ → n). */
 function norm(text: string): string {
@@ -73,9 +73,10 @@ const RESCHEDULE_PHRASES: readonly RegExp[] = [
   /\breagend\w*/,
   /\breprogram\w*/,
   /\bpospon\w*/,
-  /\b(?:cambiar|mover|recorrer|pasar)\s+(?:la|mi|su|el|de)?\s*(?:clase|cita|dia|hora|horario|fecha|prueba)\b/,
+  // "modificar" added 2026-12-15: "¿puedo modificar la fecha?" went unread and the old class kept its reminders.
+  /\b(?:cambiar|mover|recorrer|pasar|modificar)\s+(?:la|mi|su|el|de)?\s*(?:clase|cita|dia|hora|horario|fecha|prueba)\b/,
   /\b(?:cambiarla|moverla|recorrerla|pasarla|cambiarlo|moverlo|recorrerlo|pasarlo)\b/,
-  /\b(?:la|lo)\s+(?:puedo|podemos|podria|podriamos|puedes|podrias)\s+(?:cambiar|mover|pasar|recorrer)\b/,
+  /\b(?:la|lo)\s+(?:puedo|podemos|podria|podriamos|puedes|podrias)\s+(?:cambiar|mover|pasar|recorrer|modificar)\b/,
   /\b(?:lo|la)\s+(?:dejamos|dejo|pasamos|paso|movemos|muevo|cambiamos|cambio|recorremos|recorro)\s+para\b/,
   /\b(?:para|en)\s+otro\s+(?:dia|momento|horario)\b/,
   /\botro\s+dia\s+mejor\b|\bmejor\s+otro\s+dia\b|\botra\s+fecha\b/,
@@ -178,6 +179,9 @@ export function cancelTaskNote(opts: {
   /** "el martes 13 a las 4:00 pm" — the class(es) called off, may be empty. */
   classes: string[];
   cancelledRows: number;
+  /** The bot clears the Airtable trial date itself (services/trial-cancel-crm.ts):
+   *  this line replaces the "fix Airtable by hand" instruction. */
+  crmLine?: string;
 }): string {
   const what = opts.intent === "reschedule" ? "quiere reagendar" : "canceló";
   const cls = opts.classes.length ? ` su clase de prueba (${opts.classes.join(" / ")})` : " su clase de prueba";
@@ -185,6 +189,7 @@ export function cancelTaskNote(opts: {
   return (
     `🗓️ ${opts.who} ${what}${cls}: «${quote}»\n` +
     `Cancelé ${opts.cancelledRows} recordatorio(s) automático(s) de esa clase; la IA le ofrece reagendar. ` +
-    `*En Airtable:* si reagenda con la IA se actualiza solo; si no, mueve o borra la fecha de prueba (o marca Reprogramó) — no lo marques «No asistió».`
+    (opts.crmLine ??
+      `*En Airtable:* si reagenda con la IA se actualiza solo; si no, mueve o borra la fecha de prueba (o marca Reprogramó) — no lo marques «No asistió».`)
   );
 }

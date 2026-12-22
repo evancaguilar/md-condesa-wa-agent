@@ -18,6 +18,7 @@
 // `promoVerdict` is the single eligibility function — a later step (outgoing
 // text checks) reuses it.
 
+import { CLIENT } from "../client.gen.js";
 import type { PromoAudience } from "./kb-meta-core.js";
 
 export type { PromoAudience } from "./kb-meta-core.js";
@@ -110,6 +111,13 @@ export function promoLine(p: LivePromo, stage: LeadStage): string {
   return `${name}: este lead NO califica — no la ofrezcas, no la menciones ni des su precio; si pregunta por promos, ${HANDOFF_HOW}.`;
 }
 
+/** Pure. The one sign-up link that is right for someone who already came ("" = none configured). */
+function enrolHint(): string {
+  const url = CLIENT.links.enrol;
+  if (!url) return "";
+  return `. Si le gustó o pregunta cómo inscribirse, mándale ESTE link y ningún otro: ${url} (en inglés: ${url}?lang=en) — ahí elige su plan y la página calcula sola su inscripción, así que no le prometas cuánto será. Los links de buy.stripe.com son solo para quien todavía no ha venido`;
+}
+
 /**
  * Pure. The per-turn lines (in order): the attended line, one line per live
  * promo, then the promo-mention line. [] when there is nothing to say — no
@@ -129,7 +137,7 @@ export function offerContextLines(
   if (offer.stageLine && stage === "attended") {
     const when = offer.stage.trialDate ? ` el ${dateEs(offer.stage.trialDate)}` : "";
     out.push(
-      `etapa del lead: YA vino a su clase de prueba${when} y no se ha inscrito. NO le ofrezcas otra clase de prueba gratis ni le hables como si no hubiera venido; el siguiente paso es inscribirse: resuelve sus dudas y da planes según el KB (ojo: la inscripción gratis en línea es solo para quien aún no ha venido — sigue la regla «Inscripción» del KB). Una segunda visita solo si él/ella la pide${o.hasBooking ? " (ya tiene una agendada: respétala)" : ""}.`,
+      `etapa del lead: YA vino a su clase de prueba${when} y no se ha inscrito. NO le ofrezcas otra clase de prueba gratis ni le hables como si no hubiera venido; el siguiente paso es inscribirse: resuelve sus dudas y da planes según el KB (ojo: la inscripción gratis en línea es solo para quien aún no ha venido — sigue la regla «Inscripción» del KB)${enrolHint()}. Una segunda visita solo si él/ella la pide${o.hasBooking ? " (ya tiene una agendada: respétala)" : ""}.`,
     );
   }
 

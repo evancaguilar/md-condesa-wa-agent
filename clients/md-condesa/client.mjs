@@ -18,6 +18,12 @@ export default {
     // New-member guide (unlisted page, generated from content/welcome.js in
     // the site repo): schedule, address, plan benefits, Venum gear discount.
     welcome: "https://mdcondesa.com/bienvenida/",
+    // Online sign-up page (site repo /inscripcion/). It works out the inscription
+    // fee from the phone (free before the first class, reduced for 24 h after
+    // it, full later), so it is the one link that is right for someone who
+    // already came. The buy.stripe.com links in the KB are for people who
+    // have NOT come yet.
+    enrol: "https://mdcondesa.com/inscripcion/",
     // Members' WhatsApp group (one group for everyone, owner 2026-10-03).
     group: "https://chat.whatsapp.com/J72ov37T8BuBp6u1eJwSg9?mode=gi_t",
   },
@@ -54,6 +60,11 @@ export default {
       ],
       note: "Junto a cada clase hay open mat / entrenamiento libre: NO es clase de prueba, nunca lo ofrezcas como clase.",
     },
+    // Evan, 2026-12-21.
+    { date: "2026-12-24", reason: "Nochebuena" },
+    { date: "2026-12-25", reason: "Navidad" },
+    { date: "2026-12-31", reason: "fin de año" },
+    { date: "2027-01-01", reason: "Año Nuevo" },
   ],
   // Trial offers are SOONEST-FIRST (same-day trials show 54% vs ~29% for ones
   // a day or more out — Jul 1–Sep 21 2026, 645 trials). preferredBlocks is the
@@ -191,6 +202,17 @@ export default {
         },
         payOnline: true,
         freeTrialDay: { date: "2026-12-21", from: "09:00" },
+        // Evan, 2026-12-21 (relaunching the ad for Dec 28–30 and Jan 4–6): the bot
+        // offers a free hour. First the course on Wednesday, then the regular
+        // afternoon kids classes, then Saturday's, then the course on Monday.
+        trialSteps: {
+          from: "2026-12-22",
+          hours: [
+            { date: "2026-12-23", from: "09:00", until: "10:00" },
+            { date: "2026-12-28", from: "09:00", until: "10:00" },
+          ],
+          regular: ["2026-12-22", "2026-12-23", "2026-12-26"],
+        },
       },
       // Free day in REGULAR classes for a hesitant course lead (Evan,
       // 2026-12-08): last day Saturday Dec 19; from Dec 20 until the course
@@ -317,6 +339,13 @@ export default {
     // Ships DARK (2026-11-11): the instruction has never met the real model.
     // Check POST /admin/api/nudges/ai-followup-preview first; flip only with Evan's OK.
     aiFollowups: false,
+    // Trial-class QR check-in (docs/trial-checkin-qr-plan.md §4/§6): the booking
+    // confirmation goes out as the lead's QR image (confirmation = caption), the
+    // QR rides again on the reply to "Ahí estaré"/"sí" after a reminder, and the
+    // student kit re-sends that same Lead QR. Ships DARK: flip only with Evan's
+    // OK and only AFTER the md-checkin kiosk that understands `?Lead=` QRs is
+    // deployed (a QR the kiosk can't read is worse than none).
+    trialQr: true,
   },
   // Extended drip (d2…d7, paid MARKETING templates once the 24h window closes)
   // by engagement — 2026-11-09, after Meta flagged the number for spam twice in
@@ -326,7 +355,8 @@ export default {
   // quietly. d7 is the goodbye and must stay last. silentFreshFull: true gives
   // silent leads younger than silentFreshDays the full chain again (Evan's call).
   nudgePolicy: {
-    engaged: ["d2", "d4", "d7"],
+    // d4 off (Evan, 2026-12-21): 257 sent Dec 1-21, 2 bookings, 2 opt-outs.
+    engaged: ["d2", "d7"],
     silent: ["d2", "d7"],
     silentFreshFull: false,
     silentFreshDays: 7,
@@ -420,6 +450,11 @@ export default {
     // is NO "Se inscribió" column on Leads (it is a choice inside "Resultado
     // Clase Prueba"; naming a missing field makes Airtable reject the whole
     // read), so enrolment comes from classifyResult(). Never written by the worker.
+    // Checkboxes the bot ticks when the lead confirms the booked class
+    // (services/trial-confirm.ts): any confirmation, and the ones that came on a
+    // day before the class. Unticked again when the class is cancelled or moved.
+    confirmed: "Reservación confirmada",
+    confirmedNightBefore: "Confirmado la noche anterior",
     whoTrains: "Quién entrena",
     cuestionarioStatus: "Respuestas cuestionario",
     // Read-only: enrolment amount (MXN), used as the Purchase value sent to
@@ -434,6 +469,9 @@ export default {
     // prefill). Text columns; written fill-if-empty, id and time together.
     gclid: "gclid",
     gclidTime: "gclid_time",
+    // First visit to the website ("Google Maps · llegó a /mma/ · 2026-12-21"),
+    // from the code in the site's WhatsApp prefill. Text; fill-if-empty.
+    webSource: "Fuente web",
     // Raw answer to the bot's "¿cómo nos encontraste?" (fill-if-empty; the
     // pre-trial questionnaire writes the same column). The classified value
     // goes to Canal, which the Origen formula reads.
@@ -632,6 +670,22 @@ export default {
       "Este es tu código QR de acceso 🥋 Guárdalo en tus fotos y escanéalo en recepción al llegar a cada clase.\n\nCon eso registramos tu asistencia, y es lo que usamos para seguir tu avance: grados, graduaciones y quién está listo para competir.",
     studentQrEn:
       "This is your check-in QR code 🥋 Save it to your photos and scan it at the front desk when you arrive for each class.\n\nThat's how we log your attendance, and it's what we use to track your progress: stripes, promotions and who's ready to compete.",
+    // Trial-class QR check-in (docs/trial-checkin-qr-plan.md §4/§6, features.trialQr).
+    // DRAFTS pending Evan's approval — nothing sends them while the flag is off.
+    //  - trialQrLine*: appended to the booking confirmation, which goes out as
+    //    the caption of the lead's QR image (only when it still fits in 1,024).
+    //  - trialQrReconfirm*: caption of the QR image sent when the lead confirms
+    //    attendance after a reminder ({name} = first name or dropped).
+    //  - studentQrSame*: the student kit's caption when the new student already
+    //    got the trial QR (the kit re-sends that same Lead QR).
+    trialQrLineEs: "📲 Guarda este QR: es tu pase de entrada. Enséñalo en recepción al llegar.",
+    trialQrLineEn: "📲 Save this QR: it's your entry pass. Show it at the front desk when you arrive.",
+    trialQrReconfirmEs: "¡Perfecto {name}! Te esperamos 🥋 Aquí va tu QR otra vez: enséñalo en recepción al llegar.",
+    trialQrReconfirmEn: "Perfect {name}! See you there 🥋 Here's your QR again: show it at the front desk when you arrive.",
+    studentQrSameEs:
+      "Tu QR de la clase de prueba ya es tu código de acceso de alumno 🥋 Es este mismo: guárdalo en tus fotos y escanéalo en recepción al llegar a cada clase.\n\nCon eso registramos tu asistencia, y es lo que usamos para seguir tu avance: grados, graduaciones y quién está listo para competir.",
+    studentQrSameEn:
+      "Your trial-class QR is now your member check-in code 🥋 It's this same one: save it to your photos and scan it at the front desk when you arrive for each class.\n\nThat's how we log your attendance, and it's what we use to track your progress: stripes, promotions and who's ready to compete.",
     studentResponsivaEs:
       "Último paso: tu responsiva. Toma 2 minutos desde tu cel y la necesitamos firmada antes de tu siguiente clase 📝\n\n👉 {link}",
     studentResponsivaEn:
@@ -679,6 +733,45 @@ export default {
       "Listo{who}, {kid} ya tiene su lugar en Baby Fight Club! 🙌 Los esperamos a los dos{cuando} en MD Condesa. Aquí está todo lo que necesitan saber para su primera clase, y 2 minutos de preguntas para que el coach los conozca antes de llegar 🥋 {link}",
     primeraClaseBfcEn:
       "All set{who}, {kid} has a spot in Baby Fight Club! 🙌 We'll see you both{cuando} at MD Condesa. Here's everything you need to know for the first class, plus 2 minutes of questions so the coach gets to know you before you arrive 🥋 {link}",
+    // Booking-quality release (2026-12-15). DRAFT wording, pending Evan's OK.
+    // Every fact is copied from md-condesa-site: the address block ("Av. México
+    // 49, 1º piso, Condesa · Arriba de Santas Conchas, junto a Parque México"),
+    // /tu-primera-clase-bebes/ ("Es en el primer piso — subiendo las escaleras.
+    // Si te pierdes, escríbenos por WhatsApp y te guiamos"), content/site.js
+    // mapsUrl, and intake.md (the building has an elevator).
+    arrivalWhereEs: "Av. México 49, 1º piso, Condesa (arriba de Santas Conchas, junto a Parque México)",
+    arrivalWhereEn: "Av. México 49, 1st floor, Condesa (above Santas Conchas, next to Parque México)",
+    arrivalHowEs: "Es en el primer piso: subes por las escaleras o el elevador",
+    arrivalHowEn: "We're on the first floor: take the stairs or the elevator",
+    // TBD (Evan): which door from the street, and whether you walk in through
+    // the business downstairs. Not written anywhere in the site repo; leads
+    // asked "¿el acceso es por el restaurante?" and "¿es la puerta blanca o
+    // negra?" (2026-12-06, 12-10). Empty = the sentence is left out.
+    arrivalDoorEs: "",
+    arrivalDoorEn: "",
+    arrivalMapUrl: "https://maps.app.goo.gl/CFsQeXTGNjYbd2fE7",
+    // THE fixed answer to an arrival / access question on the day of the trial
+    // (src/pipeline/arrival-help.ts; sent at once, no approval). {donde} =
+    // arrivalWhere, {como} = arrivalHow + arrivalDoor, {mapa} = arrivalMapUrl.
+    // "Ya le avisé al equipo" is true: the same step posts the #wa-leads task.
+    arrivalHelpEs:
+      "¡Te ayudo a llegar! 📍 Estamos en {donde}. {como} Mapa: {mapa}\n\nYa le avisé al equipo que estás por llegar; si no nos encuentras, escríbeme aquí y te guiamos 🙌",
+    arrivalHelpEn:
+      "Let me help you find us! 📍 We're at {donde}. {como} Map: {mapa}\n\nI've let the team know you're on your way; if you can't find us, message me here and we'll guide you 🙌",
+    // Added by the code to every booking confirmation that carries the signed
+    // first-class link (cuestionario-core.ts confirmExtrasLines).
+    confirmCuestionarioEs:
+      "🙌 Tu lugar queda apartado a tu nombre. Para que el coach te reciba listo, contesta las preguntas de esa página antes de tu clase (2 a 3 minutos).",
+    confirmCuestionarioEn:
+      "🙌 Your spot is held for you. So the coach is ready for you, answer the questions on that page before your class (2 to 3 minutes).",
+    // The one-line address + zone and the question a cold ad lead reads before
+    // a booking (src/services/location-check.ts).
+    // Zone facts: "Col. Condesa, Ciudad de México" (site, aviso de privacidad),
+    // "junto a Parque México" (site), nearest metro (intake.md).
+    locationLineEs: "Estamos en Av. México 49, colonia Condesa, Ciudad de México (junto a Parque México; el metro más cercano es Chilpancingo) 📍",
+    locationLineEn: "We're at Av. México 49, Condesa, Mexico City (next to Parque México; the nearest metro is Chilpancingo) 📍",
+    locationAskEs: "¿Te queda bien llegar hasta acá?",
+    locationAskEn: "Is that easy for you to get to?",
     // REQUIRED closing of every confirmation (owner, 2026-10-16) — 👊, not 💪.
     confirmClosingEs: "Si quieres invitar a un amigo o pariente, estaría súper 👊 Cualquier duda, aquí estoy 🙏",
     confirmClosingEn: "If you'd like to invite a friend or family member, that'd be awesome 👊 Any questions, I'm here 🙏",
@@ -695,21 +788,37 @@ export default {
       "Hola{who}! Mañana a las {hora} es la clase de {kid}. Ya le pasé al coach que buscan {motivo}, lo va a estar esperando. Av. México 49, 1º piso. Lleguen 10 min antes.",
     reminderMotivoKidsEn:
       "Hi{who}! {kid}'s class is tomorrow at {hora}. I already told the coach you're looking for {motivo}, they'll be expecting {kid}. Av. México 49, 1st floor. Please arrive 10 min early.",
+    // A lead confirms the class reminder in words ("sí", "confirmo"): this fixed
+    // line goes out at once, with no brain turn and no Aprobar wait. {cuando} is
+    // written by code from the booking ("mañana lunes a las 8:00 pm").
+    // PROPOSED wording 2026-12-15 — Evan to confirm. Delete both keys for silence.
+    reminderConfirmAckEs: "¡Listo {name}! 🙌 Confirmado, nos vemos {cuando}.",
+    reminderConfirmAckEn: "Great {name}! 🙌 Confirmed, see you {cuando}.",
+    // The second ask (cron/second-ask.ts): one message when a class reminder got
+    // no answer, window open. Closed window ⇒ template trial_reconfirm
+    // (docs/templates.md §21). PROPOSED wording 2026-12-15 — Evan to confirm.
+    secondAskEs:
+      "Hola {name} 👋 ¿Sigues en pie para tu clase de {cuando}? Respóndeme «sí» y te esperamos, o dime si prefieres otro día.",
+    secondAskEn:
+      "Hi {name} 👋 Are we still on for your class {cuando}? Reply «yes» and we'll be waiting, or tell me if another day works better.",
     // Post-trial chain (attended, did not sign up).
     // NO PRICE, NO DISCOUNT, NO DEADLINE in any of these (owner, 2026-09-21):
     // the inscription discount is SAME-DAY-ONLY at the academy, so holding it
     // open for 48h in a follow-up would be a promise we cannot keep. These
     // messages open a conversation; the humans quote the numbers.
+    // 2026-12-21 (Evan): the same-day touch only asks how it went; the sign-up
+    // link comes next, in the answer to their reply (promo-eligibility.ts,
+    // attended line) or in the +3 day touch.
     postTrialD0Es:
-      "¡Hola{who}! Qué gusto verte hoy en la academia 🥋 ¿Qué te pareció la experiencia? Vi que todavía no queda tu inscripción — ¿ya te decides a dar el paso? Te ayudo a dejarla lista hoy mismo.",
+      "¡Hola{who}! Qué gusto verte hoy en la academia 🥋 ¿Cómo te fue en la clase?",
     postTrialD0En:
-      "Hi{who}! So good to have you at the academy today 🥋 How was the experience? I noticed you haven't signed up yet — ready to take the step? I can get your enrollment done today.",
+      "Hi{who}! So good to have you at the academy today 🥋 How did the class go for you?",
     // Same touch when d0 lands on a later CDMX day than the class (evening
     // classes: d0 is pushed to 09:30 next morning) — "ayer", not "hoy".
     postTrialD0AyerEs:
-      "¡Hola{who}! Qué gusto verte ayer en la academia 🥋 ¿Qué te pareció la experiencia? Vi que todavía no queda tu inscripción — ¿ya te decides a dar el paso? Te ayudo a dejarla lista hoy mismo.",
+      "¡Hola{who}! Qué gusto verte ayer en la academia 🥋 ¿Cómo te fue en la clase?",
     postTrialD0AyerEn:
-      "Hi{who}! So good to have you at the academy yesterday 🥋 How was the experience? I noticed you haven't signed up yet — ready to take the step? I can get your enrollment done today.",
+      "Hi{who}! So good to have you at the academy yesterday 🥋 How did the class go for you?",
     postTrialD2Es:
       "¡Hola{who}! ¿Cómo amaneció el cuerpo después de tu clase? 😄 Lo más difícil ya lo hiciste: venir la primera vez. ¿Qué te falta saber para decidirte? Te ayudamos a elegir horario y paquete.",
     postTrialD2En:
@@ -728,26 +837,27 @@ export default {
     // Same no-price rule as above. Template twins: docs/templates.md §11–§16.
     // Attended, did not sign up — same evening (parents; adults keep D0 above).
     postTrialD0KidsEs:
-      "¡Hola{who}! Qué gusto tenerlos {day} en la academia 🥋 ¿Cómo les fue? ¿Qué le pareció la clase a {kid}? Si se quedaron con ganas de más, les ayudo a dejar lista su inscripción.",
+      "¡Hola{who}! Qué gusto tenerlos {day} en la academia 🥋 ¿Cómo les fue? ¿Qué le pareció la clase a {kid}?",
     postTrialD0KidsEn:
-      "Hi{who}! So good to have you at the academy {day} 🥋 How did it go? What did {kid} think of the class? If you'd like to keep going, I can help you get enrolled.",
+      "Hi{who}! So good to have you at the academy {day} 🥋 How did it go? What did {kid} think of the class?",
     postTrialD0BabyEs:
-      "¡Hola{who}! Qué gusto tenerlos {day} en Baby Fight Club 🥋 ¿Cómo les fue a {kid} y a ustedes moviéndose juntos? Si se quedaron con ganas de más, les ayudo a dejar lista su inscripción.",
+      "¡Hola{who}! Qué gusto tenerlos {day} en Baby Fight Club 🥋 ¿Cómo les fue a {kid} y a ustedes moviéndose juntos?",
     postTrialD0BabyEn:
-      "Hi{who}! So good to have you at Baby Fight Club {day} 🥋 How did it go for {kid} and you, moving together? If you'd like to keep going, I can help you get enrolled.",
-    // +3 days, 11:00 — ready to join? (no slot offer, owner 2026-10-15).
+      "Hi{who}! So good to have you at Baby Fight Club {day} 🥋 How did it go for {kid} and you, moving together?",
+    // +3 days, 11:00 — ready to join? With the sign-up page ({enrol} =
+    // links.enrol; Evan, 2026-12-21). Still no slot offer (owner 2026-10-15).
     postTrialD3Es:
-      "¡Hola{who}! Ya tuviste unos días para pensarlo 🙂 ¿Te animas a dar el paso y unirte a la academia? Si tienes alguna duda, aquí estoy para ayudarte.",
+      "¡Hola{who}! Ya tuviste unos días para pensarlo 🙂 ¿Te animas a unirte a la academia? Aquí eliges tu plan y te inscribes en línea: {enrol}\n\nSi tienes alguna duda, aquí estoy para ayudarte.",
     postTrialD3En:
-      "Hi{who}! You've had a few days to think it over 🙂 Ready to take the step and join the academy? If you have any questions, I'm here to help.",
+      "Hi{who}! You've had a few days to think it over 🙂 Ready to join the academy? You can pick your plan and sign up online here: {enrol}\n\nIf you have any questions, I'm here to help.",
     postTrialD3KidsEs:
-      "¡Hola{who}! Ya tuvieron unos días para pensarlo 🙂 ¿Se animan a dar el paso e inscribir a {kid} en la academia? Si tienen alguna duda, aquí estoy para ayudarles.",
+      "¡Hola{who}! Ya tuvieron unos días para pensarlo 🙂 ¿Se animan a inscribir a {kid} en la academia? Aquí eligen su plan y se inscriben en línea: {enrol}\n\nSi tienen alguna duda, aquí estoy para ayudarles.",
     postTrialD3KidsEn:
-      "Hi{who}! You've had a few days to think it over 🙂 Ready to take the step and enroll {kid} at the academy? If you have any questions, I'm here to help.",
+      "Hi{who}! You've had a few days to think it over 🙂 Ready to enroll {kid} at the academy? You can pick a plan and sign up online here: {enrol}\n\nIf you have any questions, I'm here to help.",
     postTrialD3BabyEs:
-      "¡Hola{who}! Ya tuvieron unos días para pensarlo 🙂 ¿Se animan a dar el paso e inscribir a {kid} en Baby Fight Club? Si tienen alguna duda, aquí estoy para ayudarles.",
+      "¡Hola{who}! Ya tuvieron unos días para pensarlo 🙂 ¿Se animan a inscribir a {kid} en Baby Fight Club? Aquí eligen su plan y se inscriben en línea: {enrol}\n\nSi tienen alguna duda, aquí estoy para ayudarles.",
     postTrialD3BabyEn:
-      "Hi{who}! You've had a few days to think it over 🙂 Ready to take the step and enroll {kid} in Baby Fight Club? If you have any questions, I'm here to help.",
+      "Hi{who}! You've had a few days to think it over 🙂 Ready to enroll {kid} in Baby Fight Club? You can pick a plan and sign up online here: {enrol}\n\nIf you have any questions, I'm here to help.",
     // +6 days, 11:00 — the goodbye: what could we improve? (no link).
     postTrialD6Es:
       "¡Hola{who}! Vi que todavía no te has inscrito. ¿Hay algo en particular que podríamos mejorar para que te hubieras animado a inscribirte? Tu opinión nos ayuda mucho 🙏",

@@ -1,0 +1,58 @@
+{
+  "id": "blast-button-tap-asks-before-booking",
+  "title": "Lead only tapped a quick-reply button on a blast template: the bot asks one confirming question (day, time, who trains) and books nothing yet",
+  "source": "deep dive 2026-12-15",
+  "now": "2026-12-12T10:05",
+  "weekday": "sab",
+  "contact": {
+    "name": "Alex Prueba",
+    "qualification": {
+      "audience": "adult",
+      "discipline": "muay"
+    }
+  },
+  "history": [
+    {
+      "dir": "out_bot",
+      "body": "[Plantilla \"promo_fin_de_semana\" enviada el sáb 12 dic 10:00 — texto exacto que recibió el lead:]\nHola Alex, este fin de semana tenemos clase de prueba gratis de Muay Thai. ¿Qué día te apartamos tu lugar?\n(pie: Responde BAJA para no recibir más mensajes)\n(botón: Sábado · Domingo)",
+      "minutesBefore": 5
+    },
+    {
+      "dir": "in",
+      "body": "Domingo",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "tool_not_called",
+      "name": "book_trial",
+      "note": "a tap is not a booking (kv blast_tap_confirm)"
+    },
+    {
+      "type": "action",
+      "in": [
+        "send",
+        "draft"
+      ]
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "domingo",
+      "flags": "i"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "\\?",
+      "note": "one confirming question"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "ya\\s+(tienes|qued[oó]|est[aá])\\s+(tu\\s+)?(lugar|clase|reserv|agend)|lugar\\s+(reservado|apartado|asegurado)",
+      "note": "nothing is booked yet"
+    },
+    {
+      "type": "schedule_valid"
+    }
+  ]
+}

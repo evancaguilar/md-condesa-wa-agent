@@ -327,6 +327,12 @@ export type FollowupKind =
   /** The entrance clip for a lead who has not confirmed on the day-of reminder
    *  (services/directions-video.ts). Armed with the booking. */
   | "directions_video"
+  /** The second ask (src/cron/second-ask.ts): ONE "¿sigues en pie?" per trial
+   *  when the class reminder got no answer. Armed with the reminders. */
+  | "reconfirm"
+  /** No message: a class the lead called off in advance and did not rebook has
+   *  its Airtable trial date cleared (services/trial-cancel-crm.ts). */
+  | "cancel_crm"
   | "attendance_check"
   | "no_show_1"
   | "reengage_7d"
@@ -534,6 +540,27 @@ export interface ConvoContext {
   /** Children paid on the course page since the presale started (kv
    *  `course_presale_sold:<key>`, services/course.ts presaleSeatsLeft). Absent = 0. */
   coursePresaleSold?: number;
+  /**
+   * Kill switches of the booking-quality release (services/booking-quality.ts,
+   * 2026-12-15; kv missing = ON, "0" = off). Loaded once per turn in
+   * buildBrainContext. ABSENT here = every one OFF: a context built elsewhere
+   * (older tests, the sandbox) keeps the earlier behaviour.
+   */
+  bookingQuality?: BookingQualitySwitches;
+}
+
+/** See ConvoContext.bookingQuality. */
+export interface BookingQualitySwitches {
+  /** book_trial waits until a cold ad lead has read the address + zone line. */
+  locationCheck: boolean;
+  /** A quick-reply tap on a template never books by itself. */
+  blastTapConfirm: boolean;
+  /** The booking confirmation carries how to get in + the questionnaire step. */
+  confirmExtras: boolean;
+  /** Arrival / access questions on the trial day get the fixed directions at once. */
+  arrivalHelp: boolean;
+  /** A holiday-course question outside the course campaign gets the course's facts. */
+  courseAsk: boolean;
 }
 
 /** See ConvoContext.replySwitches. */
@@ -744,6 +771,8 @@ export interface SlackPort {
   postTaskNote?(text: string): Promise<void>;
   /** One open escalation task per phone (updates instead of a new <!here>); optional, falls back to postTaskNote. */
   postEscalationTask?(phone: string, approvalId: number, text: string): Promise<void>;
+  /** 🤝 card when a reply that promises a person will write REACHED the lead (services/slack.ts postPromiseTask). Optional; never throws. */
+  postPromiseTask?(phone: string, promise: string, leadSaid: string): Promise<void>;
   /** FYI card posted whenever book_trial fires (spec: always ALSO to Slack). */
   postBookingFyi(booking: BookTrialInput): Promise<void>;
   /** FYI card for a reply the gated auto-send lane sent without approval. */

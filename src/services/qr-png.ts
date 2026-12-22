@@ -160,3 +160,12 @@ export async function qrPng(
 export function checkinUrl(alumnoId: string): string {
   return `https://mdcondesa.com/checkin?Alumno=${alumnoId}`;
 }
+
+/**
+ * The trial-class QR (docs/trial-checkin-qr-plan.md §3, fixed contract with the
+ * md-checkin kiosk): keyed by the LEADS record, so after enrolment the same
+ * code resolves to the member through the Lead's `Alumnos` link.
+ */
+export function trialCheckinUrl(leadRecordId: string): string {
+  return `https://mdcondesa.com/checkin?Lead=${leadRecordId}`;
+}

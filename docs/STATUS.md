@@ -1,16 +1,84 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-20** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-22** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
-### 2026-12-20: gift memberships in the knowledge base — branch `claude/vigilant-turing-m4r0hc`, committed, **NOT live until merged; merge the site first**
+### 2026-12-22: gift memberships in the knowledge base — shipped on Evan's OK
 
 Why: the site gets a gift-membership page (`mdcondesa.com/regalo/`, md-condesa-site same branch name) and Evan wants the bot to know it and sell it.
 
 - `intake.md` § «Regala una membresía»: 4 weeks of any plan at the one-payment price (the «Sin domiciliar» column), enrolment included, 90 days to activate, the page link, when to mention it (only when someone asks about gifts or wants to pay for another person's classes), and what to do when a recipient writes «me regalaron una membresía (plan, REG-…)»: congratulate, help pick the first class, hand off with reason `regalo activado` so the team confirms the alta. No `book_trial` for a recipient.
-- KB token limit 12 300 → 12 800 (`tools/compile-kb.mjs`): HEAD sat at ~12 262 and the section is ~470 tokens. **Evan to confirm the raise.**
+- KB token limit 12 300 → 12 800 (`tools/compile-kb.mjs`): HEAD sat at ~12 262 and the section is ~470 tokens.
 - No code change: no tool, guard or cron knows about gifts. The site does the sale, the Airtable table «Regalos» (`tblyJB3J4FOGYeym5`) is the record, Slack tells the team to create the membership when a gift is activated.
-- Eval case `gift-membership-asked-gets-page` validated for shape only: **`npm run evals` was NOT run** (no API key in the session). Run it before merging.
-- Order: the site branch must be live before this one, otherwise the bot sends a link that 404s.
+- Eval case `gift-membership-asked-gets-page` validated for shape only: **`npm run evals` was NOT run** (no API key in the session). Evan accepted shipping without them.
+- Recipient who continues after the 4 weeks: the $999 enrolment is waived (Evan, 2026-12-22).
+
+
+### 2026-12-21: approved recommendations — first message, booking, before / after class, QR — shipped on Evan's OK
+
+Merges the three branches that only existed on Evan's Mac (show-rate reminders, booking quality, trial QR; their entries are below) and adds what the deep dive asked for on top:
+
+- **Reminder switches now rest ON** (Evan approved the behaviour): `reminder_second_ask`, `reminder_confirm_words`, `unconfirmed_list`, `confirmation_crm`, `reschedule_crm`. "0" = off, like every other switch.
+- **Ad welcomes** (`src/cron/campaign-welcomes.ts`, one-shot): 9 campaigns now say where we are, that the first class is free, and end in "¿te queda bien la zona?"; the four adult ones also carry the KB's range ($1,996 a $2,996). A text Evan edited is left alone; old texts are in the file and in kv `campaign_welcome_was:<id>`. Not touched: course, Blindaje 8, website / Google; the Reto gets no price (none is written down).
+- **First price ask after that welcome**: one `<context>` line (prompt.ts `priceAlreadyGivenLine`) so the bot confirms the range instead of dodging.
+- **Voice-note list** (`src/cron/unconfirmed-list.ts`, kv `voice_note_list`): adults who confirmed, once each, 4 h to 45 min before class (morning classes: 20:15 the evening before), in #wa-leads. Skips anyone staff wrote to in the last 12 h.
+- **After class**: the same-evening touch only asks how it went. The sign-up page (`links.enrol`, mdcondesa.com/inscripcion/, which works out the inscription fee from the phone) goes in the answer to their reply (attended line) and in the +3 day touch. Classes at 7 pm or later still get the touch at 09:30 next morning (Evan's 2026-10-03 rule).
+- **Day 2 / day 7 rewritten**; closed-window versions are new templates tried first, with the approved v1 as fallback (`nudge_d2v2_*`, `nudge_d7v2_*`, `post_trial_d3v2*`).
+- **Templates submitted by the worker** on the first tick (`src/cron/template-seed-show-rate.ts`, 20 templates, docs/templates.md §22). Meta's verdicts arrive in #evan-alerts.
+- **Booking confirmation** says the spot is held in the lead's name. **QR on the confirm reply** drops "otra vez" for a lead who never got the booking QR.
+
+**Not verified:** `npm run evals` NOT run (no API key here) although `src/brain/` changed; three eval cases added. Nothing was seen on a real phone. No hold-out group: compare attended trials per week before / after.
+
+**Waiting on Evan:** the entrance-door sentence (`copy.arrivalDoorEs/En`, empty).
+
+### 2026-12-21: day-4 nudge off
+
+- `nudgePolicy.engaged` is now d2 + d7, same as silent (Evan). Dec 1–21: 257 day-4 sends, 2 bookings, 2 opt-outs.
+- `processExtendedNudge` now checks the chain for a uniform policy too, so day-4 rows armed before this change close quietly instead of sending. In the ops note they count as "silent".
+- To bring it back: add "d4" to `engaged` in client.mjs.
+
+### 2026-12-21 (night): Curso de Invierno — the bot offers a free hour again — branch `feat/course-trial-steps`
+
+Why: Evan relaunched the poster ad for Dec 28–30 and Jan 4–6 and wants the bot to offer a one-hour trial: the course on Wed Dec 23 (9–10 am), else a regular afternoon kids class (Tue 22 / Wed 23), else Saturday Dec 26, else the course on Mon Dec 28 (9–10 am).
+
+- Config `courses[0].presale.trialSteps` (from Dec 22; steps expire on their own; over Mon Dec 28 9:00, then no free class as before). Off with kv `course_presale` = "0". Remove the key + `npm run build` to retire it.
+- The course hour is never booked: a person confirms (hand-off phrase, `escalation_reason "hora gratis <día> Curso de Invierno"`). Regular classes: `book_trial`, only on those three dates, one per lead, no residency question.
+- A parent ready to enrol goes straight to the close.
+- Tests: `test/course-trial-steps.test.ts`; three date checks in `test/course-presale.test.ts` moved out of the new window. **`npm run evals` NOT run** (no API key in the session).
+- `closedDates` (Evan): Dec 24, 25, 31 and Jan 1 closed. They were in no code before; a panel note does not block book_trial.
+- Not verified: that Saturday Dec 26 runs the normal schedule (add a closure in client.mjs / the panel if it does not).
+
+### 2026-12-21: enrolled welcome, guide link marks "already celebrated" for online sign-ups
+
+Why: the new-member guide (mdcondesa.com/bienvenida/) now opens with a one-time full-screen celebration, so people enrolled at the front desk get the same moment as the website's "listo" screen. Someone who just paid online already saw it. What: `guideLinkFor` (src/services/online-enrol.ts) adds `visto=1` to the guide link of the free-form enrolled welcome when the `online_enrol:<recordId>` marker is fresh; everyone else gets the plain link. The `student_welcome` template (closed window) has a fixed link, so there the page's own once-per-browser rule is the only guard.
+
+### 2026-12-21: «Fuente web» for WhatsApp leads (where the visitor first reached the site) — branch `claude/project-thread-ukn7ca`, committed locally, **NOT pushed / NOT deployed**
+
+Why: a lead who tapped a WhatsApp button on mdcondesa.com arrived with no trace of how he found the site unless he came from a Google ad.
+
+- **Site** (`attribution.js?v=13`, md-condesa-site same branch): every link to the bot's number keeps its text and ends with a 6-character code; the page POSTs `{code, src, ts}` to `/g` when the person taps WhatsApp (`src` = "Google Maps · llegó a /mma/ · 2026-12-21"). Google-ad clicks keep `{code, kind, id, ts}` at page load and now add `src`.
+- **`/g`**: accepts a `src` with or without a click (one line, ≤ 100 characters), in the same kv row `gref:<code>`. Codes with only a source have their own daily cap (`gref_src_day:<date>`, 1000), so they can't crowd out ad clicks. A click stored without a source gains one if the same click is reported again. Same 90-day cleanup.
+- **Inbound**: code stripped as before (known or not); the source goes to the bubble's `meta.webSource` and kv `wsrc:<phone>` (first one wins). Gate order, campaign tagging, ad attribution and the "¿cómo nos encontraste?" question are unchanged.
+- **Airtable**: `Leads.Fuente web` (`airtableLeads.webSource` in client.mjs) only when empty, in its own PATCH after the lead sync: a refusal is logged and costs nothing else. A known lead with an empty column is filled too.
+- No D1 migration, no switch (the Google-click code has none). To retire it: remove `webSource` from client.mjs + build.
+- **Deploy order: this worker first, then the site.** The previous version answers 204 to a `src`-only POST without storing it, and the page then marks it as sent.
+- Tests: `test/web-source-2026-12-21.test.ts`.
+
+### 2026-12-21: online sign-ups get the welcome + student kit — branch `claude/project-thread-ukn7ca`, committed locally, **NOT pushed / NOT deployed**
+
+Why: a lead saw the ad, took the free trial, then paid his membership on the website days later. The site now marks the Leads record "Se inscribió" itself after an approved online payment, but the enrolled reaction is age-gated (trial between 1 day ahead and 14 days old), so someone with no trial date or an older one would get no welcome and no QR + responsiva.
+
+- **Route** `POST /api/enrolment/online` (`src/routes/online-enrol.ts`, wired in `src/index.ts` next to the course paid signal): `Authorization: Bearer <COURSE_PAID_SECRET>` (deliberately the same secret the site already holds; unset ⇒ 503). Body `{"recordId":"rec…","ref":"INS-XXXXXXXXXX"}` (`^rec[A-Za-z0-9]{14}$`, `^INS-[A-F0-9]{10}$`). Effect: kv `online_enrol:<recordId>` = now (epoch s), idempotent; `200 {ok:true}`. Sends nothing, touches no contact. The site calls it just BEFORE marking the lead.
+- **processResult** (`reactToResult`, enrolled branch only): a marker ≤ 48 h old makes the enrolment fresh even with a missing or old trial date (pure `enrolledReactionFresh`, `src/services/online-enrol.ts`). Everything else unchanged: opt-out still wins, `resultado:` marker and lock untouched, no change to no-show / attended. A kv read failure falls back to the age window.
+- **Switch** `online_enrol_welcome` (kv, missing = ON, "0" = off ⇒ marker still stored, nothing reads it); in `/admin/api/switches`.
+- Tests: `test/online-enrol-2026-12-21.test.ts` (11: route, freshness, processResult with/without marker, stale, opt-out). Docs: docs/airtable-enrolled-hook.md "Online sign-ups".
+- **Evan:** nothing to set on the Worker (the secret exists). Site side: md-condesa-site `/inscripcion/` must call the route before it marks "Se inscribió". Not live until pushed.
+### 2026-12-21: a promise that a person will write stays open until a person writes — branch `claude/project-thread-aibaqp` (PR, NOT merged; a pushed branch may already be served, see 2026-12-19 note)
+
+Why: a lead was told twice (one staff-edited draft, one auto-send) that "la persona del equipo te va a escribir". She thanked, the bot said "¡Felices fiestas!" back, and the chat left «Esperando respuesta»: the walk counted the bot's goodbye as the answer. The #wa-leads note had gone out at DRAFT time («El bot le va a decir… (borrador en Aprobar)»), read as an FYI, and also fired for drafts later discarded or replaced; the auto-sent promise itself only posted «Enviada automáticamente». Week of Dec 14–21: 10 chats with that promise; two waited 12 h+ overnight.
+
+- **Queue** (`src/services/unanswered.ts` `owedPromise` / `withOwedPromise`, `unanswered-db.ts` step 1b): a chat with a live hand-off marker is re-read even when the bot spoke last. The newest BOT promise (reply text or promo hand-off ack) with no staff message (`out_human` / `out_human_echo`) after it keeps the chat listed as 🤝 PROMESA, waiting since the promise. Bot replies never settle it; a staff message, «Ya lo atendí» (now also stamps kv `promise_done:<phone>`) or «Reactivar seguimiento» (cleared marker) does. A marker the tail covers with no promise in it (discarded / replaced draft) owes nothing; a marker older than the 12-message tail with no staff message stands in for the promise. Urgent rows already repeat in #wa-leads and #evan-alerts every 2 h (08:00–21:30). One more kv IN query per computation (six statements, no scans).
+- **Slack card** (`postPromiseTask` / `claimPromiseTask` in `src/services/slack.ts`, text in `pipeline/handoff.ts`): posted when the promise REACHED the lead — `deliverOrDraft` (direct send) and `runPostSendEffects` (approve / edit / auto-send). Names the lead, quotes the promising sentence, links the chat, button «🙋 Yo le escribo» (verb `promise_claim`, first click wins, card shows the owner). A second promise within 24 h edits the same card (no new @here). No card for students / bajas, or when a staff edit removed the promise. The draft-time note is gone; the owner's private-class alert is unchanged. kv `promise_task:<phone>`.
+- Tests: `test/unanswered.test.ts` (+5, the chat replayed), `test/handoff.test.ts`, new `test/promise-task-2026-12-21.test.ts`; 2672 green. No prompt / KB / brain change (evals not needed).
 
 ### 2026-12-19 (afternoon): Curso de Invierno — free trial day on Monday, only when the parent asks — branch `feat/course-free-monday`, committed locally, **NOT live until pushed**
 
@@ -91,6 +159,86 @@ Why: the site's thank-you page promises «Te escribimos por WhatsApp para confir
 - No new switch (`course_followups`, `course_free_day` as before). Details + the campaign #17 POLÍTICAS replacement: docs/curso-invierno-2026.md §7. Tests: `test/course-review-1215.test.ts`. Eval case `kid-picks-day-booked-without-name` validated only.
 
 **Not verified:** `npm run evals` (not run: persona/intake/src/brain changed — run it before pushing), live model, real traffic. The live chats behind fix 3 were not read (no D1 access in this session): the code paths that could drop the steps are listed in the branch's report.
+
+### 2026-12-15: show rate — reminders, confirmations, reschedules — shipped 2026-12-21 with every switch ON (see the top entry; the OFF column below is history)
+
+Why: Dec 1–14, adults who confirmed a reminder showed 71 % of the time; adults who did not, 3 %. Three weeks of sends showed why so few confirm and why some never get asked:
+
+- **A rebooked class got no reminders, then "no pudiste llegar".** Airtable keeps one row per lead, so after a missed class the row still says «No asistió». The send guard read that as "result marked" and cancelled day-before and same-day for the NEW class; two hours after it the no-show touch took the old mark as the answer. (12 of 12 cancelled `day_before` rows checked in Airtable had this.)
+- **English leads got no reminders at all**: `trial_reminder_day_before_en` / `_same_day_en` never sent once (0 messages vs ~200 each in Spanish); every row failed three times and was dropped.
+- **Two-person bookings got "mañana es tu clase" twice** in the same second (rows `rec…` and `rec…#1`; same-day had a one-per-date claim, day-before did not).
+- **A typed "sí" after the reminder went through the brain and Aprobar.** The day-before template has no buttons, so every answer to it is typed. One waited 20 h and left edited to "mañana martes" for a Monday class.
+- **Confirmations were recorded nowhere**, and a lead who cancelled in advance stayed on the Airtable agenda to be marked «No asistió».
+
+What changed (all pure modules + tests; nothing under `src/brain/`, persona or intake):
+
+- **Reminder coverage** — `src/cron/reminder-coverage.ts`. «No asistió» on a class that has not started no longer blocks its reminders (Asistió / Se inscribió still do); the mark is remembered as stale (kv `stale_no_show:<phone>`) so the no-show touch treats that class as unmarked and the chat evidence decides. One day-before per phone per class date (kv `day_before_sent:<phone>:<date>`). An English lead whose `_en` template fails gets the free-form English text (window open) or the Spanish template (closed). «Enviar confirmación» in Agenda follows the same rules. Safety net: an Airtable trial the booking sync has still not armed 30 min after the net first saw it gets its reminders, without a second confirmation message (checked every 15 min with the list's Airtable read). `detectLeadCancel` now reads "¿puedo modificar la fecha?".
+- **Confirmations recorded** — `src/services/trial-confirm.ts`. «Ahí estaré», the exact phrases, and a yes in words while the reminder is the last thing we said (`confirmsInWords`: "Sipi", "Sí confirmo", "claro, ahí nos vemos"; never "sí pero…", "creo que sí") write kv `trial_confirmed:<phone>` and, behind a switch, tick Airtable through `airtableLeads.confirmed` / `confirmedNightBefore` in client.mjs («Reservación confirmada», «Confirmado la noche anterior» — the second only when the yes came on an earlier day than the class). The ticks are cleared when the class is cancelled or moved. A recorded confirmation counts as evidence for the no-show gate (an unmarked class the lead confirmed is held for staff, as the button already was). Both columns are free today: 0 and 1 ticks on the 164 trials of Dec 1–14. `Confirmación En Turno` (70 of 164 ticked, by something outside this repo) is not touched.
+- **Fixed reply to a typed yes** — `src/pipeline/reminder-reply.ts` + step 5b' of the inbound pipeline (one call, `handleReminderReply`). A bare yes ends the turn with `copy.reminderConfirmAckEs/En` — "¡Listo Ana! 🙌 Confirmado, nos vemos mañana lunes a las 8:00 pm." — the day and hour written by code from the booking at send time. A yes with a question keeps its brain turn.
+- **Second ask** — `src/cron/second-ask.ts`, follow-up kind `reconfirm`. One "¿sigues en pie?" per trial: morning classes (before 12:00) at 19:30 the evening before, the rest 90 min after the same-day reminder, never under 45 min before class. One send-time decision with a closed reason list (confirmed, cancelled, lead wrote since the reminder, staff wrote, control humano, draft in Aprobar, declined, not a lead, booking changed, result marked, no reminder went out, quiet hours, too late). No retry slot: if it cannot go then, it does not go. Free-form (`copy.secondAskEs/En`) in the 24 h window; outside it the template `trial_reconfirm_es` (draft in docs/templates.md §21), only once Meta's catalog shows it APPROVED — until then the row closes quietly.
+- **Front-desk list** — `src/cron/unconfirmed-list.ts`, every 15 min 09:00–21:00 behind a kv claim, one Airtable read (trials from now to the end of tomorrow, so bookings with no bot chat are in). Posts to #wa-leads the unconfirmed trials as they come due — morning classes at 20:15 the evening before, others 45 min after the second-ask slot — each once: class time, programme, first name (and who trains), chat link or phone, last thing the lead said. Leaves out confirmed (chat or Airtable tick), cancelled, students, Perdido, and a lead who wrote in the last 2 h.
+- **Advance cancellations leave the agenda** — `src/services/trial-cancel-crm.ts`, follow-up kind `cancel_crm` (no message). A lead-side cancel / reschedule of a class that has not started clears `Fecha Clase Prueba` 30 min later (never after class start) unless the lead rebooked, someone changed the date, or the row says Asistió / Se inscribió. The #wa-leads cancel note says so. A rebook re-arms reminders for the new date (and, with the stale-mark fix above, they now actually send).
+
+**Switches** (all in `/admin/api/switches`). New convention: a switch with `startsOff` is on only at kv "1" — used for anything that sends new copy, posts a new kind of note to staff, or writes Airtable. Every older switch keeps "missing = ON".
+
+| kv key | Rests | What it gates |
+|---|---|---|
+| `reminder_coverage` | **ON** ("0" = off) | stale «No asistió», one day-before per date, English fallback, the unseen-booking net |
+| `reminder_second_ask` | **OFF** ("1" = on) | the second ask (applies to bookings armed after the flip) |
+| `reminder_confirm_words` | **OFF** | the fixed reply to a typed yes (off: recorded, the brain still answers) |
+| `unconfirmed_list` | **OFF** | the #wa-leads list |
+| `confirmation_crm` | **OFF** | ticking / unticking the two Airtable checkboxes |
+| `reschedule_crm` | **OFF** | clearing the Airtable date after an advance cancel |
+
+- **No D1 migration.** `followups.kind` has no CHECK; the new kinds are `reconfirm` and `cancel_crm`.
+- Tests: `test/show-rate-2026-12-15.test.ts` (22: each defect reproduced from a neutral fixture with the switch off, fixed with it on; fake CDMX clock; WhatsApp and Airtable stubbed). `test/wp2-chains.test.ts` no longer expects «No asistió» to skip a reminder. No change under `src/brain/`, persona or intake, so no eval run.
+
+**Not verified:** anything live — no WhatsApp send, no Airtable write, no Slack post was made. Specifically: that Meta's failure on the `_en` templates is the "template missing" kind the fallback catches (the fallback fires on any failure of the English template, so it should hold either way); the look of the #wa-leads list in Slack and whether 20:15 is before the front desk leaves; the two Airtable checkboxes accepting `true` / `false` through the API with `typecast`; that clearing a date does not trip an Airtable automation; the free-form copy and the template wording (proposals). The inbound pipeline edit is confined to step 5b' — the gate order is unchanged.
+
+**Evan to do:** (1) approve or edit the copy in `clients/md-condesa/client.mjs` — `reminderConfirmAckEs/En`, `secondAskEs/En`; (2) submit `trial_reconfirm_es` (docs/templates.md §21) and the two `_en` reminder templates (§2, §3) in WhatsApp Manager; (3) decide each OFF switch above; (4) say what `Confirmación En Turno` means and who ticks it; (5) say when the front desk stops for the day (the evening list is at 20:15) and whether a cancelled class should be cleared (built) or marked «Reprogramó» instead.
+
+### 2026-12-15: booking quality — shipped 2026-12-21 (see the top entry)
+
+Why: deep dive of the Dec 1–14 trials (adult leads from ads showed up to 7 %, organic 52 %). Each finding was checked against the code and the chats first. Goal: bookings that are more likely to show up, and no lead lost at the door.
+
+- **Address before booking** (`src/services/location-check.ts`, pure): the ad welcomes never said where the academy is. A cold ad lead (came from a Meta ad, not a student, has not attended, no booking on file) now gets the one-line address + "¿te queda bien llegar?" with the first slot offer (per-turn `<context>` line), and `book_trial` is refused until one of our messages named the street and the lead wrote back — or while their latest messages say it is far. "Vivo cerca" from the lead counts. Not on the course free day. The line is `copy.locationLine*` / `locationAsk*` in `client.mjs`.
+- **Booking confirmation** (`src/services/cuestionario-core.ts`): carries how to get in (`📍 Cómo llegar: …`, from `copy.arrival*`) and the questionnaire as the step that holds the spot (`copy.confirmCuestionario*`), before the closing; the booking is not blocked by it. Bot path and web-form path; the closed-window template is unchanged.
+- **Template button taps** (`src/pipeline/blast-reply.ts`, pure): while the lead has sent nothing but the button labels of our newest template, `book_trial` is refused and the turn asks ONE confirming question (day with date, time, who trains). A booking made in a chat where a button was tapped is remembered 48 h (kv `blast_booking:<phone>`); a soft "can't" in that time («es que trabajo», «no puedo», «me equivoqué») cancels the class and its reminders through `services/trial-cancel.ts` (inbound step 1c') and the turn offers another day. `pipeline/lead-cancel.ts` untouched.
+- **Arrival help** (`src/pipeline/arrival-help.ts`, pure; inbound step 4b, documented in docs/architecture.md §Inbound pipeline 5b): an arrival / access question from a lead with a trial today gets one fixed text at once — before the human-override pause and the approval queue — plus a `<!here>` task so someone goes to the door. Text only, lead only, once per 20 min; everything else falls through unchanged.
+- **Holiday course for any lead** (`src/services/course-ask.ts`, pure, separate from `course.ts`): a lead outside the course campaign who asks about a holiday course / camp while a course in the config is live gets a `<curso_vigente>` block (name, dates, ages, page). No prices or hours in it: they are on the page.
+- **Three small defects:** «(ver confirmación conjunta)» sent as the confirmation → the newest `followup_message` that is a real message wins, else the closing reply, else a ⚠️ on the human path (`brain/followup-note.ts pickConfirmationText`). A parent of a 3-year-old and a baby got the babies page twice → one signed link per program booked in the turn, never the same link twice. «¡Buenas noches!» approved at 07:15 → the opening greeting of an approved-as-is or timed-out draft follows the hour it is sent (`services/greeting-time.ts`); an edit by a person is left alone.
+- **Switches** (kv, missing = ON, "0" = off; all in `/admin/api/switches`, loaded in one query by `services/booking-quality.ts`): `location_check`, `blast_tap_confirm`, `confirm_extras`, `arrival_help`, `course_ask_any`. The two defect fixes in `followup-note.ts` and `greeting-time.ts` have no switch.
+- Tests: `test/booking-quality-2026-12-15.test.ts` (neutral fixtures), one assertion updated in `test/confirmacion.test.ts`. New eval cases: `ad-lead-picks-slot-before-address`, `ad-lead-read-address-yes-books`, `blast-button-tap-asks-before-booking`, `non-campaign-lead-asks-vacation-camp`. Eval contexts now run with the five switches on, as production does.
+
+**Not verified:** `npm run evals` was NOT run (no API key in the shell) — the model's behaviour with the new context lines and refusals is untested, including five existing ad-lead cases that now also get the address line. Nothing ran against the live model, real traffic or D1. The inbound glue of steps 1c' and 4b has no end-to-end test (their pure parts do). No one has seen the new confirmation or the arrival text on a phone.
+
+**Waiting on Evan:**
+1. **The entrance directions.** `copy.arrivalDoorEs/En` is empty (TBD): which door it is and whether you walk in through the business downstairs is not written on the site or in the KB, and leads asked exactly that. Until he writes it, the texts say only what the site says (Av. México 49, 1º piso, arriba de Santas Conchas, junto a Parque México; stairs or elevator; maps link).
+2. **Wording** of four drafts in `client.mjs` `copy`: `locationLineEs` + `locationAskEs` (the zone question), `arrivalHelpEs` (the arrival text), `confirmCuestionarioEs` ("Último paso para apartar tu lugar…"), `arrivalHowEs`.
+3. **Whether each of the five switches starts on** (default: all on at deploy). To ship one off: `POST /admin/api/switches {key, on:false}` right after the deploy, or tell us and the default changes.
+4. Optional, his call (a D1 write): add the address to the ad campaigns' welcome texts, so the lead reads it in the very first message.
+
+### 2026-12-21: trial-class QR check-in — shipped 2026-12-21, flag ON (built 2026-11-24)
+
+**2026-12-21, Evan's go:** copy approved as written; `features.trialQr: true`. Kiosk deployed by Evan the same day (md-checkin version 6d013f46, QR-only checkout `~/md-checkin-qr`). **At most two trial QRs per Leads record, ever** (Evan): one on the first booking confirmation (kv claim `trial_qr_book:<record>`; a rebook or a second confirmation path for the same record goes as plain text) and one on the first attendance-confirm reply (kv claim `trial_qr_reconfirm:<record>`, was once per phone per CDMX day). Every QR goes inside the 24 h window, so none is a paid template; a claim is given back whenever nothing was delivered. The student kit still re-sends the same QR on enrolment (it already sent a member QR before). Live once pushed to main; verify by the next booking confirmation arriving as an image (outbound meta `trialQr`).
+
+**NOT LIVE: nothing pushed, nothing deployed, flag `features.trialQr` off.** On 2026-12-15 the branch was committed, merged with `origin/main` (f97e34c; generated files rebuilt, not hand-merged) and the QR hooks were re-read against the merged code: they still sit on every free-form booking confirmation and on the reply to an attendance confirm. With the flag off every send, row and call order is the same as before (test/trial-qr.test.ts). Plan: docs/trial-checkin-qr-plan.md (§ "Built (agent side)"). Kiosk side: `~/md-checkin` branch `feat/trial-qr` (b7c82fd, QR work only; the coach page stays uncommitted there).
+
+**2026-12-21:** merged `origin/main` again (c81199c, 0 behind; 2,694 tests, build, dry-run green). Main's new entrance video on a day-of «Ahí estaré» (src/services/directions-video.ts) is kept on the QR path: with the flag on, the confirm gets the QR first, then the clip (once per lead). A clean QR-only kiosk checkout for the deploy is at `~/md-checkin-qr` (b7c82fd, no coach page).
+
+Go-live order (all Evan's): (1) deploy the md-checkin kiosk, (2) check "Pruebas de hoy" against Airtable, (3) OK the six draft copy keys (`trialQrLine*`, `trialQrReconfirm*`, `studentQrSame*` in clients/md-condesa/client.mjs), (4) set `features.trialQr: true`, `npm run build`, commit, (5) push.
+
+- **Attendance wins over the no-show chain (2026-12-15, live with the next push, no flag):** on "Asistió" the result watcher writes kv `trial_attended:<phone>:<YYYY-MM-DD CDMX of the class>` = the marking record id (`trialAttendedKey`, src/cron/post-trial.ts). Every no-show touch reads it before the Airtable re-read and stops (ops note `result_or_chat_stop: attended_marker`, no `stopChain`, so the attended chain survives). A "No asistió" on ANOTHER row of the same phone for that date is ignored (it used to cancel the attended chain and arm no-show d2 / d7); the SAME row going Asistió → No asistió is a correction: marker deleted, no-show branch as before. Why: the no-show chain re-reads one record, and a duplicate or sibling Leads row can be the one the kiosk marked. Tests: test/trial-attendance.test.ts (real SQLite, fake clock): scan before class, watcher lagging, mark after the first no-show touch, mark the next morning after a held chain, duplicate rows, same-row correction.
+- **The mark reaches the bot in up to 15 min, not 5:** syncBookings runs on `minute % 15 < 5` (src/cron/dispatcher.ts). The first no-show touch is at class + 2 h, so a scan at arrival is always seen in time.
+- **Open, needs Evan's decision:** (a) a visitor who comes on a DIFFERENT day than booked (kiosk button "Sí, toma clase hoy") or has no class date: the kiosk writes only `Resultado Clase Prueba`, so the post-trial chain is still timed from the booked date — booked more than a day ahead, or no date, arms nothing (`computePostTrialSequence`). Cleanest fix: that one button also writes `Fecha Clase Prueba` = now (a second field for the kiosk, which its rules say needs an explicit OK). (b) "Deshacer llegada" more than ~15 min after the scan leaves the attended chain armed (same as un-marking by hand in Airtable today).
+- **Checked read-only on 2026-12-15 (Airtable connector):** every Airtable name in the kiosk's `AT` map exists with the expected type (Leads: 18 fields, `Fecha Clase Prueba` dateTime, `Resultado Clase Prueba` multi-select with exactly "Asistió" / "No asistió" / "Se inscribió"; Alumnos: `Alumno`, `Teléfono` phoneNumber). The two `filterByFormula` strings themselves were NOT executed (the connector refuses raw formulas; no token on this machine).
+- **QR string:** `https://mdcondesa.com/checkin?Lead=<Leads record id>` (`trialCheckinUrl`, src/services/qr-png.ts).
+- **Booking confirmation = QR image + caption** (`sendTextWithTrialQr`, src/services/trial-qr.ts; pure rules in trial-qr-core.ts). Caption = confirmation text + blank line + `trialQrLine*` when ≤ 1,024 chars, else the text alone; text > 1,024, no Leads record id (explicit, or from the signed first-class link in the text), IG/FB, or a PNG/upload/Graph failure → the plain text exactly as before. Closed window / baja throw like `sendText`. Once the image is delivered nothing throws (outbound row and marker are best-effort), so nothing is sent twice. Wired into: the brain's direct/auto-confirmed booking send (`deliverOrDraft`), approved/edited/best-bet booking drafts (`approvalSender`, approvals.ts + slack.ts), `sendFirstClassConfirmation` (web form), the `trial_confirm` free-form fallback (followups.ts) and the Airtable-sync invite (`syncCuestionario` → `sendCuestionario` with `withTrialQr`). The admin / Airtable-automation invite sends and the post-confirmation fallback invite carry no QR. Closed-window templates (`primera_clase*`, `cuestionario_invite*`, `trial_confirm`) carry no QR in v1.
+- **QR again on the attendance confirm** (gate 5b', src/pipeline/inbound.ts): "Ahí estaré" (button or the typed CONFIRM phrases) and, flag on only, short typed affirmatives ("sí", "ok", "nos vemos"… whole message, `typedAffirmativeConfirms` in reminder-reply.ts) when a day_before / same_day reminder went out in the last 12 h AND is the newest outbound message. Record id = the reminder row's `airtable_record_id`. Once per phone per CDMX day; QR sent → no brain turn. Anything else (no record, already claimed today, send failed) → today's behaviour: silence / ack for CONFIRM phrases, the brain for affirmatives.
+- **Student kit:** flag on + kv marker + the Lead links to exactly one Alumno → the kit's image is the Lead QR with caption `studentQrSame*` (closed window: `student_qr` template with that image). Ops note adds "(el mismo QR de su clase de prueba)".
+- **Slack card:** booking-origin approvals get "📷 Se enviará con su QR de check-in" (flag on).
+- **kv keys:** `trial_qr_sent:<lead record id>` (QR delivered; the kit reads it), `trial_qr_book:<lead record id>` and `trial_qr_reconfirm:<lead record id>` (once-per-record claims, 2026-12-21). Outbound image rows: body = caption, meta `{type:"image", mediaId, caption, trialQr:<record id>, …caller's metaExtra}`. No D1 schema change; `trialReminderRows` now also selects `status, airtable_record_id` (same rows).
+- Not verified: nothing here was sent through real WhatsApp (QR scan from a phone screen, caption rendering, Graph upload) — all fakes. Camera, USB reader and the Chromebook are untested; the kiosk was only run in its local demo (fake Airtable).
 
 ### 2026-12-15: interest level per offer — pushed to main 2026-12-15 (branch `feat/lead-interest`)
 

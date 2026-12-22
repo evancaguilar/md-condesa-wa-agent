@@ -218,7 +218,7 @@ https://mdcondesa.com/regalo/ (Evan, 2026-12-20): cualquiera puede regalarle una
 Respuesta sugerida:
 > Sí, tenemos membresías de regalo 🎁 Son 4 semanas del plan que elijas, con la inscripción incluida. Eliges el plan, le escribes un mensaje y al pagar recibes un enlace para mandárselo cuando quieras: https://mdcondesa.com/regalo/
 
-**Quien RECIBIÓ un regalo** escribe «me regalaron una membresía (plan, REG-…) y quiero agendar mi primera clase»: ya está pagada y activada. Felicítalo, sin precios ni clase de prueba. Ayúdale a elegir día y hora de su primera clase con el horario (niños: primero la edad) y escala (motivo `regalo activado`) con plan, referencia y clase elegida para que el equipo confirme su alta. No uses book_trial.
+**Quien RECIBIÓ un regalo** escribe «me regalaron una membresía (plan, REG-…) y quiero agendar mi primera clase»: ya está pagada y activada. Felicítalo, sin precios ni clase de prueba. Ayúdale a elegir día y hora de su primera clase con el horario (niños: primero la edad) y escala (motivo `regalo activado`) con plan, referencia y clase elegida para que el equipo confirme su alta. No uses book_trial. Si pregunta qué pasa después: al terminar sus 4 semanas puede continuar con cualquier plan y **no paga la inscripción de $999** (Evan, 2026-12-22).
 
 ## Estacionamiento
 

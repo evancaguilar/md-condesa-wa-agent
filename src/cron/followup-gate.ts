@@ -29,6 +29,7 @@
 // guards and the send ceiling (followups.ts), the day-1 2 h gap claim, the
 // one-extended-step-per-day claim, the engagement policy and the d7 flag.
 
+import { SECOND_ASK_STOP_LABEL } from "./second-ask.js";
 import type { Contact, ProgramBand, Qualification } from "../types.js";
 import { SLOTS, type Slot } from "../brain/slots.gen.js";
 import { saysAdult } from "../brain/prompt.js";
@@ -599,7 +600,8 @@ export function gateStopNoteText(counts: ReadonlyMap<string, number>): string | 
   for (const [key, n] of [...counts.entries()].sort()) {
     total += n;
     const [reason, kind] = key.split(" ") as [FollowupStopReason, string];
-    parts.push(`${STOP_LABEL[reason] ?? COURSE_STOP_LABEL[reason] ?? reason} (${kind}) ${n}`);
+    const label = STOP_LABEL[reason] ?? COURSE_STOP_LABEL[reason] ?? (SECOND_ASK_STOP_LABEL as Record<string, string>)[reason] ?? reason;
+    parts.push(`${label} (${kind}) ${n}`);
   }
   if (total === 0) return null;
   return `🛑 Seguimientos frenados por el estado del chat: ${total} — ${parts.join(", ")}.`;

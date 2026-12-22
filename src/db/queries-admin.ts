@@ -850,14 +850,37 @@ export async function scheduledFollowupsOfKind(
 export async function trialReminderRows(
   db: D1Database,
   phone: string,
-): Promise<Array<{ kind: string; due_at: number }>> {
+): Promise<Array<{ kind: string; due_at: number; status: string; airtable_record_id: string | null }>> {
+  // status + airtable_record_id ride along for the trial QR on the confirm
+  // reply (features.trialQr): same rows, same index, just two more columns.
   const { results } = await db
     .prepare(
-      `SELECT kind, due_at FROM followups
+      `SELECT kind, due_at, status, airtable_record_id FROM followups
        WHERE phone = ?1 AND kind IN ('day_before', 'same_day') AND status IN ('scheduled', 'sent')`,
     )
     .bind(phone)
-    .all<{ kind: string; due_at: number }>();
+    .all<{ kind: string; due_at: number; status: string; airtable_record_id: string | null }>();
+  return results ?? [];
+}
+
+/**
+ * A phone's live pre-class rows with their note (the note carries the class
+ * start, "trial:<epoch>"): what pipeline/arrival-help.ts reads to know whether
+ * the lead has a trial today. Same UNIQUE(phone, kind, airtable_record_id)
+ * autoindex as trialReminderRows — no scan.
+ */
+export async function liveTrialRows(
+  db: D1Database,
+  phone: string,
+): Promise<Array<{ kind: string; note: string | null; due_at: number }>> {
+  const { results } = await db
+    .prepare(
+      `SELECT kind, note, due_at FROM followups
+       WHERE phone = ?1 AND kind IN ('trial_confirm', 'day_before', 'same_day', 'no_show_hoy')
+         AND status IN ('scheduled', 'sending', 'sent')`,
+    )
+    .bind(phone)
+    .all<{ kind: string; note: string | null; due_at: number }>();
   return results ?? [];
 }
 

@@ -256,6 +256,31 @@ export function coursePresaleFreeTrialDay(course: CourseConfig, now: number): { 
   return now < cdmxAt(f.date, f.from) ? f : null;
 }
 
+/** The free hours still ahead: the course's own (a person confirms) and the regular-class dates (book_trial). */
+export interface CourseTrialSteps {
+  hours: { date: string; from: string; until: string }[];
+  regular: string[];
+}
+
+/**
+ * Pure. The free one-hour trial the bot offers after the presale (Evan,
+ * 2026-12-21; config `presale.trialSteps`), or null: no such key, before its
+ * `from`, or its last course hour already started.
+ */
+export function coursePresaleTrialSteps(course: CourseConfig, now: number): CourseTrialSteps | null {
+  const t = course.presale?.trialSteps;
+  if (!t || coursePresalePhase(course, now) !== "over" || now < cdmxAt(t.from, "00:00")) return null;
+  const hours = t.hours.filter((h) => now < cdmxAt(h.date, h.from));
+  if (!hours.length) return null;
+  const today = cdmxDateStr(now);
+  return { hours, regular: t.regular.filter((d) => d >= today) };
+}
+
+/** Pure. The escalation_reason of a free course hour ("hora gratis miércoles 23 de diciembre Curso de Invierno"). */
+export function courseTrialHourReason(course: CourseConfig, hour: { date: string }): string {
+  return `hora gratis ${spanishDateLabel(hour.date)} ${course.name}`;
+}
+
 /** Pure. "lunes" for "2026-12-21". */
 function spanishWeekday(date: string): string {
   return spanishDateLabel(date).split(" ")[0]!;
@@ -328,6 +353,21 @@ export function coursePresaleText(course: CourseConfig, name: string, sold = 0):
  * offer and a person confirms it.
  */
 export function freeDayBookingError(track: CourseTrack | null, trialDate: string): string | null {
+  if (track?.presaleTrialSteps && !track.paid) {
+    const { hours, regular } = track.presaleTrialSteps;
+    if (!track.freeDayUsed && regular.includes(trialDate)) return null;
+    const c = track.course;
+    const h = hours[0]!;
+    const booked = track.freeDayUsed
+      ? "this lead already has (or took) a free class; do not book another one. "
+      : regular.length
+        ? `a free regular class for ${c.name} leads can only be booked on ${regular.map((d) => `${spanishDateLabel(d)} (${d})`).join(", ")}; trial_date ${trialDate} is not one of them. `
+        : `there are no free regular classes left for ${c.name} leads. `;
+    const hour = track.freeDayUsed
+      ? ""
+      : `The free hour of the course itself is never booked with this tool: the next one is ${spanishDateLabel(h.date)} from ${spanishClock(h.from)} to ${spanishClock(h.until)}; if the parent wants it, say a person from the team writes to confirm («una persona del equipo te escribe para confirmar» — that phrase hands the chat to the team) and never say the place is reserved. `;
+    return `${booked}${hour}End with send_reply.`;
+  }
   if (track?.presale && !track.paid) {
     const c = track.course;
     const price =
@@ -472,6 +512,8 @@ export interface CourseTrack {
   presaleSold?: number;
   /** The presale's free trial day can still be asked for (coursePresaleFreeTrialDay); only with `presale`. */
   presaleFreeTrialDay?: { date: string; from: string };
+  /** The free hour the bot offers after the presale (coursePresaleTrialSteps). */
+  presaleTrialSteps?: CourseTrialSteps;
 }
 
 /**
@@ -538,6 +580,8 @@ export function courseTrack(input: {
   if (presale && input.presaleSold) track.presaleSold = input.presaleSold;
   const freeTrialDay = presale ? coursePresaleFreeTrialDay(course, input.now) : null;
   if (freeTrialDay) track.presaleFreeTrialDay = freeTrialDay;
+  const trialSteps = presale ? coursePresaleTrialSteps(course, input.now) : null;
+  if (trialSteps) track.presaleTrialSteps = trialSteps;
   if (freeDayOn) {
     track.freeDayOn = true;
     const phase = presale ? null : courseFreeDayPhase(course, input.now);
@@ -546,6 +590,11 @@ export function courseTrack(input: {
     if (input.trialFirstOn === true && !presale) track.trialFirst = true;
   }
   return track;
+}
+
+/** Pure. A free regular class of this course can be booked on this track now (the residents-only rule does not apply to it). */
+export function courseFreeClassBookable(track: CourseTrack | null | undefined): boolean {
+  return !!track && !track.paid && (track.freeDay === "free_day" || !!track.presaleTrialSteps?.regular.length);
 }
 
 /** Pure. One of our messages already gave this lead the course's prices or its page. */
@@ -1388,10 +1437,11 @@ export function skipClaimsForCourse(
 // reply without that weekday at that hour. A claim ("todavía hay lugar", "ya
 // no hay cupo") and any other day or hour are untouched and still held.
 
-/** Pure. The free trial day that applies to this turn's lead, or null. */
-function freeTrialDayOfTurn(ctx: CourseTurnInput): { date: string; from: string } | null {
+/** Pure. The free course hours that apply to this turn's lead (the asked-for Monday, or the trial steps); [] = none. */
+function freeTrialDaysOfTurn(ctx: CourseTurnInput): { date: string; from: string }[] {
   const track = courseTrackOfTurn(ctx);
-  return track && !track.paid ? (track.presaleFreeTrialDay ?? null) : null;
+  if (!track || track.paid) return [];
+  return [...(track.presaleFreeTrialDay ? [track.presaleFreeTrialDay] : []), ...(track.presaleTrialSteps?.hours ?? [])];
 }
 
 const PLACE_CONDITION_RE =
@@ -1404,11 +1454,11 @@ const PLACE_CONDITION_RE =
  * without its place conditions. Anyone else, any other reply: unchanged.
  */
 export function coursePlaceConditionNeutral(ctx: CourseTurnInput, text: string): string {
-  const day = freeTrialDayOfTurn(ctx);
-  if (!day) return text;
   const folded = fold(text);
-  const dayOfMonth = String(Number(day.date.slice(8, 10)));
-  const namesDay = new RegExp(String.raw`\b${fold(spanishWeekday(day.date))}\b|\b${dayOfMonth}\s+de\s+${MONTHS_ES[Number(day.date.slice(5, 7)) - 1]}\b`).test(folded);
+  const namesDay = freeTrialDaysOfTurn(ctx).some((day) => {
+    const dayOfMonth = String(Number(day.date.slice(8, 10)));
+    return new RegExp(String.raw`\b${fold(spanishWeekday(day.date))}\b|\b${dayOfMonth}\s+de\s+${MONTHS_ES[Number(day.date.slice(5, 7)) - 1]}\b`).test(folded);
+  });
   return namesDay ? text.replace(PLACE_CONDITION_RE, " ") : text;
 }
 
@@ -1419,12 +1469,12 @@ export function coursePlaceConditionNeutral(ctx: CourseTurnInput, text: string):
  * hour, another weekday, anyone else: unchanged.
  */
 export function courseFreeTrialSlotNeutral(ctx: CourseTurnInput, text: string): string {
-  const day = freeTrialDayOfTurn(ctx);
-  if (!day) return text;
-  const weekday = spanishWeekday(day.date).replace(/[áéíóú]/g, (ch) => `[${ch}${fold(ch)}]`);
-  const at = hhmmMinutes(day.from);
-  const re = new RegExp(String.raw`\b${weekday}\s*,?\s*(?:desde\s+|a\s+partir\s+de\s+)?(?:(?:a\s+|de\s+)?las\s+)?${TIME_TOKEN}`, "gi");
-  return text.replace(re, (all: string, h: string, m?: string, suf?: string) => (tokenMinutes(h, m, suf) === at ? " " : all));
+  return freeTrialDaysOfTurn(ctx).reduce((out, day) => {
+    const weekday = spanishWeekday(day.date).replace(/[áéíóú]/g, (ch) => `[${ch}${fold(ch)}]`);
+    const at = hhmmMinutes(day.from);
+    const re = new RegExp(String.raw`\b${weekday}\s*,?\s*(?:desde\s+|a\s+partir\s+de\s+)?(?:(?:a\s+|de\s+)?las\s+)?${TIME_TOKEN}`, "gi");
+    return out.replace(re, (all: string, h: string, m?: string, suf?: string) => (tokenMinutes(h, m, suf) === at ? " " : all));
+  }, text);
 }
 
 // ---- mixed replies: regular class + the course's own sessions (2026-12-08) -------------
@@ -1702,13 +1752,51 @@ export function coursePresaleFreeTrialLine(track: CourseTrack): string | null {
 }
 
 /**
+ * Pure. The free-hour rules of the <curso> block after the presale (Evan,
+ * 2026-12-21; track.presaleTrialSteps): offered by the bot, one option at a
+ * time, in order. A parent ready to enrol is never sent to a trial first.
+ */
+function coursePresaleTrialStepLines(track: CourseTrack, steps: CourseTrialSteps): string[] {
+  const c = track.course;
+  const adults = "- No ofrezcas clases de adultos. Solo si el papá o la mamá lo pide, contéstale sobre eso.";
+  if (track.freeDayUsed) {
+    return ["- Este lead ya tiene agendada (o ya tomó) una clase gratis: eso se respeta, pero no le ofrezcas otra ni llames book_trial.", adults];
+  }
+  const hour = (h: CourseTrialSteps["hours"][number]) =>
+    `la primera hora del curso, gratis, el ${spanishDateLabel(h.date)} de ${spanishClock(h.from)} a ${spanishClock(h.until)}`;
+  const regular = (dates: string[]) =>
+    `una clase regular gratis de su edad el ${dates.map(spanishDateLabel).join(" o el ")} (solo horarios reales del horario regular que todavía no pasan)`;
+  const saturday = (d: string) => spanishWeekday(d) === "sábado";
+  const weekdays = steps.regular.filter((d) => !saturday(d));
+  const saturdays = steps.regular.filter(saturday);
+  // Evan's order: the course on Wednesday, the afternoon classes, Saturday, the
+  // course on Monday. Once Wednesday's hour passed, Monday's stays last.
+  const last = steps.hours[steps.hours.length - 1]!;
+  const options = [
+    ...steps.hours.slice(0, -1).map(hour),
+    ...(weekdays.length ? [regular(weekdays)] : []),
+    ...(saturdays.length ? [regular(saturdays)] : []),
+    hour(last),
+  ];
+  return [
+    `- Prueba gratis de UNA hora: ofrécela tú, aunque no la pida, en cuanto sepas la edad del niño o la niña (si no la sabes, pregúntala). Si pidió precios, dalos en la misma respuesta. Ofrece en este orden, una opción a la vez, y pasa a la siguiente solo si no puede: ${options.map((o, i) => `${i + 1}) ${o}`).join("; ")}. Si pide un día de esta lista, dale ese. Esta regla manda sobre lo que diga <campaign_info> de clases de prueba.`,
+    `- Si elige la hora del curso: no llames book_trial. Dile que una persona del equipo le escribe para confirmar su lugar (esa frase le pasa el chat al equipo; pon escalation_reason "hora gratis [día elegido] ${c.name}", por ejemplo "${courseTrialHourReason(c, steps.hours[0]!)}"). No digas «te esperamos» ni que quedó apartado, agendado o confirmado. Lo gratis es solo esa hora, no el día completo.`,
+    ...(steps.regular.length ? ["- Si elige la clase regular: agéndala con book_trial. Es para cualquier familia, viva o no en la Ciudad de México: no preguntes dónde vive."] : []),
+    "- Si ya quiere inscribirse, apartar o pagar, no le pidas que pruebe antes: dale el cierre de abajo.",
+    adults,
+  ];
+}
+
+/**
  * Pure. The lines that replace the free-day rules after the presale ended
  * (`over`): no free class, the regular price.
  */
 export function coursePresaleOverLines(track: CourseTrack): string[] {
   const c = track.course;
   const p = c.presale;
-  const lines = [courseNoFreeClassLine(c, !!track.freeDayUsed, track.presaleFreeTrialDay)];
+  const lines = track.presaleTrialSteps
+    ? coursePresaleTrialStepLines(track, track.presaleTrialSteps)
+    : [courseNoFreeClassLine(c, !!track.freeDayUsed, track.presaleFreeTrialDay)];
   const freeTrial = coursePresaleFreeTrialLine(track);
   if (freeTrial) lines.push(freeTrial);
   if (p) {

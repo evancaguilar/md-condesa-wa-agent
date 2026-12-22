@@ -37,6 +37,40 @@ import {
   scheduleOrReviveFollowup,
 } from "../db/queries.js";
 import { noShowHeldKey } from "./no-show-evidence.js";
+import { enrolledReactionFresh, guideLinkFor, loadOnlineEnrol, onlineMarkerFresh } from "../services/online-enrol.js";
+import {
+  REMINDER_COVERAGE_SWITCH,
+  dayBeforeSentKey,
+  isStaleNoShow,
+  reminderAttempts,
+  resultBlocksReminder,
+  staleNoShowKey,
+  staleNoShowValue,
+} from "./reminder-coverage.js";
+import { switchOn } from "../services/switches.js";
+import {
+  SECOND_ASK_SWITCH,
+  SECOND_ASK_TEMPLATE,
+  secondAskAt,
+  secondAskAttempts,
+  secondAskGate,
+  secondAskText,
+  type SecondAskStopReason,
+} from "./second-ask.js";
+import {
+  armedRows,
+  classWhen,
+  clearTrialConfirmation,
+  isConfirmedTrial,
+  trialConfirmedKey,
+} from "../services/trial-confirm.js";
+import {
+  RESCHEDULE_CRM_SWITCH,
+  cancelCrmRecord,
+  cancelCrmVerdict,
+  clearTrialDateFields,
+} from "../services/trial-cancel-crm.js";
+import { fetchTemplateCatalog, findTemplate, type TemplateCatalog } from "../services/blast-templates.js";
 import {
   bookingRecordedKey,
   bookingRecordedValue,
@@ -75,7 +109,7 @@ import {
   ceilingVerdict,
   sentChasingAts,
 } from "./send-ceiling.js";
-import { clearDecline, getDeclineMarker } from "../services/decline-stop.js";
+import { clearDecline, getDeclineMarker, isDeclined } from "../services/decline-stop.js";
 import { courseSoftDecline, isCourseKind } from "../services/course.js";
 import {
   clampToWindow,
@@ -99,6 +133,7 @@ import {
   classifyResult,
   isLostResult,
   getBookingRecord,
+  leadsMap,
   type BookingRecord,
   type ListStudentsResult,
   type TrialResult,
@@ -128,6 +163,7 @@ import {
   ATTENDED_CHAIN_KINDS,
   attendedCardText,
   chainKey,
+  trialAttendedKey,
   computeNoShowSequence,
   computePostTrialCardAt,
   computePostTrialSequence,
@@ -159,8 +195,12 @@ import { renderCopy } from "../client-config.js";
 import {
   nameParam,
   tpl,
+  bodyParams,
+  templateFirstName,
 } from "../services/template-params.js";
-import { checkinUrl, qrPng } from "../services/qr-png.js";
+import { checkinUrl, qrPng, trialCheckinUrl } from "../services/qr-png.js";
+import { sendTextWithTrialQr, trialQrEnabled } from "../services/trial-qr.js";
+import { studentQrSameCaption, trialQrSentKey } from "../services/trial-qr-core.js";
 import { sendOriginQuestion } from "../services/origin-question.js";
 import {
   ALUMNOS_TABLE,
@@ -168,7 +208,7 @@ import {
   STUDENT_KIT_DELAY,
   STUDENT_KIT_KIND,
   alumnoFromFields,
-  firstLinkedId,
+  linkedIds,
   runStudentKit,
   type KitIo,
 } from "./student-kit.js";
@@ -342,6 +382,12 @@ export async function scheduleTrialSequence(
   ) {
     await armDirectionsRow(env, phone, recordId, trialEpoch, bookedAt);
   }
+  // A confirmation of a DIFFERENT class must not stay ticked on the (single)
+  // Airtable row once the booking moves (services/trial-confirm.ts).
+  await clearTrialConfirmation(env, phone, { keepTrial: trialEpoch });
+  // The second ask (cron/second-ask.ts), one per phone + record: armed only
+  // while its switch is on, retired when the new slot has no room for it.
+  await armSecondAsk(env, phone, recordId, trialEpoch, opts.nowEpoch ?? nowSec());
   // The first no-show touch rides with the booking (class start + 2 h). It
   // only goes out if Airtable still says nothing / "No asistió" at that time.
   // Keyed per phone + trial date, so a family's second row never arms twice.
@@ -357,6 +403,34 @@ export async function scheduleTrialSequence(
       airtableRecordId: key,
       note: encodeChainNote({ rec: recordId, trial: trialEpoch }),
     });
+  }
+}
+
+/**
+ * Arm (or retire) the `reconfirm` row of a booking. Keyed by the bare record
+ * id, so a two-person booking (`rec…` + `rec…#1`) asks once. Never throws.
+ */
+async function armSecondAsk(env: Env, phone: string, recordId: string, trialEpoch: number, now: number): Promise<void> {
+  try {
+    // Off ⇒ nothing is armed and nothing is touched (a row armed while it was
+    // on closes itself at send time: secondAskGate "switch_off").
+    if (!(await switchOn(env.DB, SECOND_ASK_SWITCH))) return;
+    const bare = recordId.split("#")[0] ?? recordId;
+    await cancelFollowupsOfOtherRecords(env.DB, phone, ["reconfirm"], bare);
+    const dueAt = secondAskAt(trialEpoch, sameDayReminderAt(trialEpoch), now);
+    if (dueAt === null) {
+      await cancelFollowupForRecord(env.DB, phone, "reconfirm", bare);
+      return;
+    }
+    await rescheduleFollowup(env.DB, {
+      phone,
+      kind: "reconfirm",
+      dueAt,
+      airtableRecordId: bare,
+      note: reminderNote(trialEpoch),
+    });
+  } catch (err) {
+    console.warn(`[followups] second-ask arm failed for ${phone}: ${String(err)}`);
   }
 }
 
@@ -391,6 +465,8 @@ export interface ReminderGuardExtra {
   /** The lead's recent inbound messages (any order): a cancellation followed
    *  by "gracias" still counts (audit 2026-10-14). */
   recentInbound?: readonly { body: string; ts: number }[];
+  /** kv `reminder_coverage`. false ⇒ the old rule (any "…asistió" blocks). */
+  coverageOn?: boolean;
 }
 
 /**
@@ -429,10 +505,14 @@ export function shouldSendReminder(
     const t = Math.floor(Date.parse(record.trialDateTimeIso) / 1000);
     if (!Number.isFinite(t)) return { send: false, why: "date_unreadable" };
     if (armed !== null && Math.abs(t - armed) > 60) return { send: false, why: "moved" };
+    // «No asistió» before the class is left over from an earlier class on the
+    // same Airtable row (cron/reminder-coverage.ts): only the old rule blocks on it.
     const r = normalizeResult(record.result);
-    if (r.includes("asistio") || r.includes("se inscribio")) {
-      return { send: false, why: "result_marked" };
-    }
+    const blocked =
+      extra.coverageOn === false
+        ? r.includes("asistio") || r.includes("se inscribio")
+        : resultBlocksReminder(record.result, true);
+    if (blocked) return { send: false, why: "result_marked" };
     trial = t;
   }
   if (trial === null) return { send: true, trialEpoch: null }; // legacy row, nothing to compare
@@ -505,6 +585,10 @@ async function bumpAttempts(
 export interface FollowupDeps {
   slack: CronSlackDeps;
   getRecord?: (env: Env, recordId: string) => Promise<BookingRecord | null>;
+  /** The WABA template catalog (default: one Graph read per tick). */
+  templateCatalog?: (env: Env) => Promise<TemplateCatalog>;
+  /** Airtable PATCH (default: services/airtable.updateRecord). */
+  updateRecord?: typeof updateRecord;
   /** AI-written day-1 follow-up (cron/ai-followup.ts, features.aiFollowups):
    *  one brain call for `phone` with `instruction` as the <seguimiento> block.
    *  Absent ⇒ the fixed copy (wired in index.ts). */
@@ -726,21 +810,29 @@ async function processOne(
 
     case "day_before":
     case "same_day": {
-      const { verdict, record } = await reminderVerdict(env, deps, f, contact?.status ?? null);
+      const coverageOn = await switchOn(env.DB, REMINDER_COVERAGE_SWITCH);
+      const { verdict, record } = await reminderVerdict(env, deps, f, contact?.status ?? null, coverageOn);
       if (!verdict.send) {
         console.log(`[followups] ${f.kind} #${f.id} ${f.phone} skipped: ${verdict.why}`);
         await markFollowup(env.DB, f.id, "cancelled");
         return;
       }
-      // A same_day reminder for a given CDMX date goes out ONCE per phone —
-      // two rows (a rebook, a sibling's "#1" row) can never both send.
+      // The row still says «No asistió» from an EARLIER class: remember that it
+      // predates this one, so the no-show touch does not take it as the answer.
+      if (coverageOn) await markStaleNoShow(env, f.phone, record?.result, verdict.trialEpoch);
+      // A reminder for a given CDMX class date goes out ONCE per phone — two
+      // rows (a rebook, a sibling's "#1" row) can never both send. same_day
+      // since 2026-10; day_before since 2026-12-15 (two-person bookings got
+      // "mañana es tu clase" twice in the same second).
       let claim: string | null = null;
       if (f.kind === "same_day") {
         claim = sameDaySentKey(f.phone, verdict.trialEpoch ?? nowSec());
-        if (!(await kvSetIfAbsent(env.DB, claim, String(nowSec())))) {
-          await markFollowup(env.DB, f.id, "cancelled");
-          return;
-        }
+      } else if (coverageOn && verdict.trialEpoch !== null) {
+        claim = dayBeforeSentKey(f.phone, verdict.trialEpoch);
+      }
+      if (claim && !(await kvSetIfAbsent(env.DB, claim, String(nowSec())))) {
+        await markFollowup(env.DB, f.id, "cancelled");
+        return;
       }
       // Day-before + a questionnaire answer → the personal free-form copy
       // ("Ya le pasé al coach que buscas …"); otherwise the existing copy.
@@ -762,6 +854,7 @@ async function processOne(
           name,
           freeform: motivoText ?? messengerReminderText(f.kind, name, lang),
           preferFreeform: motivoText !== null,
+          coverageOn,
         });
         await markFollowup(env.DB, f.id, outcome);
       } catch (err) {
@@ -793,6 +886,14 @@ async function processOne(
       await markFollowup(env.DB, f.id, r === "sent" || r === "sent_template" ? "sent" : "cancelled");
       return;
     }
+
+    case "reconfirm":
+      await sendSecondAsk(env, deps, f, contact, tick);
+      return;
+
+    case "cancel_crm":
+      await runCancelCrm(env, deps, f);
+      return;
 
     case "attendance_check":
       // Retired 2026-09-18: rows scheduled before the change are closed quietly.
@@ -1165,9 +1266,17 @@ async function processOne(
         await markFollowup(env.DB, f.id, "cancelled");
         return;
       }
+      // features.trialQr: the kit may re-send the Lead's trial QR (plan §6).
+      const sameQr = trialQrEnabled() ? studentQrSameCaption(lang, CLIENT.copy) : null;
       await runStudentKit(
         studentKitIo(env, deps, f),
-        { leadRecordId: recordId, lang, who: displayContact(f.phone), copy },
+        {
+          leadRecordId: recordId,
+          lang,
+          who: displayContact(f.phone),
+          copy,
+          ...(sameQr ? { trialQr: { caption: sameQr } } : {}),
+        },
         f.note,
       );
       return;
@@ -1277,8 +1386,9 @@ function studentKitIo(env: Env, deps: { slack: CronSlackDeps }, f: Followup): Ki
     async leadAlumnoIds(leadId) {
       if (!leadId) return [];
       const fields = await getRecord(env.AIRTABLE_TRIALS_TABLE, leadId);
-      const first = firstLinkedId(fields?.[LEAD_ALUMNOS_FIELD]);
-      return first ? [first] : [];
+      // Every linked Alumno (the kit uses the first, as before; the trial-QR
+      // branch only fires when there is exactly one).
+      return linkedIds(fields?.[LEAD_ALUMNOS_FIELD]);
     },
     async alumno(id) {
       const fields = await getRecord(ALUMNOS_TABLE, id);
@@ -1289,6 +1399,14 @@ function studentKitIo(env: Env, deps: { slack: CronSlackDeps }, f: Followup): Ki
     async qrMediaId(alumnoId) {
       // PNG, not Airtable's qr.gif: WhatsApp images are JPEG/PNG only.
       const png = await qrPng(checkinUrl(alumnoId));
+      return uploadMedia(env, new Blob([png], { type: "image/png" }), "qr-mdcondesa.png");
+    },
+    async trialQrSent(leadId) {
+      return !!leadId && (await kvGet(env.DB, trialQrSentKey(leadId))) !== null;
+    },
+    async trialQrMediaId(leadId) {
+      // The SAME code the lead got with the booking confirmation.
+      const png = await qrPng(trialCheckinUrl(leadId));
       return uploadMedia(env, new Blob([png], { type: "image/png" }), "qr-mdcondesa.png");
     },
     async sendImage(mediaId, caption) {
@@ -1396,6 +1514,7 @@ export const NO_CLASS_GUARD_KINDS: readonly string[] = [
   "day_before",
   "same_day",
   "directions_video",
+  "reconfirm",
   "no_show_hoy",
   "no_show_d2",
   "no_show_d7",
@@ -1465,7 +1584,9 @@ async function sendTrialConfirm(
   const after = (): Promise<void> => afterBookingConfirmed(env, phone, { recordId, postNote });
   const text = confirmText(name, lang);
   try {
-    await sendText(env, phone, text);
+    // features.trialQr: the same text as the caption of the lead's QR image
+    // (flag off ⇒ exactly sendText(env, phone, text)).
+    await sendTextWithTrialQr(env, phone, text, { recordId });
   } catch (err) {
     if (err instanceof WindowClosedError) {
       // IG/FB: no template escape — the 7d window is closed, nothing to send.
@@ -1500,22 +1621,40 @@ async function sendReminder(
     /** WA: try `freeform` first while the 24h window is open; a closed window
      *  falls back to the template exactly as before (questionnaire copy). */
     preferFreeform?: boolean;
+    /** kv `reminder_coverage`: an English lead whose `_en` template fails gets
+     *  the free-form text (window open), else the Spanish template. */
+    coverageOn?: boolean;
   },
 ): Promise<"sent" | "cancelled"> {
-  if (channelOf(phone) === "wa" && opts.preferFreeform) {
-    try {
-      await sendText(env, phone, opts.freeform);
-      return "sent";
-    } catch (err) {
-      if (!(err instanceof WindowClosedError)) throw err;
-      // closed window → the template below, unchanged
-    }
-  }
   if (channelOf(phone) === "wa") {
-    await sendTemplate(env, phone, tpl(opts.template, opts.lang), opts.lang, [
-      nameParam(opts.name, opts.lang),
-    ]);
-    return "sent";
+    const attempts = reminderAttempts({
+      lang: opts.lang,
+      preferFreeform: opts.preferFreeform === true,
+      coverageOn: opts.coverageOn === true,
+    });
+    let lastErr: unknown = null;
+    for (const [i, attempt] of attempts.entries()) {
+      const last = i === attempts.length - 1;
+      try {
+        if (attempt === "freeform") await sendText(env, phone, opts.freeform);
+        else {
+          const lang = attempt === "template_es" ? "es" : opts.lang;
+          await sendTemplate(env, phone, tpl(opts.template, lang), lang, [nameParam(opts.name, lang)]);
+        }
+        return "sent";
+      } catch (err) {
+        lastErr = err;
+        // A closed window always moves on to the next attempt. A failed
+        // template moves on only when a fallback follows it (the English
+        // ladder); otherwise it bubbles to the caller's retry machinery.
+        if (last) throw err;
+        if (attempt === "freeform" && !(err instanceof WindowClosedError)) throw err;
+        if (attempt !== "freeform") {
+          console.warn(`[followups] ${tpl(opts.template, opts.lang)} failed for ${phone}, falling back: ${String(err)}`);
+        }
+      }
+    }
+    throw lastErr ?? new Error("reminder: nothing to send");
   }
   try {
     await sendText(env, phone, opts.freeform);
@@ -1526,6 +1665,143 @@ async function sendReminder(
       return "cancelled";
     }
     throw err;
+  }
+}
+
+/**
+ * The second ask (cron/second-ask.ts): gather the state, ask the gate, send.
+ * Marks the row itself — 'sent', or 'cancelled' with the stop counted on the
+ * tick's aggregated ops line. Send errors bubble to the retry machinery.
+ */
+async function sendSecondAsk(
+  env: Env,
+  deps: FollowupDeps,
+  f: Followup,
+  contact: Contact | null,
+  tick?: TickCtx,
+): Promise<void> {
+  const now = nowSec();
+  const stop = async (why: SecondAskStopReason): Promise<void> => {
+    console.log(`[followups] reconfirm #${f.id} ${f.phone} stopped: ${why}`);
+    if (tick) countCourseStop(tick, why, f.kind);
+    await markFollowup(env.DB, f.id, "cancelled");
+  };
+  const armed = decodeChainNote(f.note).trial;
+  if (armed === null) return stop("booking_changed");
+  const on = await switchOn(env.DB, SECOND_ASK_SWITCH);
+  if (!on) return stop("switch_off");
+  const { verdict } = await reminderVerdict(env, deps, f, contact?.status ?? null, true);
+  const rows = await armedRows(env.DB, f.phone);
+  const reminderAt = rows
+    .filter(
+      (r) =>
+        (r.kind === "day_before" || r.kind === "same_day") &&
+        r.status === "sent" &&
+        Math.abs((decodeChainNote(r.note).trial ?? 0) - armed) <= 60,
+    )
+    .reduce<number | null>((max, r) => (max === null || r.due_at > max ? r.due_at : max), null);
+  const messages = reminderAt === null ? [] : await recentMessages(env.DB, f.phone, 20, reminderAt);
+  const gate = secondAskGate({
+    now,
+    switchOn: on,
+    trialEpoch: armed,
+    contactStatus: contact?.status ?? null,
+    humanOverrideUntil: contact?.human_override_until ?? null,
+    confirmed: isConfirmedTrial(await kvGet(env.DB, trialConfirmedKey(f.phone)), armed),
+    cancelled: isCancelledTrial(await kvGet(env.DB, trialCancelledKey(f.phone)), armed),
+    declined: await isDeclined(env.DB, f.phone),
+    reminderWhy: verdict.send ? null : verdict.why,
+    reminderAt,
+    messages: messages.map((m) => ({ direction: m.direction, ts: m.ts })),
+    draftPending: await hasPendingApproval(env, f.phone),
+  });
+  if (gate.action === "stop") return stop(gate.why);
+
+  const lang = contact?.lang === "en" ? "en" : "es";
+  const name = greetingName(contact?.name);
+  const cuando = classWhen(armed, now, lang);
+  const copy = CLIENT.copy as unknown as Record<string, string | undefined>;
+  const text = secondAskText(lang === "en" ? copy.secondAskEn : copy.secondAskEs, name, cuando);
+
+  // Messenger / Instagram have no templates: free-form or nothing.
+  if (channelOf(f.phone) !== "wa") {
+    if (!text) return stop("no_copy");
+    try {
+      await sendText(env, f.phone, text);
+      await markFollowup(env.DB, f.id, "sent");
+    } catch (err) {
+      if (!(err instanceof WindowClosedError)) throw err;
+      await stop("template_not_approved");
+    }
+    return;
+  }
+  // WhatsApp: free-form while the 24 h window is open; closed ⇒ the template,
+  // only once Meta's catalog shows it APPROVED (one catalog read per tick,
+  // and only when the window turned out to be closed).
+  if (text) {
+    try {
+      await sendText(env, f.phone, text);
+      await markFollowup(env.DB, f.id, "sent");
+      return;
+    } catch (err) {
+      if (!(err instanceof WindowClosedError)) throw err;
+    }
+  }
+  let catalog: TemplateCatalog;
+  try {
+    const read = deps.templateCatalog ?? ((e: Env) => fetchTemplateCatalog(e));
+    const holder = tick ? (tick.courseTemplates ??= { sent: 0 }) : null;
+    catalog = await (holder ? (holder.catalog ??= read(env)) : read(env));
+  } catch (err) {
+    catalog = { ok: false, wabaId: null, templates: [], error: String(err) };
+  }
+  const attempts = secondAskAttempts({
+    lang,
+    hasCopy: false,
+    templateStatus: (l) =>
+      catalog.ok ? (findTemplate(catalog.templates, tpl(SECOND_ASK_TEMPLATE, l), l)?.status ?? null) : null,
+  });
+  const first = attempts[0];
+  if (!first || first.how !== "template") return stop(text ? "template_not_approved" : "no_copy");
+  const tLang = first.lang;
+  await sendTemplate(env, f.phone, tpl(SECOND_ASK_TEMPLATE, tLang), tLang, [
+    bodyParams([templateFirstName(name, tLang), classWhen(armed, now, tLang)], tLang),
+  ]);
+  await markFollowup(env.DB, f.id, "sent");
+}
+
+/**
+ * `cancel_crm` (services/trial-cancel-crm.ts): the lead called a class off in
+ * advance and did not rebook — clear its Airtable trial date so it is not on
+ * the agenda to be marked «No asistió». Sends nothing. An Airtable error
+ * bubbles to the retry machinery (3 attempts).
+ */
+async function runCancelCrm(env: Env, deps: FollowupDeps, f: Followup): Promise<void> {
+  const rec = cancelCrmRecord(f.airtable_record_id);
+  const trial = decodeChainNote(f.note).trial;
+  if (!rec || trial === null) {
+    await markFollowup(env.DB, f.id, "cancelled");
+    return;
+  }
+  const on = await switchOn(env.DB, RESCHEDULE_CRM_SWITCH);
+  const rebooked = on ? await hasScheduledFollowupOfKind(env.DB, f.phone, BOOKING_KINDS) : false;
+  const stillCancelled = on ? isCancelledTrial(await kvGet(env.DB, trialCancelledKey(f.phone)), trial) : false;
+  const record = on && !rebooked && stillCancelled ? await (deps.getRecord ?? getBookingRecord)(env, rec) : null;
+  const verdict = cancelCrmVerdict({ switchOn: on, record, cancelledTrial: trial, rebooked, stillCancelled });
+  if (verdict.action === "skip") {
+    console.log(`[followups] cancel_crm #${f.id} ${f.phone} skipped: ${verdict.why}`);
+    await markFollowup(env.DB, f.id, "cancelled");
+    return;
+  }
+  await (deps.updateRecord ?? updateRecord)(env, env.AIRTABLE_TRIALS_TABLE, rec, clearTrialDateFields(leadsMap().trialDateTime));
+  await markFollowup(env.DB, f.id, "sent");
+  try {
+    await deps.slack.postNote(
+      `🗓️ ${displayContact(f.phone)} canceló con anticipación y no reagendó: borré su fecha de prueba en Airtable para que no cuente como «No asistió».`,
+      { kind: "followup", level: "info", meta: { phone: f.phone } },
+    );
+  } catch (err) {
+    console.warn(`[followups] cancel_crm note failed: ${String(err)}`);
   }
 }
 
@@ -1558,10 +1834,15 @@ export async function sendTrialReminderNow(
   if (recId) record = await (deps.getRecord ?? getBookingRecord)(env, recId);
   if (!record) return { ok: false, reason: "not_found" };
   if (!record.trialDateTimeIso) return { ok: false, reason: "date_cleared" };
-  const r = normalizeResult(record.result);
-  if (r.includes("asistio") || r.includes("se inscribio")) return { ok: false, reason: "result_marked" };
   const t = Math.floor(Date.parse(record.trialDateTimeIso) / 1000);
   const trialEpoch = Number.isFinite(t) ? t : null;
+  const coverageOn = await switchOn(env.DB, REMINDER_COVERAGE_SWITCH);
+  // «No asistió» left over from an earlier class does not refuse a reminder
+  // for a class that is still ahead (cron/reminder-coverage.ts).
+  const stale = coverageOn && isStaleNoShow(record.result, trialEpoch, nowSec());
+  const r = normalizeResult(record.result);
+  if (!stale && (r.includes("asistio") || r.includes("se inscribio"))) return { ok: false, reason: "result_marked" };
+  if (stale) await markStaleNoShow(env, phone, record.result, trialEpoch);
   const lang = contact?.lang ?? "es";
   const name = greetingName(contact?.name);
   let claim: string | null = null;
@@ -1589,6 +1870,7 @@ export async function sendTrialReminderNow(
       name,
       freeform: motivoText ?? messengerReminderText(input.kind, name, lang),
       preferFreeform: motivoText !== null,
+      coverageOn,
     });
     if (input.kind === "same_day" && how === "sent") {
       await armDirectionsRow(env, phone, input.recordId, trialEpoch).catch((err) =>
@@ -1822,6 +2104,7 @@ async function reminderVerdict(
   deps: FollowupDeps,
   f: Followup,
   contactStatus: string | null,
+  coverageOn = true,
 ): Promise<{ verdict: ReturnType<typeof shouldSendReminder>; record: BookingRecord | null | undefined }> {
   let record: BookingRecord | null | undefined = undefined;
   const recId = airtableRecId(f.airtable_record_id);
@@ -1845,9 +2128,28 @@ async function reminderVerdict(
     recentInbound = [];
   }
   return {
-    verdict: shouldSendReminder(f, record, nowSec(), { contactStatus, lastInbound, recentInbound }),
+    verdict: shouldSendReminder(f, record, nowSec(), { contactStatus, lastInbound, recentInbound, coverageOn }),
     record,
   };
+}
+
+/**
+ * kv mark for the no-show touch: the «No asistió» on this lead's Airtable row
+ * was already there BEFORE the class at `trialEpoch` started, so it says
+ * nothing about that class (cron/reminder-coverage.ts). Never throws.
+ */
+async function markStaleNoShow(
+  env: Env,
+  phone: string,
+  result: string | null | undefined,
+  trialEpoch: number | null,
+): Promise<void> {
+  if (trialEpoch === null || !isStaleNoShow(result, trialEpoch, nowSec())) return;
+  try {
+    await kvSet(env.DB, staleNoShowKey(phone), staleNoShowValue(trialEpoch));
+  } catch (err) {
+    console.warn(`[followups] stale no-show mark failed for ${phone}: ${String(err)}`);
+  }
 }
 
 // ---- Airtable syncs ----
@@ -1932,6 +2234,8 @@ export async function syncBookings(
         await scheduleTrialSequence(env, phone, rec.id, rec.trialDateTimeIso, {
           includeConfirm,
         });
+        // A rebook on a row that still says «No asistió» from the old class.
+        await markStaleNoShow(env, phone, rec.result, trialEpoch);
         // Pre-trial questionnaire (docs/cuestionario.md). Ordering rule: the
         // invite always follows the confirmation. So:
         //  - a record that just got a trial_confirm row (web-form / staff-typed
@@ -2150,7 +2454,30 @@ async function reactToResult(
       : action === "attended"
         ? POST_TRIAL_MAX_AGE
         : RESULT_ENROLLED_MAX_AGE;
-  const sendReaction = Number.isFinite(ageSec) && ageSec >= -DAY && ageSec <= maxAge;
+  // Online sign-ups (2026-12-21, services/online-enrol.ts): the website marks
+  // "Se inscribió" itself after an approved payment and, just before, stores
+  // kv `online_enrol:<recordId>`. A marker ≤ 48 h old makes an enrolment fresh
+  // even with no trial date or one older than 14 days. Enrolled branch only;
+  // a kv read failure falls back to the age window (loadOnlineEnrol never throws).
+  const inWindow = Number.isFinite(ageSec) && ageSec >= -DAY && ageSec <= maxAge;
+  let sendReaction = inWindow;
+  // Paid on the website in the last 48 h: this person already saw the
+  // celebration there, so the guide link tells the page not to replay it.
+  let paidOnline = false;
+  if (action === "enrolled") {
+    const online = await loadOnlineEnrol(env.DB, recordId);
+    paidOnline = online.switchOn && onlineMarkerFresh(online.marker, nowSec());
+    if (!inWindow) {
+      sendReaction = enrolledReactionFresh({
+        ageSec,
+        maxAgeSec: maxAge,
+        dayBeforeSec: DAY,
+        marker: online.marker,
+        now: nowSec(),
+        switchOn: online.switchOn,
+      });
+    }
+  }
 
   await upsertContact(env.DB, { phone, name });
   const contact = await getContact(env.DB, phone);
@@ -2191,6 +2518,9 @@ async function reactToResult(
     // plus any lead drip), then arm the post-trial chain. Status stays `lead`:
     // they are still a prospect, and marking them a student would silence
     // everything else the system does for them.
+    // First: remember that this phone came to that class, whichever row says
+    // so (post-trial.ts trialAttendedKey) — no no-show touch after this.
+    if (Number.isFinite(trialEpoch)) await kvSet(env.DB, trialAttendedKey(phone, trialEpoch), recordId);
     await cancelFollowupsByKinds(
       env.DB,
       phone,
@@ -2252,6 +2582,18 @@ async function reactToResult(
       await kvSet(env.DB, kvKey, marker);
       return "other";
     }
+    // ANOTHER row of this phone says they CAME to that class (a kiosk scan or
+    // "Asistió" on a duplicate / sibling row): attendance wins. The attended
+    // chain stays, no no-show row is armed, and this value is not re-processed.
+    // The SAME row going from "Asistió" to "No asistió" is staff correcting a
+    // wrong tap: the marker goes and the no-show branch runs as always.
+    const attendedBy = Number.isFinite(trialEpoch) ? await kvGet(env.DB, trialAttendedKey(phone, trialEpoch)) : null;
+    if (attendedBy !== null && attendedBy !== recordId) {
+      console.log(`[result] ${phone} ${recordId}: "No asistió" ignored — ${attendedBy} marks that class attended`);
+      await kvSet(env.DB, kvKey, marker);
+      return "other";
+    }
+    if (attendedBy !== null) await kvDelete(env.DB, trialAttendedKey(phone, trialEpoch));
     // Drip + pre-class rows go; the no-show chain itself stays (the first
     // touch may already be armed from the booking).
     await cancelFollowupsByKinds(env.DB, phone, [
@@ -2306,9 +2648,9 @@ async function reactToResult(
       lang === "en" ? CLIENT.copy.welcomeEn : CLIENT.copy.welcomeEs,
       {
         who,
-        link: withAttribution(
-          CLIENT.links.welcome ?? CLIENT.links.schedule,
-          await linkAttribution(env, contact),
+        link: guideLinkFor(
+          withAttribution(CLIENT.links.welcome ?? CLIENT.links.schedule, await linkAttribution(env, contact)) ?? "",
+          paidOnline,
         ),
         group: CLIENT.links.group ?? "",
       },

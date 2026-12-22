@@ -199,6 +199,8 @@ test("parseGoogleClickBeacon: valid body → code + click (ts ms → s); anythin
   assert.deepEqual(parseGoogleClickBeacon(beacon({}), NOW), {
     code: "K7M2QX",
     click: { kind: "gclid", id: "EVANTEST1", ts: NOW },
+    src: null,
+    ts: NOW,
   });
   for (const raw of [
     "",

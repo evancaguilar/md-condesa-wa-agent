@@ -220,15 +220,21 @@ test("scheduleTrialSequence: a rebook re-arms the reminders at the new slot and 
   assert.deepEqual(upserts, [
     // reminders remember the class they were armed for (send-time guard)
     { kind: "same_day", dueAt: cdmxToEpoch(2026, 9, 28, 14, 0, 0), recordId: "recX", note: `trial:${trial}` },
+    // the second ask: 90 min after the reminder, only sent when nobody answers
+    { kind: "reconfirm", dueAt: cdmxToEpoch(2026, 9, 28, 15, 30, 0), recordId: "recX", note: `trial:${trial}` },
     // the first no-show touch rides with the booking: class + 2 h, per phone + date
     { kind: "no_show_hoy", dueAt: trial + 2 * 3600, recordId: "ns:2026-09-28", note: `rec:recX;trial:${trial}` },
   ]);
   assert.deepEqual(cancelled, ["day_before"]);
   // reminders of any OTHER booking record for this phone are cancelled, and a
   // no-show touch armed for another date
-  assert.equal(cancelledOthers.length, 2);
+  // (+ a second ask armed for that date under another record)
+  assert.equal(cancelledOthers.length, 3);
   assert.deepEqual(cancelledOthers[0]!.slice(0, 3), ["5215512345678", "recX", "recX#%"]);
-  assert.deepEqual(cancelledOthers[1]!.slice(0, 4), ["5215512345678", "ns:2026-09-28", "ns:2026-09-28#%", "no_show_hoy"]);
+  assert.ok(
+    cancelledOthers.some((b) => JSON.stringify(b.slice(0, 4)) === JSON.stringify(["5215512345678", "ns:2026-09-28", "ns:2026-09-28#%", "no_show_hoy"])),
+    JSON.stringify(cancelledOthers),
+  );
 });
 
 // ---- phone normalization ----

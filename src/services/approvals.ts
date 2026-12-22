@@ -6,6 +6,7 @@
 // Card updates go through the existing services/slack.ts helpers, which no-op
 // when slack_ts is null (dashboard-created approvals have no Slack card).
 
+import { greetingForNow } from "./greeting-time.js";
 import type { ApprovalStatus, Env, PendingApproval } from "../types.js";
 import {
   claimApproval,
@@ -24,6 +25,7 @@ import {
 } from "../db/queries.js";
 import { sendText, WindowClosedError } from "../services/send.js";
 import { afterBookingConfirmed } from "./cuestionario.js";
+import { sendTextWithTrialQr, trialQrEnabled } from "./trial-qr.js";
 import { sendScheduleImageForApproval } from "./schedule-image.js";
 import { bookingSlot, claimBookingConfirmation } from "./confirm-once.js";
 import { bookingRecordedKey, parseBookingRecordedMarker } from "./booking-core.js";
@@ -40,7 +42,9 @@ import {
   markWindowClosedCard,
   postApprovalThreadNote,
   postStaleApproveWarning,
+  postPromiseTask,
 } from "../services/slack.js";
+import { promisesHumanContact } from "../pipeline/handoff.js";
 import { DEFAULT_APPROVALS, timeoutPolicy } from "./slack-timeouts.js";
 import { editedSendIssue, lateSendIssue, staleDateLabel } from "./stale-dates.js";
 import { CLIENT } from "../client.gen.js";
@@ -183,8 +187,31 @@ export async function escalationReason(env: Env, id: number): Promise<string | n
   return await kvGet(env.DB, escalationKey(id));
 }
 
-async function isBookingApproval(env: Env, id: number): Promise<boolean> {
+export async function isBookingApproval(env: Env, id: number): Promise<boolean> {
   return (await kvGet(env.DB, bookingApprovalKey(id))) === "1";
+}
+
+/**
+ * features.trialQr: the sender for an approval's draft. A booking-origin
+ * draft is THE confirmation → it goes as the caption of the lead's QR image
+ * (record id from the text's signed link; services/trial-qr.ts). Flag off ⇒
+ * `plain` itself, with NO extra read (identical to before).
+ */
+export async function approvalSender(
+  env: Env,
+  id: number,
+  plain: (env: Env, phone: string, body: string) => Promise<string>,
+  deps: { enabled?: boolean; isBooking?: (env: Env, id: number) => Promise<boolean> } = {},
+): Promise<(env: Env, phone: string, body: string) => Promise<string>> {
+  if (!(deps.enabled ?? trialQrEnabled())) return plain;
+  let booking = false;
+  try {
+    booking = await (deps.isBooking ?? isBookingApproval)(env, id);
+  } catch (err) {
+    console.warn(`[approvals] booking marker read failed for #${id}: ${String(err)}`);
+  }
+  if (!booking) return plain;
+  return (e, p, body) => sendTextWithTrialQr(e, p, body, { deps: { sendText: (e2, p2, b2) => plain(e2, p2, b2) } });
 }
 
 /** The slot of the phone's booking_recorded marker (finalizeBooking writes it), or null. */
@@ -245,7 +272,9 @@ async function claimAndSend(
   if (!won) return NOT_PENDING; // lost the race (already resolved elsewhere)
 
   try {
-    await sendText(env, a.phone, bodyToSend);
+    // features.trialQr: a booking-origin draft rides on the lead's QR image.
+    const send = await approvalSender(env, id, sendText);
+    await send(env, a.phone, bodyToSend);
   } catch (err) {
     if (err instanceof WindowClosedError) {
       await resolveApproval(env.DB, id, "expired");
@@ -258,6 +287,21 @@ async function claimAndSend(
     throw err;
   }
   return { ok: true };
+}
+
+/** The lead's newest message (for the 🤝 card). "" when unknown. Never throws. */
+async function lastInboundBody(env: Env, phone: string): Promise<string> {
+  try {
+    const r = await env.DB.prepare(
+      `SELECT body FROM messages INDEXED BY idx_messages_phone_ts
+       WHERE phone = ?1 AND direction = 'in' ORDER BY ts DESC LIMIT 1`,
+    )
+      .bind(phone)
+      .first<{ body: string | null }>();
+    return r?.body ?? "";
+  } catch {
+    return "";
+  }
 }
 
 /**
@@ -303,6 +347,10 @@ export async function runPostSendEffects(
   // Bot reply landed → arm/re-arm the lead-nudge drip (no-op unless the contact
   // is a lead with no active booking/override, under the cap).
   await armNudges(env, phone);
+  // The text that went out tells the lead a person will write → the 🤝 task
+  // in #wa-leads now, whoever pushed it out (pipeline/handoff.ts, 2026-12-21).
+  // A staff edit that drops the promise posts nothing. Never throws.
+  if (promisesHumanContact(sentText)) await postPromiseTask(env, phone, sentText, await lastInboundBody(env, phone));
   // Slice 4: a booking-origin draft already wrote Airtable inside the brain's
   // tool loop; anything else that CLAIMS a booking did not, so audit it.
   // Never throws, always awaited (Workers kill floating promises).
@@ -362,10 +410,13 @@ export async function approveAndSend(
   // an edit. A clean bot draft already passed the claims check when written.
   const held = await presendHold(env, a, a.draft, opts);
   if (held) return held;
-  const res = await claimAndSend(env, id, "approved", a.draft, a.draft, opts);
+  // «¡Buenas noches!» written at 23:18 and approved at 07:15 (2026-12-14): the
+  // opening greeting follows the hour the text goes out (services/greeting-time.ts).
+  const text = greetingForNow(a.draft, Math.floor(Date.now() / 1000));
+  const res = await claimAndSend(env, id, "approved", text, text, opts);
   if (res.ok) {
-    await markApprovedCard(env, a, a.draft);
-    await runPostSendEffects(env, id, a.phone, a.draft, "approved");
+    await markApprovedCard(env, a, text);
+    await runPostSendEffects(env, id, a.phone, text, "approved");
   }
   return res;
 }

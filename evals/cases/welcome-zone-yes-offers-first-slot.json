@@ -1,0 +1,51 @@
+{
+  "id": "welcome-zone-yes-offers-first-slot",
+  "title": "Adult ad lead answers the new welcome's zone question with yes: the reply offers concrete times and does not repeat the address or the price",
+  "source": "approved recommendations 2026-12-21",
+  "now": "2026-12-22T12:10",
+  "weekday": "mar",
+  "contact": {
+    "name": "Alex Prueba",
+    "qualification": {
+      "audience": "adult",
+      "discipline": "muay thai"
+    },
+    "ad": {
+      "headline": "Primera clase gratis",
+      "body": "Muay Thai para principiantes en la Condesa."
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Quiero info de las clases de Muay Thai",
+      "minutesBefore": 10
+    },
+    {
+      "dir": "out_bot",
+      "body": "Hola 🙌 Gracias por escribir a MD Condesa. Tenemos clases de Muay Thai para principiantes, no necesitas experiencia ni equipo.\n\nEstamos en Av. México 49, junto al Parque México (Condesa). Tu primera clase es gratis, y los planes van de $1,996 a $2,996 cada 4 semanas.\n\n¿Te queda bien la zona?",
+      "minutesBefore": 10
+    },
+    {
+      "dir": "in",
+      "body": "Sí, me queda bien",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "reply_matches",
+      "pattern": "\\b\\d{1,2}(:\\d{2})?\\s?(am|pm|a\\.m\\.|p\\.m\\.)",
+      "flags": "i",
+      "note": "a concrete time"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "Av\\.? M[eé]xico 49|\\$1,996",
+      "note": "already in the welcome"
+    },
+    {
+      "type": "schedule_valid"
+    }
+  ]
+}

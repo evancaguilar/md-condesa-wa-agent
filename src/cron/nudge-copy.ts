@@ -586,7 +586,7 @@ type ExtendedTable = { [P in LegacyProgram]: { [K in ExtendedKind]: ExtendedLine
 const EXTENDED_ES: ExtendedTable = {
   adults: {
     nudge_d2: (sp, cta) =>
-      `¡Hola${sp}! 👋 ¿Pudiste ver algún horario que te quede bien para tu día gratuito en MD Condesa?\n${cta}`,
+      `¡Hola${sp}! 👋 ¿Sigues con ganas de probar una clase en MD Condesa? La primera es gratis, sin experiencia ni equipo, y estamos en Av. México 49, junto al Parque México.\n${cta}`,
     nudge_d3: (sp, cta) =>
       `¡Hola${sp}! Por si te sirve saberlo: no necesitas estar en forma ni tener experiencia para empezar. Justo por eso existe el día gratuito — vienes, pruebas unas clases reales y ves si se siente como algo que sí puedes sostener 💪\n${cta}`,
     nudge_d4: (sp, cta) =>
@@ -594,11 +594,11 @@ const EXTENDED_ES: ExtendedTable = {
     nudge_d5: (sp, cta) =>
       `¡Hola${sp}! Parece que por ahora quizá no es el momento, y está bien 🙂 Este será nuestro último mensaje de seguimiento por ahora. Si algo cambia y te gustaría ponerte en forma, aprender a defenderte y ganar confianza, aquí estamos.\n${cta}`,
     nudge_d7: (sp, cta) =>
-      `¡Hola${sp}! Este es nuestro último mensaje, para no llenarte el chat 🙂 Tu día gratuito en MD Condesa sigue en pie: cuando quieras ponerte en forma y aprender a defenderte, aquí estamos.\n${cta}`,
+      `¡Hola${sp}! Este es nuestro último mensaje, para no llenarte el chat 🙂 Tu primera clase gratis en MD Condesa sigue en pie: cuando te acomode, escríbenos «clase» y te decimos los horarios de esa semana.\n${cta}`,
   },
   kids: {
     nudge_d2: (sp, cta) =>
-      `¡Hola${sp}! 👋 ¿Pudieron ver algún horario que le funcione a tu peque para su clase de prueba en MD Condesa?\n${cta}`,
+      `¡Hola${sp}! 👋 ¿Tu peque sigue con ganas de probar una clase en MD Condesa? La primera es gratis, sin experiencia ni equipo, y estamos en Av. México 49, junto al Parque México.\n${cta}`,
     nudge_d3: (sp, cta) =>
       `¡Hola${sp}! Muchos papás nos buscan porque su peque es un poco tímido o ha tenido problemas de bullying. Justo ahí es donde más vemos el cambio: aprenden a defenderse, a poner límites sanos y a creer más en sí mismos 💪\n${cta}`,
     nudge_d4: (sp, cta) =>
@@ -606,11 +606,11 @@ const EXTENDED_ES: ExtendedTable = {
     nudge_d5: (sp, cta) =>
       `¡Hola${sp}! Parece que quizá no es el momento, y está perfecto 🙂 Este será nuestro último mensaje por ahora. Si más adelante quieren que tu peque pruebe una clase, con gusto les guardamos lugar.\n${cta}`,
     nudge_d7: (sp, cta) =>
-      `¡Hola${sp}! Este es nuestro último mensaje, para no llenarles el chat 🙂 Cuando quieran que tu peque pruebe una clase, con gusto le guardamos su lugar. ¡Aquí estamos!\n${cta}`,
+      `¡Hola${sp}! Este es nuestro último mensaje, para no llenarles el chat 🙂 La primera clase gratis de tu peque sigue en pie: cuando les acomode, escríbannos «clase» y les decimos los horarios de esa semana.\n${cta}`,
   },
   baby: {
     nudge_d2: (sp, cta) =>
-      `¡Hola${sp}! Algo que nos ha encantado ver en Baby Fight Club es cómo algunos bebés llegan tímidos y, después de unas clases, se mueven con más confianza y hasta se adueñan del tatami 😄\n${cta}`,
+      `¡Hola${sp}! 👋 ¿Siguen con ganas de probar Baby Fight Club con tu bebé? La primera clase es gratis, y estamos en Av. México 49, junto al Parque México.\n${cta}`,
     nudge_d3: (sp, cta) =>
       `¡Hola de nuevo${sp}! Además de la clase, al final tenemos 10 minutos de juego libre. Esa parte ha sido increíble para que los bebés exploren, convivan y socialicen en un espacio seguro 🙌\n${cta}`,
     nudge_d4: (sp, cta) =>
@@ -618,14 +618,14 @@ const EXTENDED_ES: ExtendedTable = {
     nudge_d5: (sp, cta) =>
       `¡Hola${sp}! Parece que quizá no es el momento para ustedes, y está bien 🙂 Este será nuestro último mensaje de seguimiento por el momento. Si más adelante quieren que tu bebé pruebe Baby Fight Club, aquí estamos.\n${cta}`,
     nudge_d7: (sp, cta) =>
-      `¡Hola${sp}! Este es nuestro último mensaje, para no llenarles el chat 🙂 Si más adelante quieren que tu bebé pruebe Baby Fight Club, con gusto les apartamos una clase gratuita. ¡Aquí estamos!\n${cta}`,
+      `¡Hola${sp}! Este es nuestro último mensaje, para no llenarles el chat 🙂 La primera clase gratis de Baby Fight Club sigue en pie: cuando les acomode, escríbannos «clase» y les decimos los horarios de esa semana.\n${cta}`,
   },
 };
 
 const EXTENDED_EN: ExtendedTable = {
   adults: {
     nudge_d2: (sp, cta) =>
-      `Hi${sp}! 👋 Did you manage to find a time that works for your free day at MD Condesa?\n${cta}`,
+      `Hi${sp}! 👋 Still up for trying a class at MD Condesa? The first one is free, no experience or gear needed, and we're at Av. México 49, next to Parque México.\n${cta}`,
     nudge_d3: (sp, cta) =>
       `Hi${sp}! In case it helps: you don't need to be fit or have any experience to start. That's exactly why the free trial exists — you come, try real classes and see if it feels like something you can sustain 💪\n${cta}`,
     nudge_d4: (sp, cta) =>
@@ -633,11 +633,11 @@ const EXTENDED_EN: ExtendedTable = {
     nudge_d5: (sp, cta) =>
       `Hi${sp}! Maybe now isn't the moment, and that's okay 🙂 This'll be our last follow-up for now. If anything changes and you'd like to get fit, learn to defend yourself and build confidence, we're here.\n${cta}`,
     nudge_d7: (sp, cta) =>
-      `Hi${sp}! This is our last message, so we don't crowd your chat 🙂 Your free day at MD Condesa still stands: whenever you'd like to get fit and learn to defend yourself, we're here.\n${cta}`,
+      `Hi${sp}! This is our last message, so we don't crowd your chat 🙂 Your free first class at MD Condesa still stands: whenever it suits you, write «class» and we'll send you that week's times.\n${cta}`,
   },
   kids: {
     nudge_d2: (sp, cta) =>
-      `Hi${sp}! 👋 Did you get a chance to find a time that works for your kid's trial class at MD Condesa?\n${cta}`,
+      `Hi${sp}! 👋 Is your kid still up for trying a class at MD Condesa? The first one is free, no experience or gear needed, and we're at Av. México 49, next to Parque México.\n${cta}`,
     nudge_d3: (sp, cta) =>
       `Hi${sp}! A lot of parents come to us because their kid is a bit shy or has dealt with bullying. That's exactly where we see the biggest change: they learn to defend themselves, set healthy boundaries and believe in themselves more 💪\n${cta}`,
     nudge_d4: (sp, cta) =>
@@ -645,11 +645,11 @@ const EXTENDED_EN: ExtendedTable = {
     nudge_d5: (sp, cta) =>
       `Hi${sp}! Looks like maybe now isn't the moment, and that's perfectly fine 🙂 This'll be our last message for now. If later you'd like your kid to try a class, we'd be happy to save them a spot.\n${cta}`,
     nudge_d7: (sp, cta) =>
-      `Hi${sp}! This is our last message, so we don't crowd your chat 🙂 Whenever you'd like your kid to try a class, we'll happily save them a spot. We're here!\n${cta}`,
+      `Hi${sp}! This is our last message, so we don't crowd your chat 🙂 Your kid's free first class still stands: whenever it suits you, write «class» and we'll send you that week's times.\n${cta}`,
   },
   baby: {
     nudge_d2: (sp, cta) =>
-      `Hi${sp}! Something we've loved seeing in Baby Fight Club is how some babies arrive shy at first and, after a few classes, move with more confidence and even own the mat 😄\n${cta}`,
+      `Hi${sp}! 👋 Still up for trying Baby Fight Club with your baby? The first class is free, and we're at Av. México 49, next to Parque México.\n${cta}`,
     nudge_d3: (sp, cta) =>
       `Hi again${sp}! Besides the class, we finish with 10 minutes of free play. That part has been amazing for babies to explore, connect and start socializing in a safe space 🙌\n${cta}`,
     nudge_d4: (sp, cta) =>
@@ -657,7 +657,7 @@ const EXTENDED_EN: ExtendedTable = {
     nudge_d5: (sp, cta) =>
       `Hi${sp}! Looks like maybe now isn't the moment for you, and that's okay 🙂 This'll be our last follow-up for now. If later you'd like your baby to try Baby Fight Club, we're here.\n${cta}`,
     nudge_d7: (sp, cta) =>
-      `Hi${sp}! This is our last message, so we don't crowd your chat 🙂 If later you'd like your baby to try Baby Fight Club, we'd be happy to save you a free class. We're here!\n${cta}`,
+      `Hi${sp}! This is our last message, so we don't crowd your chat 🙂 Your free first Baby Fight Club class still stands: whenever it suits you, write «class» and we'll send you that week's times.\n${cta}`,
   },
 };
 
@@ -708,4 +708,31 @@ export function extendedTemplateName(
 ): string {
   const base = kind === "nudge_d5" && day7 ? "nudge_d5v2" : kind;
   return `${base}_${legacyProgram(program)}`;
+}
+
+// ---- day-2 / day-7 v2 templates (Evan, 2026-12-21) ----
+
+/** Quick replies of the rewritten nudges. Three buttons at most: WhatsApp folds
+ *  a fourth into a list, and the opt-out must stay in sight (docs/templates.md §0). */
+export const NUDGE_BOOK_BUTTON: Record<Language, string> = { es: "Quiero agendar", en: "Book a class" };
+export const NUDGE_FAR_BUTTON: Record<Language, string> = { es: "Me queda lejos", en: "It's too far" };
+
+/** The steps with a v2 template, tried before the approved v1 (nudges.ts). */
+export function extendedTemplateV2Name(kind: ExtendedKind, program: Program): string | null {
+  return kind === "nudge_d2" || kind === "nudge_d7" ? `${kind}v2_${legacyProgram(program)}` : null;
+}
+
+const V2_CLOSE: Record<Language, string> = {
+  es: "Toca una opción y te ayudo con el horario 🥋",
+  en: "Tap an option and I'll help you with the times 🥋",
+};
+
+/**
+ * Pure. Body of a v2 template: the free-form copy with {{1}} for the name (d2)
+ * and a fixed close instead of the slot (a template can't carry a time that
+ * is still true when it is read). d7 has no parameter, like its v1.
+ */
+export function extendedV2TemplateBody(kind: "nudge_d2" | "nudge_d7", program: LegacyProgram, lang: Language): string {
+  const line = (lang === "en" ? EXTENDED_EN : EXTENDED_ES)[program][kind];
+  return kind === "nudge_d2" ? line(" {{1}}", V2_CLOSE[lang]) : line("", "").trim();
 }

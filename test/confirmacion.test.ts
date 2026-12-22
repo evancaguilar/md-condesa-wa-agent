@@ -276,7 +276,11 @@ test("sendFirstClassConfirmation: open window → one text with the link; closed
   assert.deepEqual(r.ok && [r.via, r.version, r.recordId], ["text", "adultos", REC]);
   assert.equal(sent.length, 1);
   assert.match(sent[0]!, /^Listo Ana, ya tienes tu lugar! 🙌🔥 Te esperamos el viernes 16 de octubre a las 7:00 PM en MD Condesa/);
-  assert.match(sent[0]!, /💪 https:\/\/mdcondesa\.com\/tu-primera-clase\/\?t=v1\.[\w-]+\.[\w-]+\n\nSi quieres invitar/);
+  // 2026-12-15 (kv confirm_extras, on by default): the questionnaire step and how to get in, before the closing.
+  assert.match(
+    sent[0]!,
+    /💪 https:\/\/mdcondesa\.com\/tu-primera-clase\/\?t=v1\.[\w-]+\.[\w-]+\n\n🙌 Tu lugar queda apartado[^\n]+\n📍 Cómo llegar: Av\. México 49[^\n]+\n\nSi quieres invitar/,
+  );
 
   const closed = { ...base, sendText: async (_e: Env, p: string): Promise<string> => { throw new WindowClosedError(p); } };
   const r2 = await sendFirstClassConfirmation(env, closed, { recordId: REC, phone: "5215511112222" });

@@ -14,6 +14,7 @@ import {
   setHumanOverride,
 } from "../db/queries.js";
 import { owedDoneKey } from "../services/owed-approvals.js";
+import { PROMISE_CLAIM_VERB } from "../pipeline/handoff.js";
 import { claimPendingFollowup } from "../db/queries-admin.js";
 import { displayContact } from "../services/channel.js";
 import {
@@ -33,6 +34,7 @@ import {
   markApprovedCard,
   postNote,
   postTaskNote,
+  claimPromiseTask,
   sendHumanFollowupTemplate,
   updateControlPanel,
   updatePostTrialCard,
@@ -172,6 +174,8 @@ async function dispatchAction(
         return await onAutoSendToggle(env, false, by);
       case POST_TRIAL_CLAIM_VERB:
         return await onPostTrialClaim(env, action.arg, by);
+      case PROMISE_CLAIM_VERB:
+        return action.arg ? await claimPromiseTask(env, action.arg, by) : undefined;
       case "attended_yes":
         return await onAttendance(env, action.arg, true);
       case "attended_no":

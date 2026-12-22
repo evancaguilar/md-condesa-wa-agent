@@ -61,6 +61,7 @@ import {
   extendedCopy,
   extendedTemplateName,
   isGenericExtendedStep,
+  extendedTemplateV2Name,
   noShowCopy,
   parseQualification,
   programLink,
@@ -1535,19 +1536,19 @@ export async function processExtendedNudge(
   // or before the lead's class changed, close here. Later allowed steps keep
   // their own rows, so skipping never strands the chain. Fails soft to silent.
   const policy = deps.policy ?? NUDGE_POLICY;
+  let engagement: LeadEngagement = SILENT;
   let chainNow = nudgeChainFor(policy, SILENT, now, day7);
   if (!policyIsUniform(policy)) {
-    let engagement: LeadEngagement;
     try {
       engagement = deps.engagement ? await deps.engagement(phone) : await lookupEngagement(env, phone);
     } catch {
       engagement = SILENT;
     }
     chainNow = nudgeChainFor(policy, engagement, now, day7);
-    if (!chainNow.includes(kind)) {
-      return { outcome: "policy_skip", engagement: engagementClass(engagement) };
-    }
   }
+  // Checked for a uniform policy too: a step dropped from both lists (d4,
+  // 2026-12-21) must also close the rows armed before the change.
+  if (!chainNow.includes(kind)) return { outcome: "policy_skip", engagement: engagementClass(engagement) };
   const pendingApproval = await hasPendingApproval(env, phone);
   const campaignName =
     contact.campaign_id !== null
@@ -1636,6 +1637,22 @@ export async function processExtendedNudge(
             ],
           },
         ];
+  // The rewritten day-2 / day-7 (question + tap answers) go first; until Meta
+  // approves them the send fails as "missing" and the approved v1 goes out.
+  // Same parameters as v1. Any other failure is ours and surfaces below.
+  const v2 = extendedTemplateV2Name(kind, program);
+  if (v2) {
+    try {
+      await deps.sendTemplate(env, phone, deps.templateName(v2, lang), lang, componentsFor(lang));
+      return { outcome: "sent" };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      if (!isTemplateMissingError(error)) {
+        await kvDelete(env.DB, claim);
+        return { outcome: "template_missing", template: deps.templateName(v2, lang), missing: false, error };
+      }
+    }
+  }
   try {
     await deps.sendTemplate(env, phone, template, lang, componentsFor(lang));
     return { outcome: "sent" };

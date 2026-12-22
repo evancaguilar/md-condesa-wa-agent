@@ -66,6 +66,8 @@ import {
 import { slotPhrase, type NextSlot } from "./next-slot.js";
 import { bookingRecordedKey } from "../services/booking-core.js";
 import { isCancelledTrial, trialCancelledKey } from "../pipeline/lead-cancel.js";
+import { REMINDER_COVERAGE_SWITCH, staleNoShowCovers, staleNoShowKey } from "./reminder-coverage.js";
+import { isConfirmedTrial, trialConfirmedKey } from "../services/trial-confirm.js";
 import type { BookingRecord } from "../services/airtable.js";
 import { activeCourseFor, coursePostClassText } from "../services/course.js";
 import { courseTrackFor } from "./course-followups.js";
@@ -167,6 +169,18 @@ export type FollowUpKindHere = PostTrialKind | NoShowKind | typeof NO_SHOW_KIND;
  */
 export function chainKey(family: "pt" | "ns", trialEpoch: number): string {
   return `${family}:${cdmxDateStr(trialEpoch)}`;
+}
+
+/**
+ * kv marker: this phone CAME to the class of that CDMX date. Written by the
+ * result watcher on "Asistió" (followups.ts reactToResult — a kiosk scan or a
+ * manual mark, on ANY Leads row of the phone) and read by every no-show touch
+ * and by the "No asistió" branch. The no-show chain re-reads ONE record (the
+ * row it was armed from); a duplicate or sibling row of the same phone can be
+ * the one that was marked, and attendance must win whichever row carries it.
+ */
+export function trialAttendedKey(phone: string, trialEpoch: number): string {
+  return `trial_attended:${phone}:${cdmxDateStr(trialEpoch)}`;
 }
 
 export interface ChainNote {
@@ -463,7 +477,13 @@ export function postTrialCopy(
           now,
         )
       : "";
-  return renderCopy(fill(template, { day, kid }), { who, link, cta }).trim();
+  return renderCopy(fill(template, { day, kid, enrol: enrolLink(lang) }), { who, link, cta }).trim();
+}
+
+/** Pure. The online sign-up page in the lead's language (falls back to the schedule page). */
+export function enrolLink(lang: "es" | "en"): string {
+  const url = CLIENT.links.enrol ?? CLIENT.links.schedule ?? CLIENT.links.booking;
+  return lang === "en" && CLIENT.links.enrol ? `${url}?lang=en` : url;
 }
 
 /**
@@ -503,8 +523,8 @@ export function slotParam(slot: NextSlot | null, now: number, lang: "es" | "en")
 }
 
 /** The v2 placeholders renderCopy does not know: {day} and {kid}. */
-function fill(template: string, vars: { day: string; kid: string }): string {
-  return template.replaceAll("{day}", vars.day).replaceAll("{kid}", vars.kid);
+function fill(template: string, vars: { day: string; kid: string; enrol?: string }): string {
+  return template.replaceAll("{day}", vars.day).replaceAll("{kid}", vars.kid).replaceAll("{enrol}", vars.enrol ?? "");
 }
 
 /** " Nombre" (leading space) or "" — the shape every {who} placeholder expects. */
@@ -517,6 +537,10 @@ function nameSuffix(name: string): string {
  *  by cron/template-seed-chains.ts). d0 for kids / baby has no `_ayer` twin
  *  (those bodies carry no day word). Legacy d2 / d5: adults keep the approved
  *  v1 templates; kids / baby get the d3 / d6 twin of their program. */
+export function postTrialD3LinkTemplate(band: ProgramBand = "adults"): string {
+  return `post_trial_d3v2${variantTemplateSuffix(chainVariant(band))}`;
+}
+
 export function postTrialTemplateName(
   kind: FollowUpKindHere,
   note: string | null = null,
@@ -860,6 +884,13 @@ export async function processPostTrial(
     console.log(`[post-trial] ${row.kind} ${row.phone} stopped: lead cancelled that class in chat`);
     return { outcome: "cancelled", stopChain: true, ...skipNote(row, "lead_cancelled") };
   }
+  // Attendance on ANY row of this phone for that class date (trialAttendedKey)
+  // beats the one record this chain re-reads. No stopChain: that would cancel
+  // the attended chain the same mark armed; the other no-show rows re-check.
+  if (noShow && chain.trial !== null && (await kvGet(env.DB, trialAttendedKey(row.phone, chain.trial))) !== null) {
+    console.log(`[post-trial] ${row.kind} ${row.phone} stopped: marked attended (another row of this phone)`);
+    return { outcome: "cancelled", ...skipNote(row, "result_or_chat_stop", "attended_marker") };
+  }
   // No-show chain: Airtable is the truth about whether they came — and when it
   // says nothing, the chat may (cron/no-show-evidence.ts, 2026-12-01).
   let record: BookingRecord | null | undefined;
@@ -867,7 +898,22 @@ export async function processPostTrial(
     if (chain.rec && /^rec/.test(chain.rec) && deps.getRecord) {
       record = await deps.getRecord(env, chain.rec.split("#")[0] ?? chain.rec);
     }
-    const result = noShowResultState(record, chain.trial);
+    let result = noShowResultState(record, chain.trial);
+    // «No asistió» that was on the row BEFORE this class started is about an
+    // earlier class (cron/reminder-coverage.ts): unmarked for this one, so the
+    // chat evidence below decides. Read only when the result says no-show.
+    if (result === "no_show" && chain.trial !== null) {
+      try {
+        if (
+          staleNoShowCovers(await kvGet(env.DB, staleNoShowKey(row.phone)), chain.trial) &&
+          (await kvGet(env.DB, REMINDER_COVERAGE_SWITCH)) !== "0"
+        ) {
+          result = "empty";
+        }
+      } catch (err) {
+        console.warn(`[post-trial] stale no-show read failed for ${row.phone}: ${String(err)}`);
+      }
+    }
     // ONE indexed read (idx_messages_phone_ts, ≤ 50 rows): the lead's messages
     // since the start of the class day — only when Resultado is unmarked and
     // the trial is known (legacy rows without a trial epoch send as before).
@@ -875,6 +921,17 @@ export async function processPostTrial(
     if ((result === "empty" || result === "unchecked") && chain.trial !== null) {
       const msgs = await recentMessages(env.DB, row.phone, EVIDENCE_MSG_LIMIT, cdmxDayStart(chain.trial));
       evidence = noShowEvidence(msgs, chain.trial);
+      // A confirmation recorded for THIS class (services/trial-confirm.ts) —
+      // including one typed the evening before, which the day's messages miss.
+      if (!evidence.confirmed) {
+        try {
+          if (isConfirmedTrial(await kvGet(env.DB, trialConfirmedKey(row.phone)), chain.trial)) {
+            evidence = { ...evidence, confirmed: true };
+          }
+        } catch (err) {
+          console.warn(`[post-trial] confirmation read failed for ${row.phone}: ${String(err)}`);
+        }
+      }
     }
     const step = row.kind === "no_show_hoy" ? "hoy" : row.kind === "no_show_d7" ? "d7" : row.kind === "no_show_d2" ? "d2" : "d3";
     const base = { step, result, evidence, leadWroteSinceArmed: wroteSinceArmed } as const;
@@ -1016,6 +1073,21 @@ export async function processPostTrial(
     // 2026-10-15 — no slot offer, no schedule link.
   }
   const template = deps.templateName(base, lang);
+  // +3 days with the sign-up link (2026-12-21): tried first; until Meta
+  // approves it the send fails as "missing" and the approved v1 goes out.
+  if (row.kind === "post_trial_d3") {
+    try {
+      await deps.sendTemplate(env, row.phone, deps.templateName(postTrialD3LinkTemplate(band), lang), lang, [
+        nameParam(postTrialName(contact), lang),
+      ]);
+      return await finish(true);
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      if (!isTemplateMissingError(error)) {
+        return { ...(await finish(false)), ...skipNote(row, "template_error", `${postTrialD3LinkTemplate(band)}: ${error}`) };
+      }
+    }
+  }
   try {
     await deps.sendTemplate(
       env,

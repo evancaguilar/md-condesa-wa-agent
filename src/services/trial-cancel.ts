@@ -11,7 +11,10 @@
 // None of them sends anything to the lead or writes to Airtable.
 
 import type { Env } from "../types.js";
-import { getContact, kvDelete, kvGet, kvSet, kvSetIfAbsent, markFollowup } from "../db/queries.js";
+import { getContact, kvDelete, kvGet, kvSet, kvSetIfAbsent, markFollowup, rescheduleFollowup } from "../db/queries.js";
+import { clearTrialConfirmation } from "./trial-confirm.js";
+import { switchOn } from "./switches.js";
+import { CANCEL_CRM_NOTE_LINE, RESCHEDULE_CRM_SWITCH, cancelCrmDueAt, cancelCrmKey } from "./trial-cancel-crm.js";
 import { decodeChainNote } from "../cron/post-trial.js";
 import { formatSlotLabel } from "../cron/next-slot.js";
 import { greetingName } from "../cron/display-name.js";
@@ -41,6 +44,7 @@ interface ArmedRow {
   id: number;
   kind: string;
   note: string | null;
+  airtable_record_id: string | null;
 }
 
 /** Same tolerance as isCancelledTrial. */
@@ -85,7 +89,7 @@ export async function cancelTrialCore(
   const kinds = TRIAL_CANCEL_KINDS;
   const placeholders = kinds.map((_, i) => `?${i + 2}`).join(", ");
   const { results } = await env.DB.prepare(
-    `SELECT id, kind, note FROM followups
+    `SELECT id, kind, note, airtable_record_id FROM followups
      WHERE phone = ?1 AND status = 'scheduled' AND kind IN (${placeholders})`,
   )
     .bind(phone, ...kinds)
@@ -113,7 +117,49 @@ export async function cancelTrialCore(
       console.warn(`[trial-cancel] marker write failed for ${phone}: ${String(err)}`);
     }
   }
+  // A confirmation of a class that is now off must not stay ticked in Airtable
+  // (services/trial-confirm.ts; best-effort, never throws).
+  if (trials.length) await clearTrialConfirmation(env, phone, { onlyTrials: trials });
+  // The LEAD called a class off in advance: clear its Airtable date in 30 min
+  // unless they rebook (services/trial-cancel-crm.ts; switch starts off).
+  if (opts.by === "lead") await armCancelCrm(env, phone, rows, now);
   return { cancelled: rows.length, trials };
+}
+
+/**
+ * Arm one `cancel_crm` row per Airtable record among the cancelled rows whose
+ * class has not started. Returns how many were armed. Never throws.
+ */
+async function armCancelCrm(env: Env, phone: string, rows: readonly ArmedRow[], now: number): Promise<number> {
+  try {
+    const byRec = new Map<string, number>();
+    for (const r of rows) {
+      const chain = decodeChainNote(r.note);
+      if (chain.trial === null) continue;
+      const raw = r.kind === "no_show_hoy" ? chain.rec : r.airtable_record_id;
+      const rec = raw && /^rec/.test(raw) ? (raw.split("#")[0] ?? "") : "";
+      if (rec && !byRec.has(rec)) byRec.set(rec, chain.trial);
+    }
+    if (byRec.size === 0) return 0;
+    if (!(await switchOn(env.DB, RESCHEDULE_CRM_SWITCH))) return 0;
+    let armed = 0;
+    for (const [rec, trial] of byRec) {
+      const dueAt = cancelCrmDueAt(trial, now);
+      if (dueAt === null) continue;
+      await rescheduleFollowup(env.DB, {
+        phone,
+        kind: "cancel_crm",
+        dueAt,
+        airtableRecordId: cancelCrmKey(rec),
+        note: `trial:${trial}`,
+      });
+      armed++;
+    }
+    return armed;
+  } catch (err) {
+    console.warn(`[trial-cancel] cancel_crm arm failed for ${phone}: ${String(err)}`);
+    return 0;
+  }
 }
 
 /** "Ana (55 1234 5678)" — name + display phone, as every task note shows a lead. */
@@ -139,6 +185,13 @@ export async function applyLeadCancellation(
   const res = await cancelTrialCore(env, phone, { by: "lead", intent }, now);
   if (res.cancelled === 0) return null;
   try {
+    // The bot clears the Airtable date itself when a cancel_crm row is armed.
+    const crm = await env.DB.prepare(
+      `SELECT 1 AS x FROM followups WHERE phone = ?1 AND kind = 'cancel_crm' AND status = 'scheduled' LIMIT 1`,
+    )
+      .bind(phone)
+      .first<{ x: number }>()
+      .catch(() => null);
     await deps.postTaskNote(
       cancelTaskNote({
         who: await whoLabel(env, phone),
@@ -146,6 +199,7 @@ export async function applyLeadCancellation(
         body,
         classes: res.trials.map((t) => classLabel(t, now)),
         cancelledRows: res.cancelled,
+        ...(crm ? { crmLine: CANCEL_CRM_NOTE_LINE } : {}),
       }),
     );
   } catch (err) {

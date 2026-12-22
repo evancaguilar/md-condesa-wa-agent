@@ -274,10 +274,10 @@ test("post-trial copy: d0 asks how it felt, legacy d2 reads the d3 line, d5 the 
   const c = contact({ name: "Ana" });
   const d0 = postTrialCopy(c, "post_trial_d0");
   assert.ok(d0.startsWith("¡Hola Ana!"), d0);
-  assert.ok(/¿Qué te pareció la experiencia\?/.test(d0), d0);
-  assert.ok(/inscripción/.test(d0), d0); // d0 closes on enrollment, not another trial
+  assert.ok(/¿Cómo te fue en la clase\?$/.test(d0), d0); // d0 only asks (Evan, 2026-12-21)
+  assert.ok(!/inscri|https?:/.test(d0), d0);
   const d2 = postTrialCopy(c, "post_trial_d2");
-  assert.ok(/¿Te animas a dar el paso/.test(d2), d2); // legacy d2 → d3 copy (2026-10-15)
+  assert.ok(/¿Te animas a unirte/.test(d2) && d2.includes("https://mdcondesa.com/inscripcion/"), d2); // legacy d2 → d3 copy (2026-10-15)
   const d5 = postTrialCopy(c, "post_trial_d5");
   assert.ok(/podríamos mejorar/.test(d5) && !/https?:\/\//.test(d5), d5); // d6: feedback, no link
 });
@@ -389,7 +389,7 @@ test("processPostTrial: happy path sends the free-form body", async () => {
   const res = await processPostTrial(envWith(db), ROW, deps, WED_TRIAL);
   assert.deepEqual(res, { outcome: "sent" });
   assert.equal(sent.length, 1);
-  assert.ok(sent[0]!.includes("¿Qué te pareció la experiencia?"), sent[0]);
+  assert.ok(sent[0]!.includes("¿Cómo te fue en la clase?"), sent[0]);
 });
 
 test("processPostTrial: an opted-out lead gets silence", async () => {

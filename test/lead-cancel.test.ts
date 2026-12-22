@@ -58,6 +58,8 @@ const RESCHEDULES = [
   "¿Podemos posponerla una semana?",
   "mejor la próxima semana",
   "Can we reschedule?",
+  "¿Puedo modificar la fecha?",
+  "¿La podemos modificar para el viernes?",
   "Ya no podré ir, ¿la pasamos para el lunes? Lo dejamos para el lunes mejor",
 ];
 
@@ -201,12 +203,12 @@ test("applyLeadCancellation: cancels the armed reminders + first no-show touch, 
   raw.prepare(`INSERT INTO contacts(phone, name, status, created_at, updated_at) VALUES(?, 'Ana', 'lead', 1, 1)`).run(PHONE);
   await scheduleTrialSequence(env, PHONE, "recA", CLASS_ISO, { nowEpoch: BOOKED_AT, includeConfirm: false });
   const armed = rows(raw);
-  assert.deepEqual(armed.map((r) => `${r.kind}:${r.status}`), ["day_before:scheduled", "no_show_hoy:scheduled", "same_day:scheduled"]);
+  assert.deepEqual(armed.map((r) => `${r.kind}:${r.status}`), ["day_before:scheduled", "no_show_hoy:scheduled", "reconfirm:scheduled", "same_day:scheduled"]);
 
   const notes: string[] = [];
   const res = await applyLeadCancellation(env, PHONE, "Ya no voy a poder ir", "cancel", { postTaskNote: async (t) => void notes.push(t) }, CANCEL_AT);
-  assert.deepEqual(res, { cancelled: 3, trials: [CLASS] });
-  assert.ok(rows(raw).every((r) => r.status === "cancelled"));
+  assert.deepEqual(res, { cancelled: 4, trials: [CLASS] });
+  assert.ok(rows(raw).filter((r) => r.kind !== "cancel_crm").every((r) => r.status === "cancelled"));
   const marker = (raw.prepare(`SELECT value FROM kv WHERE key = ?`).get(trialCancelledKey(PHONE)) as { value: string }).value;
   assert.equal(isCancelledTrial(marker, CLASS), true);
   assert.equal(notes.length, 1);
@@ -215,15 +217,15 @@ test("applyLeadCancellation: cancels the armed reminders + first no-show touch, 
   // Airtable re-sync of the SAME record/slot (staff touches another field):
   // the cancelled rows stay cancelled — nothing resurrects them.
   await scheduleTrialSequence(env, PHONE, "recA", CLASS_ISO, { nowEpoch: CANCEL_AT + 600, includeConfirm: false });
-  assert.ok(rows(raw).every((r) => r.status === "cancelled"), JSON.stringify(rows(raw)));
+  assert.ok(rows(raw).filter((r) => r.kind !== "cancel_crm").every((r) => r.status === "cancelled"), JSON.stringify(rows(raw)));
 
   // Rebook through book_trial (same Airtable record, new date): the
   // reminders come back for the NEW class, and its no-show touch is not
   // blocked by the marker.
   const NEW_CLASS = cdmxToEpoch(2026, 10, 23, 9, 0, 0);
   await scheduleTrialSequence(env, PHONE, "recA", "2026-10-23T09:00:00-06:00", { nowEpoch: CANCEL_AT + 900, includeConfirm: false });
-  const after = rows(raw).filter((r) => r.status === "scheduled");
-  assert.deepEqual(after.map((r) => r.kind).sort(), ["day_before", "no_show_hoy", "same_day"]);
+  const after = rows(raw).filter((r) => r.status === "scheduled" && r.kind !== "cancel_crm");
+  assert.deepEqual(after.map((r) => r.kind).sort(), ["day_before", "no_show_hoy", "reconfirm", "same_day"]);
   assert.ok(after.every((r) => r.due_at > CANCEL_AT && r.due_at <= NEW_CLASS + 3 * 3600), JSON.stringify(after));
   assert.equal(isCancelledTrial(marker, NEW_CLASS), false);
 });
