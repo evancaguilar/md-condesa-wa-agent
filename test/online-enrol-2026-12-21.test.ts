@@ -15,6 +15,7 @@ import {
   ONLINE_ENROL_FRESH_SEC,
   ONLINE_ENROL_SWITCH,
   enrolledReactionFresh,
+  guideLinkFor,
   loadOnlineEnrol,
   onlineEnrolKey,
   onlineMarkerFresh,
@@ -220,8 +221,10 @@ const slack = { async postNote() {}, async postAttendanceCheck() {} };
 
 async function enrolNoTrialDate(marker: string | null, c: Contact = contact()) {
   const sends: string[] = [];
-  (globalThis as { fetch: unknown }).fetch = async (url: unknown) => {
+  const bodies: string[] = [];
+  (globalThis as { fetch: unknown }).fetch = async (url: unknown, init?: { body?: unknown }) => {
     sends.push(String(url));
+    if (/graph\.facebook\.com/.test(String(url))) bodies.push(String(init?.body ?? ""));
     return {
       ok: true,
       status: 200,
@@ -248,7 +251,7 @@ async function enrolNoTrialDate(marker: string | null, c: Contact = contact()) {
   const env = { DB: db, AIRTABLE_BASE_ID: "appTest", AIRTABLE_TRIALS_TABLE: "Trials" } as unknown as Env;
   const out = await processResult(env, { slack }, REC, PHONE, "Se inscribió", "Ana", null);
   const waSends = sends.filter((u) => /graph\.facebook\.com/.test(u) && /messages/.test(u));
-  return { out, waSends, resultMark, student };
+  return { out, waSends, bodies, resultMark, student };
 }
 
 test("processResult: enrolled with NO trial date and a fresh online marker → welcome sent", async () => {
@@ -277,4 +280,25 @@ test("processResult: a stale marker (> 48 h) stays silent; opt-out still wins ov
   assert.equal(r.out, "skipped");
   assert.equal(r.waSends.length, 0);
   assert.equal(r.student, false, "opted_out is never overwritten");
+});
+
+test("guideLinkFor: only a fresh online payment marks the guide link as already seen", () => {
+  const base = "https://mdcondesa.com/bienvenida/";
+  assert.equal(guideLinkFor(base, false), base, "front-desk enrolment: plain link, the page celebrates");
+  assert.equal(guideLinkFor(base, true), "https://mdcondesa.com/bienvenida/?visto=1");
+  assert.equal(
+    guideLinkFor("https://mdcondesa.com/bienvenida/?utm_source=whatsapp&utm_content=123", true),
+    "https://mdcondesa.com/bienvenida/?utm_source=whatsapp&utm_content=123&visto=1",
+  );
+  assert.equal(guideLinkFor("", true), "");
+  assert.equal(guideLinkFor("no es una liga", true), "no es una liga");
+});
+
+test("processResult: the welcome after a website payment carries visto=1 in the guide link", async () => {
+  const r = await enrolNoTrialDate(String(Math.floor(Date.now() / 1000)));
+  assert.ok(r.waSends.length >= 1);
+  assert.ok(
+    r.bodies.some((b) => b.includes("bienvenida/?visto=1")),
+    "online sign-up: the page must not replay the celebration",
+  );
 });

@@ -68,6 +68,26 @@ export function onlineMarkerFresh(marker: string | null, now: number): boolean {
   return at <= now + FUTURE_SLACK_SEC && now - at <= ONLINE_ENROL_FRESH_SEC;
 }
 
+/**
+ * Pure. The new-member guide link for the enrolled welcome. The guide page plays
+ * a one-time full-screen celebration on a first visit (owner, 2026-12-21: people
+ * who enrol at the front desk deserve the same moment as the website's "listo"
+ * screen). Someone who just paid online already saw it, so their link carries
+ * `visto=1`, which the page reads as "already seen". Anything that is not an
+ * http(s) URL comes back untouched. Free-form welcome only: the student_welcome
+ * template has its link baked in.
+ */
+export function guideLinkFor(url: string, paidOnline: boolean): string {
+  if (!paidOnline || !/^https?:\/\//i.test(url)) return url;
+  try {
+    const u = new URL(url);
+    u.searchParams.set("visto", "1");
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
 /** Idempotent: (re)writes the marker with the current time. */
 export async function recordOnlineEnrol(db: D1Database, input: OnlineEnrolInput, now: number): Promise<void> {
   await kvSet(db, onlineEnrolKey(input.recordId), String(now));
