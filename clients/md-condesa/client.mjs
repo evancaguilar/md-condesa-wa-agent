@@ -18,6 +18,12 @@ export default {
     // New-member guide (unlisted page, generated from content/welcome.js in
     // the site repo): schedule, address, plan benefits, Venum gear discount.
     welcome: "https://mdcondesa.com/bienvenida/",
+    // Online sign-up page (site repo /inscripcion/). It works out the inscription
+    // fee from the phone (free before the first class, reduced for 24 h after
+    // it, full later), so it is the one link that is right for someone who
+    // already came. The buy.stripe.com links in the KB are for people who
+    // have NOT come yet.
+    enrol: "https://mdcondesa.com/inscripcion/",
     // Members' WhatsApp group (one group for everyone, owner 2026-10-03).
     group: "https://chat.whatsapp.com/J72ov37T8BuBp6u1eJwSg9?mode=gi_t",
   },
@@ -755,9 +761,9 @@ export default {
     // Added by the code to every booking confirmation that carries the signed
     // first-class link (cuestionario-core.ts confirmExtrasLines).
     confirmCuestionarioEs:
-      "📝 Último paso para apartar tu lugar: contesta las preguntas de esa página antes de tu clase (2 a 3 minutos).",
+      "🙌 Tu lugar queda apartado a tu nombre. Para que el coach te reciba listo, contesta las preguntas de esa página antes de tu clase (2 a 3 minutos).",
     confirmCuestionarioEn:
-      "📝 Last step to hold your spot: answer the questions on that page before your class (2 to 3 minutes).",
+      "🙌 Your spot is held for you. So the coach is ready for you, answer the questions on that page before your class (2 to 3 minutes).",
     // The one-line address + zone and the question a cold ad lead reads before
     // a booking (src/services/location-check.ts).
     // Zone facts: "Col. Condesa, Ciudad de México" (site, aviso de privacidad),
@@ -800,16 +806,19 @@ export default {
     // the inscription discount is SAME-DAY-ONLY at the academy, so holding it
     // open for 48h in a follow-up would be a promise we cannot keep. These
     // messages open a conversation; the humans quote the numbers.
+    // 2026-12-21 (Evan): the same-day touch only asks how it went; the sign-up
+    // link comes next, in the answer to their reply (promo-eligibility.ts,
+    // attended line) or in the +3 day touch.
     postTrialD0Es:
-      "¡Hola{who}! Qué gusto verte hoy en la academia 🥋 ¿Qué te pareció la experiencia? Vi que todavía no queda tu inscripción — ¿ya te decides a dar el paso? Te ayudo a dejarla lista hoy mismo.",
+      "¡Hola{who}! Qué gusto verte hoy en la academia 🥋 ¿Cómo te fue en la clase?",
     postTrialD0En:
-      "Hi{who}! So good to have you at the academy today 🥋 How was the experience? I noticed you haven't signed up yet — ready to take the step? I can get your enrollment done today.",
+      "Hi{who}! So good to have you at the academy today 🥋 How did the class go for you?",
     // Same touch when d0 lands on a later CDMX day than the class (evening
     // classes: d0 is pushed to 09:30 next morning) — "ayer", not "hoy".
     postTrialD0AyerEs:
-      "¡Hola{who}! Qué gusto verte ayer en la academia 🥋 ¿Qué te pareció la experiencia? Vi que todavía no queda tu inscripción — ¿ya te decides a dar el paso? Te ayudo a dejarla lista hoy mismo.",
+      "¡Hola{who}! Qué gusto verte ayer en la academia 🥋 ¿Cómo te fue en la clase?",
     postTrialD0AyerEn:
-      "Hi{who}! So good to have you at the academy yesterday 🥋 How was the experience? I noticed you haven't signed up yet — ready to take the step? I can get your enrollment done today.",
+      "Hi{who}! So good to have you at the academy yesterday 🥋 How did the class go for you?",
     postTrialD2Es:
       "¡Hola{who}! ¿Cómo amaneció el cuerpo después de tu clase? 😄 Lo más difícil ya lo hiciste: venir la primera vez. ¿Qué te falta saber para decidirte? Te ayudamos a elegir horario y paquete.",
     postTrialD2En:
@@ -828,26 +837,27 @@ export default {
     // Same no-price rule as above. Template twins: docs/templates.md §11–§16.
     // Attended, did not sign up — same evening (parents; adults keep D0 above).
     postTrialD0KidsEs:
-      "¡Hola{who}! Qué gusto tenerlos {day} en la academia 🥋 ¿Cómo les fue? ¿Qué le pareció la clase a {kid}? Si se quedaron con ganas de más, les ayudo a dejar lista su inscripción.",
+      "¡Hola{who}! Qué gusto tenerlos {day} en la academia 🥋 ¿Cómo les fue? ¿Qué le pareció la clase a {kid}?",
     postTrialD0KidsEn:
-      "Hi{who}! So good to have you at the academy {day} 🥋 How did it go? What did {kid} think of the class? If you'd like to keep going, I can help you get enrolled.",
+      "Hi{who}! So good to have you at the academy {day} 🥋 How did it go? What did {kid} think of the class?",
     postTrialD0BabyEs:
-      "¡Hola{who}! Qué gusto tenerlos {day} en Baby Fight Club 🥋 ¿Cómo les fue a {kid} y a ustedes moviéndose juntos? Si se quedaron con ganas de más, les ayudo a dejar lista su inscripción.",
+      "¡Hola{who}! Qué gusto tenerlos {day} en Baby Fight Club 🥋 ¿Cómo les fue a {kid} y a ustedes moviéndose juntos?",
     postTrialD0BabyEn:
-      "Hi{who}! So good to have you at Baby Fight Club {day} 🥋 How did it go for {kid} and you, moving together? If you'd like to keep going, I can help you get enrolled.",
-    // +3 days, 11:00 — ready to join? (no slot offer, owner 2026-10-15).
+      "Hi{who}! So good to have you at Baby Fight Club {day} 🥋 How did it go for {kid} and you, moving together?",
+    // +3 days, 11:00 — ready to join? With the sign-up page ({enrol} =
+    // links.enrol; Evan, 2026-12-21). Still no slot offer (owner 2026-10-15).
     postTrialD3Es:
-      "¡Hola{who}! Ya tuviste unos días para pensarlo 🙂 ¿Te animas a dar el paso y unirte a la academia? Si tienes alguna duda, aquí estoy para ayudarte.",
+      "¡Hola{who}! Ya tuviste unos días para pensarlo 🙂 ¿Te animas a unirte a la academia? Aquí eliges tu plan y te inscribes en línea: {enrol}\n\nSi tienes alguna duda, aquí estoy para ayudarte.",
     postTrialD3En:
-      "Hi{who}! You've had a few days to think it over 🙂 Ready to take the step and join the academy? If you have any questions, I'm here to help.",
+      "Hi{who}! You've had a few days to think it over 🙂 Ready to join the academy? You can pick your plan and sign up online here: {enrol}\n\nIf you have any questions, I'm here to help.",
     postTrialD3KidsEs:
-      "¡Hola{who}! Ya tuvieron unos días para pensarlo 🙂 ¿Se animan a dar el paso e inscribir a {kid} en la academia? Si tienen alguna duda, aquí estoy para ayudarles.",
+      "¡Hola{who}! Ya tuvieron unos días para pensarlo 🙂 ¿Se animan a inscribir a {kid} en la academia? Aquí eligen su plan y se inscriben en línea: {enrol}\n\nSi tienen alguna duda, aquí estoy para ayudarles.",
     postTrialD3KidsEn:
-      "Hi{who}! You've had a few days to think it over 🙂 Ready to take the step and enroll {kid} at the academy? If you have any questions, I'm here to help.",
+      "Hi{who}! You've had a few days to think it over 🙂 Ready to enroll {kid} at the academy? You can pick a plan and sign up online here: {enrol}\n\nIf you have any questions, I'm here to help.",
     postTrialD3BabyEs:
-      "¡Hola{who}! Ya tuvieron unos días para pensarlo 🙂 ¿Se animan a dar el paso e inscribir a {kid} en Baby Fight Club? Si tienen alguna duda, aquí estoy para ayudarles.",
+      "¡Hola{who}! Ya tuvieron unos días para pensarlo 🙂 ¿Se animan a inscribir a {kid} en Baby Fight Club? Aquí eligen su plan y se inscriben en línea: {enrol}\n\nSi tienen alguna duda, aquí estoy para ayudarles.",
     postTrialD3BabyEn:
-      "Hi{who}! You've had a few days to think it over 🙂 Ready to take the step and enroll {kid} in Baby Fight Club? If you have any questions, I'm here to help.",
+      "Hi{who}! You've had a few days to think it over 🙂 Ready to enroll {kid} in Baby Fight Club? You can pick a plan and sign up online here: {enrol}\n\nIf you have any questions, I'm here to help.",
     // +6 days, 11:00 — the goodbye: what could we improve? (no link).
     postTrialD6Es:
       "¡Hola{who}! Vi que todavía no te has inscrito. ¿Hay algo en particular que podríamos mejorar para que te hubieras animado a inscribirte? Tu opinión nos ayuda mucho 🙏",

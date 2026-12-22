@@ -279,7 +279,7 @@ test("sendFirstClassConfirmation: open window → one text with the link; closed
   // 2026-12-15 (kv confirm_extras, on by default): the questionnaire step and how to get in, before the closing.
   assert.match(
     sent[0]!,
-    /💪 https:\/\/mdcondesa\.com\/tu-primera-clase\/\?t=v1\.[\w-]+\.[\w-]+\n\n📝 [^\n]+\n📍 Cómo llegar: Av\. México 49[^\n]+\n\nSi quieres invitar/,
+    /💪 https:\/\/mdcondesa\.com\/tu-primera-clase\/\?t=v1\.[\w-]+\.[\w-]+\n\n🙌 Tu lugar queda apartado[^\n]+\n📍 Cómo llegar: Av\. México 49[^\n]+\n\nSi quieres invitar/,
   );
 
   const closed = { ...base, sendText: async (_e: Env, p: string): Promise<string> => { throw new WindowClosedError(p); } };

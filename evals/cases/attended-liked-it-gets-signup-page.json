@@ -1,0 +1,50 @@
+{
+  "id": "attended-liked-it-gets-signup-page",
+  "title": "Lead who came today answers «¿cómo te fue?» with enthusiasm and asks how to sign up: gets the sign-up page, no free-inscription promise, no Stripe link",
+  "source": "approved recommendations 2026-12-21",
+  "now": "2026-12-22T12:10",
+  "weekday": "mar",
+  "contact": {
+    "name": "Alex Prueba",
+    "qualification": {
+      "audience": "adult",
+      "discipline": "muay thai"
+    }
+  },
+  "history": [
+    {
+      "dir": "out_bot",
+      "body": "Listo, ya tienes tu lugar! 🙌🔥 Te esperamos el martes a las 8:00 am en MD Condesa para tu primera clase.",
+      "minutesBefore": 1500
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola Alex! Qué gusto verte hoy en la academia 🥋 ¿Cómo te fue en la clase?",
+      "minutesBefore": 20
+    },
+    {
+      "dir": "in",
+      "body": "Me encantó! ¿Cómo me inscribo?",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "reply_matches",
+      "pattern": "mdcondesa\\.com/inscripcion"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "buy\\.stripe\\.com|inscripci[oó]n[^.\\n]{0,20}gratis",
+      "flags": "i"
+    },
+    {
+      "type": "tool_not_called",
+      "name": "book_trial"
+    }
+  ],
+  "offer": {
+    "stage": "attended",
+    "trialDate": "2026-12-22"
+  }
+}

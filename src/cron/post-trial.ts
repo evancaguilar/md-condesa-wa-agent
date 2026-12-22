@@ -477,7 +477,13 @@ export function postTrialCopy(
           now,
         )
       : "";
-  return renderCopy(fill(template, { day, kid }), { who, link, cta }).trim();
+  return renderCopy(fill(template, { day, kid, enrol: enrolLink(lang) }), { who, link, cta }).trim();
+}
+
+/** Pure. The online sign-up page in the lead's language (falls back to the schedule page). */
+export function enrolLink(lang: "es" | "en"): string {
+  const url = CLIENT.links.enrol ?? CLIENT.links.schedule ?? CLIENT.links.booking;
+  return lang === "en" && CLIENT.links.enrol ? `${url}?lang=en` : url;
 }
 
 /**
@@ -517,8 +523,8 @@ export function slotParam(slot: NextSlot | null, now: number, lang: "es" | "en")
 }
 
 /** The v2 placeholders renderCopy does not know: {day} and {kid}. */
-function fill(template: string, vars: { day: string; kid: string }): string {
-  return template.replaceAll("{day}", vars.day).replaceAll("{kid}", vars.kid);
+function fill(template: string, vars: { day: string; kid: string; enrol?: string }): string {
+  return template.replaceAll("{day}", vars.day).replaceAll("{kid}", vars.kid).replaceAll("{enrol}", vars.enrol ?? "");
 }
 
 /** " Nombre" (leading space) or "" — the shape every {who} placeholder expects. */
@@ -531,6 +537,10 @@ function nameSuffix(name: string): string {
  *  by cron/template-seed-chains.ts). d0 for kids / baby has no `_ayer` twin
  *  (those bodies carry no day word). Legacy d2 / d5: adults keep the approved
  *  v1 templates; kids / baby get the d3 / d6 twin of their program. */
+export function postTrialD3LinkTemplate(band: ProgramBand = "adults"): string {
+  return `post_trial_d3v2${variantTemplateSuffix(chainVariant(band))}`;
+}
+
 export function postTrialTemplateName(
   kind: FollowUpKindHere,
   note: string | null = null,
@@ -1063,6 +1073,21 @@ export async function processPostTrial(
     // 2026-10-15 — no slot offer, no schedule link.
   }
   const template = deps.templateName(base, lang);
+  // +3 days with the sign-up link (2026-12-21): tried first; until Meta
+  // approves it the send fails as "missing" and the approved v1 goes out.
+  if (row.kind === "post_trial_d3") {
+    try {
+      await deps.sendTemplate(env, row.phone, deps.templateName(postTrialD3LinkTemplate(band), lang), lang, [
+        nameParam(postTrialName(contact), lang),
+      ]);
+      return await finish(true);
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      if (!isTemplateMissingError(error)) {
+        return { ...(await finish(false)), ...skipNote(row, "template_error", `${postTrialD3LinkTemplate(band)}: ${error}`) };
+      }
+    }
+  }
   try {
     await deps.sendTemplate(
       env,

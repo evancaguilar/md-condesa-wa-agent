@@ -490,9 +490,7 @@ test("processExtendedNudge: a missing English template falls back to the approve
   // English lead, English template missing → the Spanish template goes out.
   const a = await run("en", false, MISSING);
   assert.equal(a.res.outcome, "sent");
-  assert.equal(a.calls.length, 2);
-  assert.match(a.calls[0]!, /_en\/en$/);
-  assert.match(a.calls[1]!, /_es\/es$/);
+  assert.deepEqual(a.calls, ["nudge_d2v2_adults_en/en", "nudge_d2_adults_en/en", "nudge_d2_adults_es/es"]);
 
   // Any OTHER English failure is our bug: no fallback, reported as-is.
   const b = await run("en", false, "(#132000) Number of parameters does not match");

@@ -604,6 +604,8 @@ export interface ClientConfig {
     schedule?: string;
     /** New-member guide page (enrolment welcome). Falls back to `schedule`. */
     welcome?: string;
+    /** Online sign-up page for someone who already came (post-trial {enrol} + the attended line). */
+    enrol?: string;
     /** Members' WhatsApp group invite (enrolment welcome, {group}). */
     group?: string;
   };

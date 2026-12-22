@@ -398,6 +398,7 @@ function renderClientTs(cfg, persona, version) {
       schedule: cfg.links?.schedule ?? cfg.links?.booking ?? "",
       // Enrolment welcome ({link} / {group}); optional, the sender falls back.
       ...(cfg.links?.welcome ? { welcome: cfg.links.welcome } : {}),
+      ...(cfg.links?.enrol ? { enrol: cfg.links.enrol } : {}),
       ...(cfg.links?.group ? { group: cfg.links.group } : {}),
     },
     services: cfg.services ?? [],

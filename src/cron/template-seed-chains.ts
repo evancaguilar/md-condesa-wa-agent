@@ -22,6 +22,7 @@ import {
 } from "../services/blast-templates.js";
 import { templateBodyFromCopy } from "./template-sync.js";
 import { programLink } from "./nudges.js";
+import { enrolLink } from "./post-trial.js";
 import { OPT_OUT_FOOTER, optOutQuickReply } from "../pipeline/promo-button.js";
 
 export const SEED_KEY = "tpl_seed:chains:2026-10-15";
@@ -78,6 +79,7 @@ const SLOT_EXAMPLE: Record<Variant, Record<Language, string>> = {
  */
 export function chainTemplateBody(copy: string, step: Step, variant: Variant, lang: Language): string {
   let b = templateBodyFromCopy(copy);
+  b = b.replaceAll("{enrol}", enrolLink(lang));
   if (variant !== "adults") b = b.replaceAll("{kid}", KID_NOUN[variant][lang]);
   b = step === "no_show_hoy"
     ? b.replaceAll("{day}", lang === "en" ? "today" : "hoy")

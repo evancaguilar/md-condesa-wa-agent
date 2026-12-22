@@ -175,6 +175,11 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     off: "No se publica la lista de clases de prueba sin confirmar para que recepción llame o mande nota de voz.",
   },
   {
+    key: "voice_note_list",
+    label: "Aviso para mandar nota de voz a quien confirmó",
+    off: "No se publica en #wa-leads la lista de adultos que ya confirmaron su prueba para que alguien les mande una nota de voz.",
+  },
+  {
     key: "confirmation_crm",
     label: "Confirmaciones en Airtable",
     off: "El bot no marca «Reservación confirmada» / «Confirmado la noche anterior» cuando el lead confirma su clase.",

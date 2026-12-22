@@ -63,6 +63,7 @@ import {
 } from "../src/services/trial-confirm.js";
 import {
   UNCONFIRMED_LIST_SWITCH,
+  VOICE_NOTE_SWITCH,
   agoLabel,
   inListHours,
   listAt,
@@ -918,6 +919,7 @@ test("second ask: off ⇒ no row; on ⇒ one «¿sigues en pie?» to a reminded 
   // Cancelled / rescheduled → the row is retired with the reminders, nothing is due.
   {
     const { raw, env } = await setup();
+    setKv(raw, RESCHEDULE_CRM_SWITCH, "0"); // its Airtable write is tested above
     await applyLeadCancellation(env, PHONE, "Necesito reagendar", "reschedule", { postTaskNote: async () => {} }, REMINDER_AT + 20 * MIN);
     assert.deepEqual(statusOf(raw, "reconfirm"), ["cancelled"]);
     assert.deepEqual((await run(env)).sent, []);
@@ -956,6 +958,7 @@ test("second ask: off ⇒ no row; on ⇒ one «¿sigues en pie?» to a reminded 
 test("staff list: a morning class appears the evening before, once; confirmed and not-yet-due trials stay out; an unseen booking gets armed", async () => {
   const { raw, env } = openDb();
   setKv(raw, UNCONFIRMED_LIST_SWITCH, "1");
+  setKv(raw, VOICE_NOTE_SWITCH, "0"); // the voice-note list has its own test (show-rate-2026-12-21)
   const P2 = "5215500000002";
   const P3 = "5215500000003";
   const P4 = "5215500000004";
@@ -1013,8 +1016,8 @@ test("staff list: a morning class appears the evening before, once; confirmed an
   const res2 = await runUnconfirmedList(env, { ...deps, listTrials: async () => [trials[2]!] }, next);
   assert.equal(res2?.listed, 1);
   assert.match(tasks[1]!, /\*Hoy 7:00 pm\* · Adultos · Muay Thai — \*Caro\*/);
-  // Switch off (its resting state): no list (the coverage net is its own switch).
-  raw.prepare(`DELETE FROM kv WHERE key = ?`).run(UNCONFIRMED_LIST_SWITCH);
+  // Switch off: no list (the coverage net is its own switch).
+  setKv(raw, UNCONFIRMED_LIST_SWITCH, "0");
   raw.prepare(`DELETE FROM kv WHERE key LIKE 'unconfirmed_listed:%'`).run();
   assert.equal((await runUnconfirmedList(env, { ...deps, listTrials: async () => [trials[2]!] }, next + 20 * MIN))?.listed, 0);
   assert.equal(tasks.length, 2);

@@ -228,9 +228,13 @@ test("scheduleTrialSequence: a rebook re-arms the reminders at the new slot and 
   assert.deepEqual(cancelled, ["day_before"]);
   // reminders of any OTHER booking record for this phone are cancelled, and a
   // no-show touch armed for another date
-  assert.equal(cancelledOthers.length, 2);
+  // (+ a second ask armed for that date under another record)
+  assert.equal(cancelledOthers.length, 3);
   assert.deepEqual(cancelledOthers[0]!.slice(0, 3), ["5215512345678", "recX", "recX#%"]);
-  assert.deepEqual(cancelledOthers[1]!.slice(0, 4), ["5215512345678", "ns:2026-09-28", "ns:2026-09-28#%", "no_show_hoy"]);
+  assert.ok(
+    cancelledOthers.some((b) => JSON.stringify(b.slice(0, 4)) === JSON.stringify(["5215512345678", "ns:2026-09-28", "ns:2026-09-28#%", "no_show_hoy"])),
+    JSON.stringify(cancelledOthers),
+  );
 });
 
 // ---- phone normalization ----

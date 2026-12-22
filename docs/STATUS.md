@@ -3,6 +3,23 @@
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-21** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
 
+### 2026-12-21: approved recommendations — first message, booking, before / after class, QR — shipped on Evan's OK
+
+Merges the three branches that only existed on Evan's Mac (show-rate reminders, booking quality, trial QR; their entries are below) and adds what the deep dive asked for on top:
+
+- **Reminder switches now rest ON** (Evan approved the behaviour): `reminder_second_ask`, `reminder_confirm_words`, `unconfirmed_list`, `confirmation_crm`, `reschedule_crm`. "0" = off, like every other switch.
+- **Ad welcomes** (`src/cron/campaign-welcomes.ts`, one-shot): 9 campaigns now say where we are, that the first class is free, and end in "¿te queda bien la zona?"; the four adult ones also carry the KB's range ($1,996 a $2,996). A text Evan edited is left alone; old texts are in the file and in kv `campaign_welcome_was:<id>`. Not touched: course, Blindaje 8, website / Google; the Reto gets no price (none is written down).
+- **First price ask after that welcome**: one `<context>` line (prompt.ts `priceAlreadyGivenLine`) so the bot confirms the range instead of dodging.
+- **Voice-note list** (`src/cron/unconfirmed-list.ts`, kv `voice_note_list`): adults who confirmed, once each, 4 h to 45 min before class (morning classes: 20:15 the evening before), in #wa-leads. Skips anyone staff wrote to in the last 12 h.
+- **After class**: the same-evening touch only asks how it went. The sign-up page (`links.enrol`, mdcondesa.com/inscripcion/, which works out the inscription fee from the phone) goes in the answer to their reply (attended line) and in the +3 day touch. Classes at 7 pm or later still get the touch at 09:30 next morning (Evan's 2026-10-03 rule).
+- **Day 2 / day 7 rewritten**; closed-window versions are new templates tried first, with the approved v1 as fallback (`nudge_d2v2_*`, `nudge_d7v2_*`, `post_trial_d3v2*`).
+- **Templates submitted by the worker** on the first tick (`src/cron/template-seed-show-rate.ts`, 20 templates, docs/templates.md §22). Meta's verdicts arrive in #evan-alerts.
+- **Booking confirmation** says the spot is held in the lead's name. **QR on the confirm reply** drops "otra vez" for a lead who never got the booking QR.
+
+**Not verified:** `npm run evals` NOT run (no API key here) although `src/brain/` changed; three eval cases added. Nothing was seen on a real phone. No hold-out group: compare attended trials per week before / after.
+
+**Waiting on Evan:** the entrance-door sentence (`copy.arrivalDoorEs/En`, empty).
+
 ### 2026-12-21: day-4 nudge off
 
 - `nudgePolicy.engaged` is now d2 + d7, same as silent (Evan). Dec 1–21: 257 day-4 sends, 2 bookings, 2 opt-outs.
@@ -133,7 +150,7 @@ Why: the site's thank-you page promises «Te escribimos por WhatsApp para confir
 
 **Not verified:** `npm run evals` (not run: persona/intake/src/brain changed — run it before pushing), live model, real traffic. The live chats behind fix 3 were not read (no D1 access in this session): the code paths that could drop the steps are listed in the branch's report.
 
-### 2026-12-15: show rate — reminders, confirmations, reschedules — branch `claude/show-rate-reminders-9eddec` (NOT pushed, NOT deployed; waiting on Evan)
+### 2026-12-15: show rate — reminders, confirmations, reschedules — shipped 2026-12-21 with every switch ON (see the top entry; the OFF column below is history)
 
 Why: Dec 1–14, adults who confirmed a reminder showed 71 % of the time; adults who did not, 3 %. Three weeks of sends showed why so few confirm and why some never get asked:
 
@@ -170,7 +187,7 @@ What changed (all pure modules + tests; nothing under `src/brain/`, persona or i
 
 **Evan to do:** (1) approve or edit the copy in `clients/md-condesa/client.mjs` — `reminderConfirmAckEs/En`, `secondAskEs/En`; (2) submit `trial_reconfirm_es` (docs/templates.md §21) and the two `_en` reminder templates (§2, §3) in WhatsApp Manager; (3) decide each OFF switch above; (4) say what `Confirmación En Turno` means and who ticks it; (5) say when the front desk stops for the day (the evening list is at 20:15) and whether a cancelled class should be cleared (built) or marked «Reprogramó» instead.
 
-### 2026-12-15: booking quality — branch `claude/booking-quality-f0f999` (local commits only, NOT pushed, NOT deployed; waiting on Evan)
+### 2026-12-15: booking quality — shipped 2026-12-21 (see the top entry)
 
 Why: deep dive of the Dec 1–14 trials (adult leads from ads showed up to 7 %, organic 52 %). Each finding was checked against the code and the chats first. Goal: bookings that are more likely to show up, and no lead lost at the door.
 
@@ -191,7 +208,7 @@ Why: deep dive of the Dec 1–14 trials (adult leads from ads showed up to 7 %, 
 3. **Whether each of the five switches starts on** (default: all on at deploy). To ship one off: `POST /admin/api/switches {key, on:false}` right after the deploy, or tell us and the default changes.
 4. Optional, his call (a D1 write): add the address to the ad campaigns' welcome texts, so the lead reads it in the very first message.
 
-### 2026-12-21: trial-class QR check-in — flag ON on branch `feat/trial-qr`, waiting for Evan's push OK (built 2026-11-24)
+### 2026-12-21: trial-class QR check-in — shipped 2026-12-21, flag ON (built 2026-11-24)
 
 **2026-12-21, Evan's go:** copy approved as written; `features.trialQr: true`. Kiosk deployed by Evan the same day (md-checkin version 6d013f46, QR-only checkout `~/md-checkin-qr`). **At most two trial QRs per Leads record, ever** (Evan): one on the first booking confirmation (kv claim `trial_qr_book:<record>`; a rebook or a second confirmation path for the same record goes as plain text) and one on the first attendance-confirm reply (kv claim `trial_qr_reconfirm:<record>`, was once per phone per CDMX day). Every QR goes inside the 24 h window, so none is a paid template; a claim is given back whenever nothing was delivered. The student kit still re-sends the same QR on enrolment (it already sent a member QR before). Live once pushed to main; verify by the next booking confirmation arriving as an image (outbound meta `trialQr`).
 

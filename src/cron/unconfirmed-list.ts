@@ -28,6 +28,12 @@
 // inside 09:00–21:00 CDMX, behind a kv claim: one Airtable call per run, D1
 // reads only for trials that are due and not yet listed.
 //
+// Second list, same sweep (2026-12-21, kv `voice_note_list`, missing = ON):
+// adults who DID confirm, once each, so a person sends them a short voice note
+// before class. Morning classes → the evening before (20:15), others → from
+// 4 h before class; never under 45 min before it. Left out: a lead staff
+// already wrote to in the last 12 h (they have their human touch).
+//
 // Pure rules on top, I/O at the bottom.
 
 import type { Env } from "../types.js";
@@ -45,7 +51,7 @@ import { dashboardChatUrl } from "../services/dashboard-link.js";
 import { switchOn } from "../services/switches.js";
 import { isConfirmedTrial, trialConfirmedKey } from "../services/trial-confirm.js";
 import { isCancelledTrial, trialCancelledKey } from "../pipeline/lead-cancel.js";
-import { kvClaimIfAbsentOrOlder, kvDelete, kvGet, kvSetIfAbsent, phoneForRecordId } from "../db/queries.js";
+import { kvClaimIfAbsentOrOlder, kvDelete, kvGet, kvSetIfAbsent, lastStaffMessageTs, phoneForRecordId } from "../db/queries.js";
 import { hasScheduledFollowupOfKind } from "../db/queries-admin.js";
 import { greetingName } from "./display-name.js";
 import { BOOKING_KINDS } from "./nudges.js";
@@ -87,6 +93,44 @@ export function inListHours(now: number): boolean {
   const p = cdmxParts(now);
   const min = p.hour * 60 + p.minute;
   return min >= LIST_FROM_MIN && min < LIST_UNTIL_MIN;
+}
+
+export const VOICE_NOTE_SWITCH = "voice_note_list";
+/** A confirmed adult is listed for a voice note from this long before class … */
+export const VOICE_FROM_SEC = 4 * 3600;
+/** … until this long before class (nobody can record one later than that). */
+export const VOICE_CUTOFF_SEC = 45 * 60;
+/** Staff wrote this recently ⇒ the lead already had a person. */
+export const VOICE_STAFF_RECENT_SEC = 12 * 3600;
+
+/** kv claim: one voice-note line per phone + class date. */
+export function voiceListedKey(phone: string, trialEpoch: number): string {
+  return `voice_note_listed:${phone}:${cdmxDateStr(trialEpoch)}`;
+}
+
+/** Pure. Is this row an adult's own class, close enough for a voice note now? */
+export function voiceNoteDue(row: AgendaRow, now: number): boolean {
+  const t = row.trialEpoch;
+  if (t === null || !row.phone || row.childName || row.lost || row.enrolled) return false;
+  if (row.resultClass === "attended" || row.resultClass === "enrolled") return false;
+  if (!/adult/i.test(row.programa ?? "")) return false;
+  if (t - now < VOICE_CUTOFF_SEC) return false;
+  const p = cdmxParts(t);
+  const from =
+    p.hour < MORNING_CLASS_BEFORE_HOUR
+      ? cdmxToEpoch(p.year, p.month, p.day, 0, EVENING_ASK_MIN, 0) - DAY + LIST_AFTER_ASK_SEC
+      : t - VOICE_FROM_SEC;
+  return now >= from;
+}
+
+/** Pure. The #wa-leads voice-note task, soonest class first. null when nobody is due. */
+export function voiceNote(entries: readonly ListEntry[], now: number): string | null {
+  if (entries.length === 0) return null;
+  const sorted = [...entries].sort((a, b) => a.trialEpoch - b.trialEpoch);
+  return (
+    `🎙️ *${sorted.length === 1 ? "1 adulto ya confirmó" : `${sorted.length} adultos ya confirmaron`} su clase de prueba* — mándenle una nota de voz corta (su nombre, la hora y que los esperan):\n` +
+    sorted.map((e) => entryLine(e, now)).join("\n")
+  );
 }
 
 export type ListSkip =
@@ -255,6 +299,8 @@ export interface UnconfirmedListResult {
   trials: number;
   listed: number;
   armed: number;
+  /** Confirmed adults posted for a voice note (absent = none). */
+  voice?: number;
 }
 
 async function listTrialsDefault(env: Env, fromEpoch: number, toEpoch: number): Promise<AirtableRecord[]> {
@@ -286,7 +332,8 @@ export async function runUnconfirmedList(env: Env, deps: UnconfirmedListDeps, no
   if (!(await kvClaimIfAbsentOrOlder(env.DB, UNCONFIRMED_SWEEP_KEY, now, UNCONFIRMED_SWEEP_EVERY))) return null;
   const listOn = await switchOn(env.DB, UNCONFIRMED_LIST_SWITCH);
   const coverageOn = await switchOn(env.DB, REMINDER_COVERAGE_SWITCH);
-  if (!listOn && !coverageOn) return null;
+  const voiceOn = await switchOn(env.DB, VOICE_NOTE_SWITCH);
+  if (!listOn && !coverageOn && !voiceOn) return null;
 
   const records = await (deps.listTrials ?? listTrialsDefault)(env, now, cdmxMidnight(now, 2));
   const candidates = toCandidates(records, leadsMap(), resultFieldName(env)).filter(
@@ -372,6 +419,52 @@ export async function runUnconfirmedList(env: Env, deps: UnconfirmedListDeps, no
       }
     }
   }
-  if (res.listed || res.armed) console.log(`[unconfirmed-list] ${JSON.stringify(res)}`);
+
+  // ---- confirmed adults: a voice note from a person ----
+  if (voiceOn) {
+    const due = candidates.filter((c) => voiceNoteDue(c.row, now));
+    const contacts = await contactsForAgenda(env.DB, due.map((c) => c.row.phone!));
+    const entries: ListEntry[] = [];
+    const claimed: string[] = [];
+    for (const { row, crmConfirmed } of due) {
+      const phone = row.phone!;
+      const trial = row.trialEpoch!;
+      try {
+        const key = voiceListedKey(phone, trial);
+        if ((await kvGet(env.DB, key)) !== null) continue;
+        if (!crmConfirmed && !isConfirmedTrial(await kvGet(env.DB, trialConfirmedKey(phone)), trial)) continue;
+        if (isCancelledTrial(await kvGet(env.DB, trialCancelledKey(phone)), trial)) continue;
+        const contact = contacts.get(phone) ?? null;
+        if (contact?.status === "opted_out" || contact?.status === "student") continue;
+        const staffTs = await lastStaffMessageTs(env.DB, phone);
+        if (staffTs !== null && now - staffTs < VOICE_STAFF_RECENT_SEC) continue;
+        if (!(await kvSetIfAbsent(env.DB, key, String(now)))) continue;
+        claimed.push(key);
+        entries.push({
+          trialEpoch: trial,
+          programme: programmeLabel(row),
+          firstName: greetingName(row.leadName ?? contact?.name ?? null),
+          child: null,
+          chatUrl: contact ? dashboardChatUrl(env, phone) : null,
+          phoneRaw: row.phoneRaw,
+          lastSaid: contact ? await lastInbound(env.DB, phone) : null,
+          optedOut: false,
+        });
+      } catch (err) {
+        console.warn(`[unconfirmed-list] voice ${row.recordId} failed: ${String(err)}`);
+      }
+    }
+    const note = voiceNote(entries, now);
+    if (note) {
+      try {
+        await deps.postTaskNote(note);
+        res.voice = entries.length;
+      } catch (err) {
+        for (const k of claimed) await kvDelete(env.DB, k).catch(() => {});
+        throw err;
+      }
+    }
+  }
+  if (res.listed || res.armed || res.voice) console.log(`[unconfirmed-list] ${JSON.stringify(res)}`);
   return res;
 }

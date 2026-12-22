@@ -765,6 +765,21 @@ export function priceReaskLine(
   return `precio por ${s.asks}ª vez: el lead ya preguntó el precio ${s.asks} veces y todavía no le diste ninguna cifra — el reencuadre ya se usó. En ESTA respuesta da las cifras que el KB indica para SU programa cuando insisten en el precio (su «respuesta sugerida cuando insisten»; nunca la tabla completa), o pásalo a una persona solo donde el KB dice que eso lo decide el equipo, ${close}`;
 }
 
+/** The approved adult range, as the KB and the ad welcomes write it. */
+const RANGE_RE = /\$1,996 a \$2,996|\$1,996 to \$2,996/;
+
+/**
+ * Pure. First price question from a lead who already READ the range (the ad
+ * welcomes carry it since 2026-12-21): the "let's talk about it" reframe would
+ * sound like dodging a number we already gave.
+ */
+export function priceAlreadyGivenLine(ctx: Pick<ConvoContext, "history">): string | null {
+  const s = priceAskState(ctx.history);
+  if (!s.latestAsks || s.asks !== 1 || s.figureGiven) return null;
+  if (!ctx.history.some((m) => m.direction !== "in" && RANGE_RE.test(m.body ?? ""))) return null;
+  return "precio: ya le dimos el rango de los planes en un mensaje anterior. No uses el reencuadre de «Manejo de precios» ni actúes como si no se lo hubieras dicho: confirma ese mismo rango en una línea, di que depende de cuántas clases por semana entrene, y propón su clase de prueba gratis con día y hora concretos.";
+}
+
 /** Pure. The lead said they want to enrol / pay, has no trial booked and is not a student. */
 export function wantsEnrolBlock(ctx: Pick<ConvoContext, "history" | "recordedBooking" | "contact">): boolean {
   return (
@@ -1050,6 +1065,8 @@ export function buildContextBlock(
   const course = (nowEpoch !== null && isCourseLead(ctx.campaign?.name, nowEpoch)) || event !== null;
   const priceReask = bfcPrice || course ? null : priceReaskLine(ctx);
   if (priceReask) lines.push(priceReask);
+  const priceGiven = bfcPrice || course || priceTest.variant === "B" ? null : priceAlreadyGivenLine(ctx);
+  if (priceGiven) lines.push(priceGiven);
   lines.push(...offerLines(ctx));
   lines.push(...distanceObjectionLines(ctx));
   // Address before booking for a cold ad lead (services/location-check.ts). Not on the course track.
