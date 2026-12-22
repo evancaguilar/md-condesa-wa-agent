@@ -9,8 +9,9 @@ Why: the site has no email key, so gift buyers never got their link by email. Ev
 - New gate 3a' (docs/architecture.md): the buyer's button on mdcondesa.com/regalo/ opens this chat with the reference; the bot checks «Regalos» (reference AND number) and sends the link. A recipient of an activated gift is confirmed and #wa-leads gets a `<!here>` task with plan, start date and what they wrote.
 - Works in a chat that staff paused (the first test message got silence there, most likely for that reason).
 - Fixed texts sent without approval. Off switch: kv `gift_whatsapp` = "0".
+- With the reference in the message, numbers match by their last 10 digits (a US number saved with +52 failed the first live test). Without it, the full number must match.
 - No KB, persona or `src/brain/` change. After the first answer, the recipient's next message goes to the brain as before.
-- Not verified in the repo: that `AIRTABLE_PAT` can read «Regalos» (same base as Leads). If it cannot, the person is told someone will write and the task says "no pude leer Airtable".
+- Verified live 2026-12-22: a recipient got the reply at once in a chat that had been silent, and #wa-leads got the task (so `AIRTABLE_PAT` reads «Regalos»).
 
 ### 2026-12-22: gift memberships in the knowledge base — shipped on Evan's OK
 

@@ -60,6 +60,17 @@ test("samePhone: Mexican numbers in every shape; foreign ones in full", () => {
   assert.equal(samePhone("", ""), false);
 });
 
+test("a US number saved without its country code, or with +52, still gets its link (with the reference)", () => {
+  for (const stored of ["2135550147", "+522135550147", "+12135550147"]) {
+    const f = { ...FIELDS, "WhatsApp comprador": stored };
+    assert.match(ask(SAVE_ES, "12135550147", f).replies[1] ?? "", /ABCD-2345-WXYZ/, stored);
+    assert.equal(ask(SAVE_ES, "12135550148", f).replies.length, 1, stored);
+  }
+  // Without the reference the whole number must match.
+  assert.equal(samePhone("12135550147", "2135550147"), false);
+  assert.equal(samePhone("12135550147", "", true), false);
+});
+
 test("giftState and giftDate", () => {
   assert.equal(giftState({ status: "Pagado", expires: "2027-03-22" }, "2027-03-22"), "ready");
   assert.equal(giftState({ status: "Abierto", expires: "2027-03-22" }, "2027-03-23"), "expired");

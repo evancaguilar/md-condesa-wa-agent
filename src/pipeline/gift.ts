@@ -109,8 +109,13 @@ export function parseGiftRow(f: Record<string, unknown>): GiftRow | null {
  * Pure. Same number? The site stores 10 digits for Mexico and "+<country>…"
  * for the rest; WhatsApp gives 521 + 10. Mexican numbers compare by their 10
  * digits, foreign ones in full (two countries can share the last 10).
+ *
+ * `anyCountry`: compare only the last 10 digits. A buyer with a US number often
+ * types it without the 1, or the browser fills in +52 (first live test,
+ * 2026-12-22). Used only when the sender also gave the gift's reference, which
+ * nobody can guess.
  */
-export function samePhone(waId: string, stored: string): boolean {
+export function samePhone(waId: string, stored: string, anyCountry = false): boolean {
   const key = (raw: string): string => {
     let d = raw.replace(/\D/g, "");
     if (d.startsWith("00")) d = d.slice(2);
@@ -119,7 +124,9 @@ export function samePhone(waId: string, stored: string): boolean {
     return d;
   };
   const a = key(waId);
-  return a.length >= 10 && a === key(stored);
+  const b = key(stored);
+  if (a.length < 10 || b.length < 10) return false;
+  return anyCountry ? a.slice(-10) === b.slice(-10) : a === b;
 }
 
 export type GiftState = "ready" | "active" | "expired" | "void";
@@ -184,8 +191,8 @@ export function giftAnswer(input: {
     };
   }
 
-  const isBuyer = samePhone(phone, row.buyerPhone);
-  const isRecipient = samePhone(phone, row.recipientPhone);
+  const isBuyer = samePhone(phone, row.buyerPhone, req.ref !== null);
+  const isRecipient = samePhone(phone, row.recipientPhone, req.ref !== null);
   const state = giftState(row, today);
   const role: GiftRole = req.role ?? (isBuyer || !isRecipient ? "buyer" : "recipient");
 
