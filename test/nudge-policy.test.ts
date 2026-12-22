@@ -168,20 +168,24 @@ const extDeps = (sent: string[], policy?: NudgePolicy) => ({
 
 const kinds = (rs: { kind: string }[]) => rs.map((r) => r.kind);
 
+// The class-split policy that shipped until 2026-12-21 (engaged also got d4):
+// keeps the per-class mechanism covered now that both shipped lists are equal.
+const SPLIT_POLICY = resolveNudgePolicy({ ...CLIENT.nudgePolicy!, engaged: ["d2", "d4", "d7"] });
+
 // ---- config + pure policy ---------------------------------------------------
 
-test("nudgePolicy ships engaged d2,d4,d7 / silent d2,d7 / silentFreshFull off (client.mjs → client.gen.ts)", () => {
+test("nudgePolicy ships engaged d2,d7 / silent d2,d7 / silentFreshFull off (client.mjs → client.gen.ts)", () => {
   assert.deepEqual(CLIENT.nudgePolicy, {
-    engaged: ["d2", "d4", "d7"],
+    engaged: ["d2", "d7"],
     silent: ["d2", "d7"],
     silentFreshFull: false,
     silentFreshDays: 7,
     ceiling: { perDay: 1, per7Days: 4, firstDay: 3 },
   });
-  assert.deepEqual(NUDGE_POLICY.engaged, ["nudge_d2", "nudge_d4", "nudge_d7"]);
+  assert.deepEqual(NUDGE_POLICY.engaged, ["nudge_d2", "nudge_d7"]);
   assert.deepEqual(NUDGE_POLICY.silent, ["nudge_d2", "nudge_d7"]);
   assert.equal(NUDGE_POLICY.silentFreshFull, false);
-  assert.equal(policyIsUniform(NUDGE_POLICY), false);
+  assert.equal(policyIsUniform(NUDGE_POLICY), true);
   assert.equal(policyIsUniform(FULL_CHAIN_POLICY), true);
 });
 
@@ -196,9 +200,9 @@ test("resolveNudgePolicy: accepts d4 / nudge_d4, dedupes, orders, drops unknown;
 
 test("nudgeChainFor: class lists; d7 flag off turns a trailing d7 into the d5 goodbye", () => {
   const eng = { engaged: true, firstMessageAt: T0 };
-  assert.deepEqual(nudgeChainFor(NUDGE_POLICY, eng, T0, true), ["nudge_d2", "nudge_d4", "nudge_d7"]);
+  assert.deepEqual(nudgeChainFor(SPLIT_POLICY, eng, T0, true), ["nudge_d2", "nudge_d4", "nudge_d7"]);
   assert.deepEqual(nudgeChainFor(NUDGE_POLICY, SILENT, T0, true), ["nudge_d2", "nudge_d7"]);
-  assert.deepEqual(nudgeChainFor(NUDGE_POLICY, eng, T0, false), ["nudge_d2", "nudge_d4", "nudge_d5"]);
+  assert.deepEqual(nudgeChainFor(SPLIT_POLICY, eng, T0, false), ["nudge_d2", "nudge_d4", "nudge_d5"]);
   assert.deepEqual(nudgeChainFor(NUDGE_POLICY, SILENT, T0, false), ["nudge_d2", "nudge_d5"]);
 });
 
@@ -234,7 +238,7 @@ test("offsets: absolute day numbers from the anchor with gaps; the full chain ke
 });
 
 test("remainingAfterSent: never back to a step before the latest sent one (the goodbye stays last)", () => {
-  const engaged = NUDGE_POLICY.engaged;
+  const engaged = SPLIT_POLICY.engaged;
   assert.deepEqual(remainingAfterSent(engaged, ["nudge_d2"]), ["nudge_d4", "nudge_d7"]);
   assert.deepEqual(remainingAfterSent(engaged, ["nudge_d2", "nudge_d3"]), ["nudge_d4", "nudge_d7"]);
   assert.deepEqual(remainingAfterSent(engaged, ["nudge_d2", "nudge_d7"]), []);
@@ -248,7 +252,6 @@ test("template names per step are the already-approved ones (no new Meta templat
   }
   assert.deepEqual([...names].sort(), [
     "nudge_d2_adults", "nudge_d2_baby", "nudge_d2_kids",
-    "nudge_d4_adults", "nudge_d4_baby", "nudge_d4_kids",
     "nudge_d7_adults", "nudge_d7_baby", "nudge_d7_kids",
   ]);
 });
@@ -346,7 +349,7 @@ test("arm: a silent lead whose +8h lands in quiet hours: steps at 08:00 of day 2
   ]);
 });
 
-test("arm: an engaged lead gets d2, d4, d7 at +1, +3, +6 days", async () => {
+test("arm: an engaged lead gets d2, d7 at +1, +6 days (d4 off since 2026-12-21)", async () => {
   const { raw, db } = sqliteDb();
   await withDay7(true, () =>
     withClock({ now: T0 + 5 * 60 }, async () => {
@@ -359,13 +362,12 @@ test("arm: an engaged lead gets d2, d4, d7 at +1, +3, +6 days", async () => {
     ext(raw).map((r) => [r.kind, r.due_at - ANCHOR]),
     [
       ["nudge_d2", DAY],
-      ["nudge_d4", 3 * DAY],
       ["nudge_d7", 6 * DAY],
     ],
   );
 });
 
-test("arm: a lead who becomes engaged mid-chain resumes on the engaged list after d2, d7 still last", async () => {
+test("arm: a lead who becomes engaged mid-chain resumes after d2 with d7 only", async () => {
   const { raw, db } = sqliteDb();
   const clock = { now: T0 };
   await withDay7(true, () =>
@@ -388,8 +390,8 @@ test("arm: a lead who becomes engaged mid-chain resumes on the engaged list afte
   );
   const anchor = clock.now - 60 + 8 * H; // reply 20:00 + 8h = 04:00 quiet → 08:00
   const live = ext(raw);
-  assert.deepEqual(kinds(live), ["nudge_d4", "nudge_d7"]);
-  assert.ok(live[0]!.due_at > anchor && live[1]!.due_at - live[0]!.due_at === 3 * DAY, JSON.stringify(live));
+  assert.deepEqual(kinds(live), ["nudge_d7"]);
+  assert.ok(live[0]!.due_at > anchor, JSON.stringify(live));
   assert.deepEqual(kinds(ext(raw, "sent")), ["nudge_d2"]);
 });
 
@@ -403,7 +405,7 @@ test("arm resume after partial sends under the OLD daily chain: d2+d3 sent → e
         else seedSilent(raw, PHONE, T0 - 4 * DAY);
         addRow(raw, "nudge_d2", T0 - 3 * DAY, "sent");
         addRow(raw, "nudge_d3", T0 - 2 * DAY, "sent");
-        await maybeArmExtended(envWith(db), PHONE, ANCHOR, true);
+        await maybeArmExtended(envWith(db), PHONE, ANCHOR, true, SPLIT_POLICY);
       }),
     );
     assert.deepEqual(kinds(ext(raw)), want, shape);
@@ -513,12 +515,12 @@ test("send time: an engaged lead's old d3/d5 rows are skipped, d4 is not", async
       insertContact(raw);
       seedEngaged(raw);
       for (const k of ["nudge_d3", "nudge_d5"] as const) {
-        assert.deepEqual(await processExtendedNudge(envWith(db), PHONE, k, extDeps(sent)), {
+        assert.deepEqual(await processExtendedNudge(envWith(db), PHONE, k, extDeps(sent, SPLIT_POLICY)), {
           outcome: "policy_skip",
           engagement: "engaged",
         });
       }
-      assert.deepEqual(await processExtendedNudge(envWith(db), PHONE, "nudge_d4", extDeps(sent)), { outcome: "sent" });
+      assert.deepEqual(await processExtendedNudge(envWith(db), PHONE, "nudge_d4", extDeps(sent, SPLIT_POLICY)), { outcome: "sent" });
     }),
   );
   assert.equal(sent.length, 1);
@@ -531,14 +533,28 @@ test("send time: engagement lookup failure → silent: d4 is skipped, d2 still s
     withClock({ now: T0 + 3 * DAY }, async () => {
       insertContact(raw);
       seedEngaged(raw);
-      assert.deepEqual(await processExtendedNudge(envWith(db), PHONE, "nudge_d4", extDeps(sent)), {
+      assert.deepEqual(await processExtendedNudge(envWith(db), PHONE, "nudge_d4", extDeps(sent, SPLIT_POLICY)), {
         outcome: "policy_skip",
         engagement: "silent",
       });
-      assert.deepEqual(await processExtendedNudge(envWith(db), PHONE, "nudge_d2", extDeps(sent)), { outcome: "sent" });
+      assert.deepEqual(await processExtendedNudge(envWith(db), PHONE, "nudge_d2", extDeps(sent, SPLIT_POLICY)), { outcome: "sent" });
     }),
   );
   assert.equal(sent.length, 1);
+});
+
+test("send time: d4 is off for everyone, rows armed before the change close quietly", async () => {
+  const { raw, db } = sqliteDb();
+  const sent: string[] = [];
+  await withDay7(true, () =>
+    withClock({ now: T0 + 3 * DAY }, async () => {
+      insertContact(raw);
+      seedEngaged(raw);
+      const res = await processExtendedNudge(envWith(db), PHONE, "nudge_d4", extDeps(sent));
+      assert.equal(res.outcome, "policy_skip");
+    }),
+  );
+  assert.equal(sent.length, 0);
 });
 
 test("send time through the cron: a failed per-tick engagement batch closes non-silent steps, never throws", async () => {
@@ -598,7 +614,7 @@ test("catch-up honours the policy: silent → d2 + d7, engaged → d2,d4,d7, eng
 
   const p = parseCatchupBody({ dryRun: true }, NOW);
   assert.ok(p.ok);
-  const res = await runNudgeCatchup(db, p.ok ? p.opts : (null as never), NOW, { day7: true });
+  const res = await runNudgeCatchup(db, p.ok ? p.opts : (null as never), NOW, { day7: true, policy: SPLIT_POLICY });
   const byPhone = Object.fromEntries(res.sample.map((s) => [s.phone, s.nextKinds]));
   assert.deepEqual(byPhone, {
     "5215500000001": ["nudge_d2", "nudge_d7"],
@@ -619,10 +635,10 @@ test("catch-up: engagement probe failure → every lead silent (and requireReply
   seedEngaged(raw, "5215500000002", NOW - 6 * DAY);
   const p = parseCatchupBody({ dryRun: true }, NOW);
   assert.ok(p.ok);
-  const res = await runNudgeCatchup(db, p.ok ? p.opts : (null as never), NOW, { day7: true });
+  const res = await runNudgeCatchup(db, p.ok ? p.opts : (null as never), NOW, { day7: true, policy: SPLIT_POLICY });
   assert.deepEqual(res.sample.map((s) => s.nextKinds), [["nudge_d2", "nudge_d7"]]);
   const r2 = parseCatchupBody({ dryRun: true, requireReplyToBot: true }, NOW);
-  const strict = await runNudgeCatchup(db, r2.ok ? r2.opts : (null as never), NOW, { day7: true });
+  const strict = await runNudgeCatchup(db, r2.ok ? r2.opts : (null as never), NOW, { day7: true, policy: SPLIT_POLICY });
   assert.equal(strict.candidates, 0);
   assert.equal(strict.skipped.noReplyToBot, 1);
 });

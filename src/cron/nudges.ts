@@ -1535,19 +1535,19 @@ export async function processExtendedNudge(
   // or before the lead's class changed, close here. Later allowed steps keep
   // their own rows, so skipping never strands the chain. Fails soft to silent.
   const policy = deps.policy ?? NUDGE_POLICY;
+  let engagement: LeadEngagement = SILENT;
   let chainNow = nudgeChainFor(policy, SILENT, now, day7);
   if (!policyIsUniform(policy)) {
-    let engagement: LeadEngagement;
     try {
       engagement = deps.engagement ? await deps.engagement(phone) : await lookupEngagement(env, phone);
     } catch {
       engagement = SILENT;
     }
     chainNow = nudgeChainFor(policy, engagement, now, day7);
-    if (!chainNow.includes(kind)) {
-      return { outcome: "policy_skip", engagement: engagementClass(engagement) };
-    }
   }
+  // Checked for a uniform policy too: a step dropped from both lists (d4,
+  // 2026-12-21) must also close the rows armed before the change.
+  if (!chainNow.includes(kind)) return { outcome: "policy_skip", engagement: engagementClass(engagement) };
   const pendingApproval = await hasPendingApproval(env, phone);
   const campaignName =
     contact.campaign_id !== null
