@@ -1,0 +1,36 @@
+# NOT ACTIVE YET. GitHub only runs this once it lives at .github/workflows/check.yml.
+# It is parked here because the push token lacked the `workflow` permission.
+# To switch it on: create .github/workflows/check.yml on GitHub's website and paste this in.
+name: check
+
+# Runs the same gates as the local push hook (scripts/check.sh) on GitHub's
+# machines, so they also apply to pushes that did not come from Claude Code.
+#
+# On its own this only REPORTS: Cloudflare deploys a push to main whether or
+# not this job is green. To make it BLOCK, require the "check" job on main in
+# the repo's branch rules (Settings > Branches), with changes arriving by PR.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: bash scripts/check.sh
+        env:
+          # No site repo here, so the KB build is degraded on purpose and its
+          # output never matches git. Every other gate still runs.
+          CHECK_SKIP_GENERATED: "1"

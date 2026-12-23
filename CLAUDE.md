@@ -26,7 +26,7 @@ WhatsApp AI agent for MD Self Defense Academy Condesa (martial-arts gym, CDMX). 
 
 ## Verification protocol (non-negotiable, learned the hard way)
 
-1. Before every push: `npm run typecheck` && `npm test` && `npm run build` && `npx wrangler deploy --dry-run`. All tests green, no exceptions.
+1. Before every push: `bash scripts/check.sh` (typecheck, tests, build, wrangler dry-run, generated files committed), all green, because a push to main goes straight to the live bot. The push hook (.claude/hooks/push-gate.sh) runs that script, so a new gate goes in that script and nowhere else. A GitHub-side check that runs the same script is drafted in docs/github-check-workflow.yml but is not switched on yet.
 2. **Verify deploys by probing for a NEW string/route/behavior, not `/health` liveness.** Workers Builds once failed silently for hours while the old build kept serving and `/health` kept returning ok. `/health` now returns `kbVersion` — use it when the KB changed.
 3. Local wrangler CLI is logged into the WRONG Cloudflare account (fighterwebsites). `wrangler tail`/`d1 execute` fail with "not found" — use the Cloudflare dashboard (Workers → md-condesa-wa-agent → Logs) or ask Evan.
 4. Admin SPA is one big inline script — after editing admin.html, syntax-check it (`new Function(scriptBlock)`) before pushing; one syntax error bricks the whole dashboard.
@@ -40,15 +40,15 @@ WhatsApp AI agent for MD Self Defense Academy Condesa (martial-arts gym, CDMX). 
 - D1 schema changes: additive SQL that Evan pastes in the D1 console + mirrored in schema.sql. Code must fail SOFT if a migration hasn't run yet (see listAirtableRules).
 - Mexico phone quirk: always `normalizeMxPhone()` (521 mobile shape) for Airtable-sourced phones; replies always go to the exact webhook `wa_id`.
 - WhatsApp 24h window: free-form only in-window; out-of-window = approved template or nothing. Templates live in docs/templates.md (submit at cutover).
-- Evan owns go-live decisions. Never bulk-send, never flip TRAINING_WHEELS, never touch the real number cutover without his explicit OK.
+- Evan owns go-live decisions. Never bulk-send, never flip TRAINING_WHEELS, never touch the real number cutover without his explicit OK. The deploy commands (`npm run deploy`, `deploy:client`, `wrangler deploy`) stop for his approval through .claude/settings.json; if one is blocked, say so instead of finding another way to run it.
 
 ## Key commands
 
 ```bash
-npm run typecheck && npm test        # gates
+bash scripts/check.sh                # every gate, same as the push hook
+npm run typecheck && npm test        # quick loop while working
 npm run build                        # compile KB + client.gen
-npx wrangler deploy --dry-run        # bundle check
-git push                             # = deploy (Workers Builds)
+git push                             # = deploy (Workers Builds) when the branch is main
 npm run chat                         # local brain REPL (needs ANTHROPIC_API_KEY inline, never saved)
 npm run evals                        # replay suite against the live model (docs/evals.md)
 curl -s https://md-condesa-wa-agent.evancaguilar.workers.dev/health

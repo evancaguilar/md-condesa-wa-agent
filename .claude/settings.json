@@ -1,0 +1,51 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(.dev.vars)",
+      "Read(.dev.vars.*)",
+      "Bash(git reset --hard*)",
+      "Bash(git clean *)",
+      "Bash(git checkout -- .)",
+      "Bash(git checkout .)",
+      "Bash(git restore .)",
+      "Bash(git stash drop*)",
+      "Bash(git stash clear*)"
+    ],
+    "ask": [
+      "Bash(npm run deploy*)",
+      "Bash(npx wrangler deploy*)",
+      "Bash(wrangler deploy*)",
+      "Bash(node tools/deploy-client.mjs*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(git push*)",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/push-gate.sh\"",
+            "timeout": 600,
+            "onFailure": "block",
+            "statusMessage": "Running push gates: typecheck, test, build, dry-run"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/admin-syntax.sh\"",
+            "timeout": 30,
+            "statusMessage": "Syntax-checking admin.html"
+          }
+        ]
+      }
+    ]
+  }
+}
