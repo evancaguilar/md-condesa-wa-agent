@@ -973,6 +973,7 @@ When the front desk marks a lead "Se inscribió", the welcome already went out; 
 - To turn on: `wrangler secret put RETO_BOT_SECRET` (same value as the md-condesa-site Pages secret). `RETO_LOGIN_URL` is already in wrangler.jsonc. Without the secret the message goes through the normal pipeline.
 - Ops notes (🎓, #bot-ops): site failure (fallback text sent) and "number without the `fundamentos` tag".
 - Site side: evancaguilar/md-condesa-site#14.
+- 2026-12-24, on branch, not merged: the same relay for the Red MD Condesa (`[RED]` → `RED_LOGIN_URL`, same secret; docs/architecture.md gate 3a-red). Merge after `/api/red/wa-login` is live on the site; until then members would get the fallback text.
 
 ### Reminders, drips and post-trial chains do the right thing — WP2 of the 2026-10-09 audit (2026-10-11) — SHIPPED (code 1a7fe66 2026-10-11, merged 2026-10-12 via PR #7, 6dc1945)
 

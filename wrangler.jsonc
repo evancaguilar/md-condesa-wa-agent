@@ -59,6 +59,10 @@
     // OFF until the secret RETO_BOT_SECRET is also set (same value as the
     // Pages secret on md-condesa-site).
     "RETO_LOGIN_URL": "https://mdcondesa.com/api/reto/wa-login",
+    // Red MD Condesa login (src/pipeline/red-login.ts): members who message
+    // "…entrar a la Red MD Condesa [RED]" get a login link from the site.
+    // Uses the same secret RETO_BOT_SECRET; no new secret.
+    "RED_LOGIN_URL": "https://mdcondesa.com/api/red/wa-login",
     // Pre-trial questionnaire (docs/cuestionario.md): "1" = the bot sends the
     // mdcondesa.com/cuestionario/ link right after every booking confirmation.
     // Needs the secrets CUESTIONARIO_SECRET (+ CUESTIONARIO_SEND_KEY for the
