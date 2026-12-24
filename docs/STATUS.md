@@ -1,6 +1,20 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-22** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-24** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### 2026-12-24: review of Dec 17 to 24 — sign-up for every program, comebacks, out of town, audit key — NOT pushed (waits for Evan's OK)
+
+Why: Evan asked for a second pass on what moves trial bookings and direct sales. Read from the dashboard export of the last 7 days (373 new leads).
+
+- **Sign-up online for every program.** The KB only gave the online page to adults who named a plan, and its Mini / Baby figures differed from the site's. `persona.md` «Quiere inscribirse», `intake.md` «Inscripción en línea» and `<quiere_inscribirse>` in `src/brain/prompt.ts` now send the page of the lead's program and plan (`?programa=…&plan=…`, `&personas=2` for two people). Mini: $1,500 / $1,996 / $2,250; Baby Fight Club: $1,996 / $2,996 (the site's figures). Plural phrasing ("queremos inscribirlos") counts as sign-up intent. Five eval cases added.
+- **Comeback on the date the lead gave** (docs/comeback.md, `src/cron/comeback.ts`, kind `comeback`): 11 of 13 leads who said "hasta enero" / "la siguiente semana" had nothing scheduled. One message on that date; four new Marketing templates `comeback_*` are submitted on deploy. Switch: kv `comeback_followups`.
+- **Promised follow-ups no longer vanish.** A `custom` row whose 24 h window was closed was marked `sent` with nothing sent (4 of 4 in five weeks). It now sends the comeback template, or closes as `cancelled` with one line in #wa-leads.
+- **Out of town stops the chase.** "Soy de Monterrey", "me encuentro en Querétaro", "vivimos en otro estado" now count as an objection (`isOutOfTown` in `src/pipeline/decline.ts`): follow-ups stop, as with "no vivo en CDMX". A bare place name never counts (the streets around the academy are named after the states).
+- **Read-only audit key** (docs/audit-key.md, `/audit/api/*`): inert until the secret `AUDIT_READ_KEY` exists.
+- **Course follow-up copy** no longer lists the week that already passed (`nextDayNoAge` in client.mjs).
+- Owner backfill for the December deferrals: `POST /admin/api/comeback/backfill` (dry run by default). Not run.
+- Checks: typecheck, 2,885 tests, build (KB 12,797 of 12,800 tokens), wrangler dry run, eval cases validated for shape. **`npm run evals` was NOT run** (no API key in the session) although persona, intake and `src/brain/prompt.ts` changed.
+- Not verified: Meta's verdict on the four templates; a real comeback on a real phone.
 
 ### 2026-12-22 (seminar gifts): the same gate answers gifts of the Yazmin Jauregui seminar
 

@@ -54,6 +54,7 @@ import { syncPostTrialD0Templates } from "./template-sync.js";
 import { applyCampaignTriggerUpdates, seedCampaigns } from "./seed-campaigns.js";
 import { applyCampaignWelcomes } from "./campaign-welcomes.js";
 import { seedShowRateTemplates } from "./template-seed-show-rate.js";
+import { seedComebackTemplates } from "./template-seed-comeback.js";
 import { seedStudentKitTemplates } from "./template-seed-student.js";
 import { seedChainTemplates } from "./template-seed-chains.js";
 import { seedConfirmTemplates, seedCuestionarioTemplates } from "./template-seed-cuestionario.js";
@@ -156,6 +157,10 @@ export async function runCron(env: Env, _ports: Ports): Promise<void> {
   // day-3 pay-link touch to Meta (src/cron/template-seed-show-rate.ts).
   await safe("seedShowRateTemplates", () =>
     seedShowRateTemplates(env, { postNote: (t) => cronDeps.slack.postNote(t, { kind: "template" }) }),
+  );
+  // One-shot: SUBMIT the comeback templates (src/cron/template-seed-comeback.ts).
+  await safe("seedComebackTemplates", () =>
+    seedComebackTemplates(env, { postNote: (t) => cronDeps.slack.postNote(t, { kind: "template" }) }),
   );
   // One-shot campaign seeds (src/cron/seed-campaigns.ts, kv-guarded).
   await safe("seedCampaigns", () =>

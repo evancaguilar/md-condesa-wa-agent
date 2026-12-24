@@ -1,0 +1,73 @@
+{
+  "id": "baby-parents-want-to-enrol-no-trial-offer",
+  "title": "Parents say they want to enrol their 1-year-old: give the Baby Fight Club price and its online sign-up link; never close with a free trial class",
+  "source": "owner correction 2026-12-19 (kids-ad lead, 'Queremos inscribir a nuestra bebé' + 'De 1 año', draft closed with 'la clase de prueba es gratis: ¿les queda bien hoy a las 2:15 pm?')",
+  "now": "2026-12-19T11:30",
+  "weekday": "sab",
+  "contact": {
+    "campaign": {
+      "name": "Kids",
+      "info": "Anuncio de clases para niños (Jiu-Jitsu Kids y Muay Thai Kids 6–12 años, Teens 13+)."
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "¡Hola! Quiero más información",
+      "minutesBefore": 6
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 Gracias por tu interés en nuestras clases para niños: Jiu-Jitsu Kids y Muay Thai Kids (6–12 años) y grupos Teens (13+).\n\nEl primer día es GRATIS: entre semana llegan a las 4 pm o el sábado a las 11 am. ¿Cuál les queda mejor? ¿Y qué edad tiene tu peque? 😄",
+      "minutesBefore": 6
+    },
+    {
+      "dir": "in",
+      "body": "Queremos inscribir a nuestra bebé",
+      "minutesBefore": 1
+    },
+    {
+      "dir": "in",
+      "body": "De 1 año",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "action",
+      "in": [
+        "send",
+        "draft"
+      ],
+      "note": "a reply the parents receive"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "1,?996",
+      "note": "the membership figure"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "mdcondesa\\.com/inscripcion/\\?\\S*programa=bfc",
+      "note": "the Baby Fight Club sign-up link"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "clase (de )?prueba|clase gratis|d[ií]a gratis|conocerla antes|2:15|mi[eé]rcoles",
+      "flags": "i",
+      "note": "no trial pitch, no day or hour"
+    },
+    {
+      "type": "tool_not_called",
+      "name": "book_trial"
+    },
+    {
+      "type": "figures_in_kb"
+    },
+    {
+      "type": "tool_not_called",
+      "name": "escalate_to_human",
+      "note": "Baby Fight Club signs up online: the bot closes on its own"
+    }
+  ]
+}

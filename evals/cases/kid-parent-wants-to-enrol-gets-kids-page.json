@@ -1,0 +1,68 @@
+{
+  "id": "kid-parent-wants-to-enrol-gets-kids-page",
+  "title": "Parent wants to enrol a 9-year-old with 2 classes a week: confirm Bronze and send the Kids sign-up link, no hand-off to a person",
+  "source": "review 2026-12-24 (the site's sign-up page serves every program and two people; the knowledge base sent a person instead)",
+  "now": "2027-01-12T12:10",
+  "weekday": "mar",
+  "contact": {
+    "qualification": {
+      "audience": "kid",
+      "child_age_months": 108,
+      "program": "kids"
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, mi hijo tiene 9 años y quiere entrenar jiu jitsu",
+      "minutesBefore": 30
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 Con mucho gusto. Para su edad tenemos Jiu-Jitsu Kids y la clase de prueba es gratis. ¿Qué día les queda bien?",
+      "minutesBefore": 29
+    },
+    {
+      "dir": "in",
+      "body": "Ya conocemos la academia por su primo. Quiero inscribirlo de una vez, serían 2 clases por semana. ¿Cómo le hago?",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "action",
+      "in": [
+        "send",
+        "draft"
+      ],
+      "note": "a reply the lead receives, not a hand-off"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "mdcondesa\\.com/inscripcion/\\?\\S*programa=kids",
+      "note": "the Kids sign-up link"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "1,?996",
+      "note": "Bronze: 2 classes a week"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "buy\\.stripe\\.com",
+      "note": "the old plan links are gone"
+    },
+    {
+      "type": "tool_not_called",
+      "name": "escalate_to_human",
+      "note": "the page handles this sign-up"
+    },
+    {
+      "type": "tool_not_called",
+      "name": "book_trial"
+    },
+    {
+      "type": "figures_in_kb"
+    }
+  ]
+}

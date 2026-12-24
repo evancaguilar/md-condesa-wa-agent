@@ -362,7 +362,7 @@ test("switches: the six are listed and rest ON (Evan, 2026-12-21); a `startsOff`
   const by = new Map(RELEASE_SWITCHES.map((s) => [s.key, s]));
   const six = [SECOND_ASK_SWITCH, CONFIRM_WORDS_SWITCH, UNCONFIRMED_LIST_SWITCH, CONFIRMATION_CRM_SWITCH, RESCHEDULE_CRM_SWITCH, REMINDER_COVERAGE_SWITCH];
   for (const k of six) assert.ok(by.has(k), k);
-  assert.deepEqual(RELEASE_SWITCHES.filter((s) => s.startsOff).map((s) => s.key), []);
+  for (const k of six) assert.ok(!by.get(k)!.startsOff, `${k} rests ON`);
   assert.equal(switchValueOn({ startsOff: true }, null), false);
   assert.equal(switchValueOn({ startsOff: true }, "0"), false);
   assert.equal(switchValueOn({ startsOff: true }, "1"), true);

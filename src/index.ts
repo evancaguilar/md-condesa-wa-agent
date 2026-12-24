@@ -3,7 +3,9 @@ import { handleVerify, handleWebhook } from "./routes/whatsapp.js";
 import { handleHealth } from "./routes/admin.js";
 import { handleSlackInteractive } from "./routes/slack.js";
 import { handleAdminUi, handleMigrateUi } from "./routes/admin-ui.js";
-import { handleAdminApi } from "./routes/admin-api.js";
+import { handleAdminApi, handleSandbox } from "./routes/admin-api.js";
+import { AUDIT_API_PREFIX, handleAuditApi, makeAuditApiDeps } from "./routes/audit-api.js";
+import { REV } from "./rev.gen.js";
 import { handleGoogleClickBeacon } from "./routes/google-click.js";
 import { handleCuestionario } from "./routes/cuestionario.js";
 import { HOOK_PATH, handleEnrolledHook, makeEnrolledHookDeps } from "./routes/airtable-hooks.js";
@@ -277,6 +279,13 @@ export default {
     if (pathname === "/admin/migrate" && req.method === "GET") return handleMigrateUi();
     if (pathname.startsWith("/admin/api/")) {
       return withInfraAlert(env, ctx, "admin", () => handleAdminApi(req, env, ctx, makePorts(env)));
+    }
+    // Read-only audit key (routes/audit-api.ts): a fixed list of read routes for
+    // a review session without an owner cookie. Off until AUDIT_READ_KEY is set.
+    if (pathname.startsWith(AUDIT_API_PREFIX)) {
+      return withInfraAlert(env, ctx, "audit_api", () =>
+        handleAuditApi(req, makeAuditApiDeps(env, { rev: REV, sandbox: (r) => handleSandbox(r, env) })),
+      );
     }
 
     return new Response("not found", { status: 404 });

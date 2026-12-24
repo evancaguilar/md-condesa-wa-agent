@@ -52,9 +52,11 @@ const PAY_INTENT_RE =
 
 /** Enrolling. Luis Ortega (2026-10-30) asked to sign up without a trial and
  *  got pushed to one, then escalated; "me quiero inscribir", "quisiera
- *  inscribirme", "inscribirme directo" all count. */
+ *  inscribirme", "inscribirme directo" all count. Parents write in the plural
+ *  ("Queremos inscribir a nuestra bebé", 2026-12-19: missed, got a trial
+ *  pitch), so the plural and "la queremos inscribir" forms count too. */
 const ENROL_INTENT_RE =
-  /(?:^|[^a-záéíóúñ])(?:(?:quiero|quisiera|me\s+gustar[ií]a|deseo|puedo|podr[ií]a|para)\s+(?:inscribir(?:me|nos|lo|la|le)?|comprar|contratar)|inscribir(?:me|nos)\s+(?:ya|en\s+l[ií]nea|online|direct(?:o|amente)|de\s+una\s+vez)|me\s+inscribo|(?:quiero|quisiera)\s+(?:la\s+|una\s+|el\s+)?(?:membres[ií]a|mensualidad|plan\s+(?:silver|gold|diamond|bronze))|i\s+want\s+to\s+(?:sign\s*up|enrol+|join)|sign\s+me\s+up)/i;
+  /(?:^|[^a-záéíóúñ])(?:(?:quiero|queremos|quisiera|quisi[eé]ramos|(?:me|nos)\s+gustar[ií]a|deseo|deseamos|puedo|podemos|podr[ií]a|podr[ií]amos|para|(?:voy|vamos)\s+a)\s+(?:inscribir(?:me|nos|lo|la|le|los|las|les)?|comprar|contratar)|(?:lo|la|los|las)\s+(?:quiero|queremos|quisiera|quisi[eé]ramos)\s+inscribir|inscribir(?:me|nos)\s+(?:ya|en\s+l[ií]nea|online|direct(?:o|amente)|de\s+una\s+vez)|me\s+inscribo|(?:quiero|quisiera)\s+(?:la\s+|una\s+|el\s+)?(?:membres[ií]a|mensualidad|plan\s+(?:silver|gold|diamond|bronze))|i\s+want\s+to\s+(?:sign\s*up|enrol+|join)|sign\s+me\s+up)/i;
 
 /** "inscribirme a la clase de prueba" is booking a trial, not enrolling. */
 const TRIAL_SCOPED_RE = /clase\s+(?:de\s+)?(?:prueba|muestra|gratis)|prueba\s+gratis|free\s+(?:trial|class)|trial\s+class/i;

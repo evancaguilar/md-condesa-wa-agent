@@ -104,7 +104,8 @@ import {
   returningOptOutTask,
   studentAckText,
 } from "./returning-contact.js";
-import { detectDecline, routeDeclineSource, shouldClearDecline } from "./decline.js";
+import { detectDecline, isOutOfTown, routeDeclineSource, shouldClearDecline } from "./decline.js";
+import { armComebackFromInbound, comebackDueAt } from "../cron/comeback.js";
 import { applyDecline, clearDecline, getDeclineMarker } from "../services/decline-stop.js";
 import { isRetoLoginRequest, retoLoginConfigured } from "./reto-login.js";
 import { requestRetoLogin } from "../services/reto-login.js";
@@ -542,7 +543,12 @@ export async function processInbound(
   if (declineHit) {
     try {
       const c = await getContact(env.DB, msg.phone);
-      if (c?.status !== "student") {
+      // "Me encuentro en Tamaulipas" from someone walking to their class is a
+      // street, not a state: with a class on the books an out-of-town reading
+      // alone never stops anything.
+      const onTheirWay =
+        declineHit === "objection" && isOutOfTown(body) && (await hasScheduledFollowupOfKind(env.DB, msg.phone, BOOKING_KINDS));
+      if (c?.status !== "student" && !onTheirWay) {
         await applyDecline(env.DB, msg.phone, declineHit, {
           text: body,
           postNote: (t, meta) => ports.slack.postNote(t, { kind: "decline", meta }),
@@ -550,6 +556,15 @@ export async function processInbound(
       }
     } catch (err) {
       console.warn("[inbound] decline stop failed", msg.phone, err);
+    }
+  } else if (comebackDueAt(body, Math.floor(Date.now() / 1000)) !== null) {
+    // 3-dec'. A dated deferral ("hasta enero", "la próxima semana") arms ONE
+    // comeback on that date (cron/comeback.ts). Not a gate: the turn goes on.
+    // Detector first; reads only on a hit; a failure never costs the turn.
+    try {
+      await armComebackFromInbound(env, await getContact(env.DB, msg.phone), body, Math.floor(Date.now() / 1000));
+    } catch (err) {
+      console.warn("[inbound] comeback arm failed", msg.phone, err);
     }
   }
 

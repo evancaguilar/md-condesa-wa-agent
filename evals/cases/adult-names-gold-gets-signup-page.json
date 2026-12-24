@@ -1,0 +1,67 @@
+{
+  "id": "adult-names-gold-gets-signup-page",
+  "title": "Adult names the Gold plan and asks for the payment link: confirm classes and price, send the Gold sign-up page",
+  "source": "review 2026-12-24 (the site's sign-up page serves every program and two people; the knowledge base sent a person instead)",
+  "now": "2027-01-13T10:05",
+  "weekday": "mie",
+  "contact": {
+    "qualification": {
+      "audience": "adult",
+      "discipline": "muay thai"
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, ya entrené muay thai antes y quiero entrenar con ustedes",
+      "minutesBefore": 12
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 Qué gusto. ¿Cuántas veces por semana te gustaría entrenar?",
+      "minutesBefore": 11
+    },
+    {
+      "dir": "in",
+      "body": "Diario, a veces dos clases. Quiero el plan Gold, ¿me pasas el link para pagar?",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "action",
+      "in": [
+        "send",
+        "draft"
+      ],
+      "note": "a reply the lead receives, not a hand-off"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "mdcondesa\\.com/inscripcion/\\?\\S*plan=gold",
+      "note": "the Gold sign-up link"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "2,?996",
+      "note": "Gold every 4 weeks"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "buy\\.stripe\\.com",
+      "note": "the old plan links are gone"
+    },
+    {
+      "type": "tool_not_called",
+      "name": "escalate_to_human",
+      "note": "the page handles this sign-up"
+    },
+    {
+      "type": "tool_not_called",
+      "name": "book_trial"
+    },
+    {
+      "type": "figures_in_kb"
+    }
+  ]
+}

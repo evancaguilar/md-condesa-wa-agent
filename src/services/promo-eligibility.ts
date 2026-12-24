@@ -115,7 +115,7 @@ export function promoLine(p: LivePromo, stage: LeadStage): string {
 function enrolHint(): string {
   const url = CLIENT.links.enrol;
   if (!url) return "";
-  return `. Si le gustó o pregunta cómo inscribirse, mándale ESTE link y ningún otro: ${url} (en inglés: ${url}?lang=en) — ahí elige su plan y la página calcula sola su inscripción, así que no le prometas cuánto será. Los links de buy.stripe.com son solo para quien todavía no ha venido`;
+  return `. Si le gustó o pregunta cómo inscribirse, mándale ESTE link y ningún otro: ${url} (en inglés: ${url}?lang=en) — ahí elige su plan y la página calcula sola su inscripción, así que no le prometas cuánto será ni le digas que es gratis`;
 }
 
 /**

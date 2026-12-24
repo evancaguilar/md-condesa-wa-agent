@@ -95,6 +95,11 @@ export interface Env {
    *  routes/course-paid.ts; same-name Pages secret on md-condesa-site). Unset ⇒
    *  that route answers 503 to every call. */
   COURSE_PAID_SECRET?: string;
+  /** Read-only audit key (routes/audit-api.ts, docs/audit-key.md): opens the
+   *  fixed list of read routes under /audit/api/ for a review session that has
+   *  no owner cookie. Secret, 32+ characters. Unset or shorter ⇒ those routes
+   *  answer 503 to every call. */
+  AUDIT_READ_KEY?: string;
   /** Pre-trial questionnaire (docs/cuestionario.md). HMAC key for the
    *  `?t=` tokens in mdcondesa.com/cuestionario/ links. Secret. Unset ⇒ the
    *  /api/cuestionario routes answer 503 and nothing is ever sent. */
@@ -364,6 +369,10 @@ export type FollowupKind =
   | "nudge_d4"
   | "nudge_d5"
   | "nudge_d7"
+  /** ONE message on the date the lead gave us ("hasta enero", "la próxima
+   *  semana"): free-form in the window, the comeback template outside it
+   *  (src/cron/comeback.ts). Armed on the lead's own dated deferral. */
+  | "comeback"
   /** Paid-course follow-ups (src/services/course.ts, cron/course-followups.ts):
    *  the day after the lead's last message, and the eve of the early-price
    *  deadline. Free-form only — a closed window cancels, never a template. */

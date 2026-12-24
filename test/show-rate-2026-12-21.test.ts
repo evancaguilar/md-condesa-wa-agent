@@ -95,13 +95,14 @@ test("price: a lead who read the range in the welcome is not dodged at the first
   assert.equal(priceAlreadyGivenLine({ history: [welcome, { direction: "in", body: "Sí me queda bien" }] as never }), null);
 });
 
-test("attended lead: the turn names the sign-up page and keeps the free-inscription links away", () => {
+test("attended lead: the turn names the sign-up page and never promises a free inscription", () => {
   const [line] = offerContextLines(
     { stage: { stage: "attended", trialDate: "2026-12-21" }, promos: [], promoLines: false, stageLine: true },
     { leadText: "me encantó", adText: "" },
   );
   assert.ok(line!.includes(CLIENT.links.enrol!));
-  assert.match(line!, /buy\.stripe\.com son solo para quien todavía no ha venido/);
+  assert.match(line!, /no le prometas cuánto será ni le digas que es gratis/);
+  assert.ok(!line!.includes("buy.stripe.com"));
 });
 
 const base = (over: Partial<AgendaRow> = {}): AgendaRow =>

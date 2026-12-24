@@ -142,6 +142,16 @@ export const COURSE_STOP_LABEL: Readonly<Record<string, string>> = {
   course_free_day_offered: "curso: ya le ofrecimos el día gratis en este chat (no se repite la invitación)",
 };
 
+/** Labels for the comeback's own stops (cron/comeback.ts). */
+export const COMEBACK_STOP_LABEL: Readonly<Record<string, string>> = {
+  recent_chat: "retomar: el lead escribió hace menos de 3 días",
+  stale: "retomar: pasaron más de 10 días de la fecha que dio",
+  covered: "retomar: otro seguimiento ya le habla estos días",
+  switch_off: "retomar: interruptor apagado",
+  channel: "retomar: solo WhatsApp",
+  no_copy: "retomar: sin texto configurado",
+};
+
 // ---- verdict ------------------------------------------------------------------
 
 export interface FollowupGo {
@@ -600,7 +610,12 @@ export function gateStopNoteText(counts: ReadonlyMap<string, number>): string | 
   for (const [key, n] of [...counts.entries()].sort()) {
     total += n;
     const [reason, kind] = key.split(" ") as [FollowupStopReason, string];
-    const label = STOP_LABEL[reason] ?? COURSE_STOP_LABEL[reason] ?? (SECOND_ASK_STOP_LABEL as Record<string, string>)[reason] ?? reason;
+    const label =
+      (kind === "comeback" ? COMEBACK_STOP_LABEL[reason] : undefined) ??
+      STOP_LABEL[reason] ??
+      COURSE_STOP_LABEL[reason] ??
+      (SECOND_ASK_STOP_LABEL as Record<string, string>)[reason] ??
+      reason;
     parts.push(`${label} (${kind}) ${n}`);
   }
   if (total === 0) return null;

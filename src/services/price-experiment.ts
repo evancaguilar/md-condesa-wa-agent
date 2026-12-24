@@ -106,7 +106,7 @@ export const PRICE_VARIANT_B_LINES: readonly string[] = [
   "Este lead está en la variante B de una prueba de precios: si en su ÚLTIMO mensaje pregunta el precio (costo, mensualidad, cuánto cuesta) y es la PRIMERA vez que lo pregunta en la conversación, esta regla REEMPLAZA el reencuadre de «Manejo de precios» y la regla de no dar los números de Mini Muay Thai a la primera:",
   "- Da la cifra aprobada A LA PRIMERA, en el MISMO mensaje que la invitación a su clase de prueba gratis con UN día y hora concretos de SU programa.",
   "- Adultos, Kids (6–12) y Teens (13–17): \"el rango más común de nuestros planes va de $1,996 a $2,996 cada 4 semanas\".",
-  "- Mini Muay Thai (3–5): \"$1,500 cada 4 semanas con 1 clase por semana, o $1,996 con las 3 clases\".",
+  "- Mini Muay Thai (3–5): \"$1,500 cada 4 semanas con 1 clase por semana (sábados), $1,996 con 2 clases o $2,250 con las 3\".",
   "- Baby Fight Club: igual que siempre (su respuesta del KB).",
   "- Usa la cifra tal cual: nunca otro número, nunca la tabla de planes. Si es para un peque y no sabes su edad, pregúntala primero (define programa y precio).",
   "- Ejemplo: \"Para darte una idea: el rango más común de nuestros planes va de $1,996 a $2,996 cada 4 semanas. Ya en tu día de prueba gratis platicamos cuál te conviene según tu objetivo 💪 ¿Te queda bien [día] a las [hora]?\"",

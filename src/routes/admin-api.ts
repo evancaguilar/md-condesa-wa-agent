@@ -11,6 +11,7 @@ import { buildBrainContext, followupWriter, runBrainTurn } from "../pipeline/inb
 import { handleAiDraft } from "./ai-draft.js";
 import { writeStaffDraft } from "../brain/staff-draft.js";
 import { parsePreviewBody, runAiFollowupPreview } from "../services/ai-followup-preview.js";
+import { backfillComebacks } from "../cron/comeback.js";
 import { staleReplyFor } from "../cron/redrive.js";
 import {
   upsertContact as upsertContactRow,
@@ -801,6 +802,16 @@ export async function handleAdminApi(
         campaignName: async (e, id) => (await getCampaign(e.DB, id))?.name ?? null,
       }),
     );
+  }
+
+  // Comebacks that the dated deferrals of the last days should have left
+  // (cron/comeback.ts). Owner-only. {days?: ≤45, write?: true}: a dry run
+  // unless `write` is exactly true; nothing is sent from here either way.
+  if (path === "/admin/api/comeback/backfill" && method === "POST") {
+    if (session.role !== "owner") return json({ error: "forbidden" }, 403);
+    const b = (await readJson<Record<string, unknown>>(req)) ?? {};
+    await ensureIndexes(env.DB);
+    return json(await backfillComebacks(env, { days: Number(b.days) || 30, write: b.write === true, now: nowSec() }));
   }
 
   // ---- marketing metrics (owner-only; docs/marketing-metrics.md) ----
@@ -3395,7 +3406,7 @@ async function handleBlastQueue(
   };
 }
 
-async function handleSandbox(req: Request, env: Env): Promise<Response> {
+export async function handleSandbox(req: Request, env: Env): Promise<Response> {
   const body = await readJson<{
     messages?: { role?: string; body?: string }[];
     referral?: { sourceId?: string; headline?: string; body?: string } | null;

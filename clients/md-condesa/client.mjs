@@ -20,9 +20,10 @@ export default {
     welcome: "https://mdcondesa.com/bienvenida/",
     // Online sign-up page (site repo /inscripcion/). It works out the inscription
     // fee from the phone (free before the first class, reduced for 24 h after
-    // it, full later), so it is the one link that is right for someone who
-    // already came. The buy.stripe.com links in the KB are for people who
-    // have NOT come yet.
+    // it, full later), so it is right both for someone who already came and
+    // for someone who has not. Since 2026-12-24 the KB's «Inscripción en línea»
+    // section sends this page for every program (deep links ?programa=&plan=,
+    // personas=2), not the old buy.stripe.com plan links.
     enrol: "https://mdcondesa.com/inscripcion/",
     // Members' WhatsApp group (one group for everyone, owner 2026-10-03).
     group: "https://chat.whatsapp.com/J72ov37T8BuBp6u1eJwSg9?mode=gi_t",
@@ -141,7 +142,7 @@ export default {
         sameDayWithGroup:
           "Hola{nombre}, te dejo la página del Curso de Invierno para que la veas con calma o la compartas en casa: {link} Ahí están las fotos y videos, lo que incluye y todas las opciones: curso completo, por semana o por día, de 9 am a 2 pm o de 9 am a 12 pm. Si inscribes a dos o más hermanos, cada uno tiene 10% de descuento. Qué duda te resuelvo?",
         nextDayNoAge:
-          "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Son 9 días de lunes a miércoles (21 al 23 y 28 al 30 de diciembre, 4 al 6 de enero), de 9 am a 2 pm o de 9 am a 12 pm, aquí en la Condesa. Hay grupos de 3 a 5 años, de 6 a 12 y de 13 en adelante. Qué edad tiene tu hijo o hija?",
+          "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Es de lunes a miércoles hasta el 6 de enero, de 9 am a 2 pm o de 9 am a 12 pm, aquí en la Condesa, y se puede tomar por semana o por día. Hay grupos de 3 a 5 años, de 6 a 12 y de 13 en adelante. Qué edad tiene tu hijo o hija?",
         nextDayWithGroup:
           "Hola{nombre}, te escribo para seguir con el Curso de Invierno. Tu peque entraría al grupo de {grupo}. El curso completo queda en $4,970 de 9 am a 2 pm o en $3,470 de 9 am a 12 pm con pronto pago hasta el 15 de diciembre. Si prefieres empezar con menos, una semana queda desde $1,550 y un día desde $650. Aquí está todo: {link} Te aparto su lugar?",
         nextDayWithGroupRegular:
@@ -698,6 +699,19 @@ export default {
       "Último paso: tu responsiva. Toma 2 minutos desde tu cel y la necesitamos firmada antes de tu siguiente clase 📝\n\n👉 {link}",
     studentResponsivaEn:
       "Last step: your waiver. It takes 2 minutes from your phone and we need it signed before your next class 📝\n\n👉 {link}",
+    // Comeback (src/cron/comeback.ts, 2026-12-24): ONE message on the date the
+    // lead gave ("hasta enero", "la próxima semana"), and what a follow-up we
+    // promised falls back to when the 24 h window is closed. {who} = " Nombre"
+    // or "". The Enrol pair goes to a lead who already came to the trial;
+    // {enrol} = links.enrol. These bodies are also the templates comeback_*.
+    comebackTrialEs:
+      "¡Hola{who}! 👋 Te escribo de MD Condesa. Quedamos en retomar por estas fechas tu clase de prueba gratis 🥊 ¿Qué día te gustaría venir?",
+    comebackTrialEn:
+      "Hi{who}! 👋 This is MD Condesa. We said we'd pick your free trial class back up around now 🥊 Which day would you like to come?",
+    comebackEnrolEs:
+      "¡Hola{who}! 👋 Te escribo de MD Condesa. Quedamos en retomar por estas fechas tu inscripción 🥊 ¿Te ayudo a dejarla lista? También puedes hacerla en línea cuando quieras: {enrol}",
+    comebackEnrolEn:
+      "Hi{who}! 👋 This is MD Condesa. We said we'd pick your sign-up back up around now 🥊 Want a hand getting it done? You can also do it online any time: {enrol}",
     // "¿Cómo nos encontraste?" — asked once, a few minutes AFTER the booking
     // confirmation, only to leads with no ad / Google click / campaign
     // (owner, 2026-10-21). Option order = ORIGIN_OPTIONS in
