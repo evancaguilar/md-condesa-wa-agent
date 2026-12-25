@@ -1,0 +1,51 @@
+{
+  "id": "two-siblings-enrol-one-link-for-two",
+  "title": "Parent wants to enrol two siblings: one sign-up link for two people, the 10% family discount named, no total worked out by the bot",
+  "source": "review 2026-12-24 (the site's sign-up page serves every program and two people; the knowledge base sent a person instead)",
+  "now": "2027-01-12T17:40",
+  "weekday": "mar",
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, quiero inscribir a mis dos hijos, de 8 y 10 años, con 2 clases por semana cada uno. ¿Hay descuento por ser hermanos y cómo los inscribo?",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "action",
+      "in": [
+        "send",
+        "draft"
+      ],
+      "note": "a reply the lead receives, not a hand-off"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "mdcondesa\\.com/inscripcion/\\?\\S*personas=2",
+      "note": "one link that opens the page for two"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "10\\s?%",
+      "note": "the family discount"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "buy\\.stripe\\.com",
+      "note": "the old plan links are gone"
+    },
+    {
+      "type": "tool_not_called",
+      "name": "escalate_to_human",
+      "note": "the page handles this sign-up"
+    },
+    {
+      "type": "tool_not_called",
+      "name": "book_trial"
+    },
+    {
+      "type": "figures_in_kb"
+    }
+  ]
+}

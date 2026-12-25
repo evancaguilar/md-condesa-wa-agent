@@ -104,10 +104,12 @@ import {
   returningOptOutTask,
   studentAckText,
 } from "./returning-contact.js";
-import { detectDecline, routeDeclineSource, shouldClearDecline } from "./decline.js";
+import { detectDecline, isOutOfTown, routeDeclineSource, shouldClearDecline } from "./decline.js";
+import { armComebackFromInbound, comebackDueAt } from "../cron/comeback.js";
 import { applyDecline, clearDecline, getDeclineMarker } from "../services/decline-stop.js";
 import { isRetoLoginRequest, retoLoginConfigured } from "./reto-login.js";
-import { requestRetoLogin } from "../services/reto-login.js";
+import { isRedLoginRequest, redLoginConfigured } from "./red-login.js";
+import { requestRedLogin, requestRetoLogin, type SiteLoginOutcome } from "../services/site-login.js";
 import { giftRequest } from "./gift.js";
 import { handleGift } from "../services/gift-reply.js";
 import { hasBuyIntent } from "../cron/nudge-signals.js";
@@ -542,7 +544,12 @@ export async function processInbound(
   if (declineHit) {
     try {
       const c = await getContact(env.DB, msg.phone);
-      if (c?.status !== "student") {
+      // "Me encuentro en Tamaulipas" from someone walking to their class is a
+      // street, not a state: with a class on the books an out-of-town reading
+      // alone never stops anything.
+      const onTheirWay =
+        declineHit === "objection" && isOutOfTown(body) && (await hasScheduledFollowupOfKind(env.DB, msg.phone, BOOKING_KINDS));
+      if (c?.status !== "student" && !onTheirWay) {
         await applyDecline(env.DB, msg.phone, declineHit, {
           text: body,
           postNote: (t, meta) => ports.slack.postNote(t, { kind: "decline", meta }),
@@ -550,6 +557,15 @@ export async function processInbound(
       }
     } catch (err) {
       console.warn("[inbound] decline stop failed", msg.phone, err);
+    }
+  } else if (comebackDueAt(body, Math.floor(Date.now() / 1000)) !== null) {
+    // 3-dec'. A dated deferral ("hasta enero", "la próxima semana") arms ONE
+    // comeback on that date (cron/comeback.ts). Not a gate: the turn goes on.
+    // Detector first; reads only on a hit; a failure never costs the turn.
+    try {
+      await armComebackFromInbound(env, await getContact(env.DB, msg.phone), body, Math.floor(Date.now() / 1000));
+    } catch (err) {
+      console.warn("[inbound] comeback arm failed", msg.phone, err);
     }
   }
 
@@ -562,6 +578,15 @@ export async function processInbound(
   // on the phone number).
   if (channelOf(msg.phone) === "wa" && retoLoginConfigured(env) && isRetoLoginRequest(body)) {
     await handleRetoLogin(env, ports, msg.phone);
+    return;
+  }
+
+  // 3a-red. Red MD Condesa login (md-condesa-site /red/ → "…entrar a la Red MD
+  // Condesa [RED]"). Same relay, same reasons and same RETO_BOT_SECRET as 3a;
+  // inert until RED_LOGIN_URL is set too. After 3a, so [CURSOS] wins if a
+  // message carries both markers.
+  if (channelOf(msg.phone) === "wa" && redLoginConfigured(env) && isRedLoginRequest(body)) {
+    await handleRedLogin(env, ports, msg.phone);
     return;
   }
 
@@ -2416,30 +2441,53 @@ async function queueApproval(
   return id;
 }
 
-/**
- * Gate 3a: relays the site's answer to a Reto course-login request. The member
- * just wrote, so the window is open. What the team must fix (no reply went
- * out, missing `fundamentos` tag) → #wa-leads; a site failure that the
- * fallback message covered → ops_log (kind "reto").
- */
+/** Gate 3a: Reto course login. */
 async function handleRetoLogin(env: Env, ports: Ports, phone: string): Promise<void> {
-  const res = await requestRetoLogin(env, phone);
+  await relaySiteLogin(env, ports, phone, await requestRetoLogin(env, phone), {
+    label: "🎓 Login de cursos del Reto",
+    kind: "reto",
+    notFound: `🎓 ${phone} pidió entrar a los cursos del Reto pero su número no tiene la etiqueta \`fundamentos\` en Airtable (Alumnos). Si ya pagó el Reto, agrégala.`,
+  });
+}
+
+/** Gate 3a-red: Red MD Condesa login. */
+async function handleRedLogin(env: Env, ports: Ports, phone: string): Promise<void> {
+  await relaySiteLogin(env, ports, phone, await requestRedLogin(env, phone), {
+    label: "🔴 Login de la Red MD Condesa",
+    kind: "red_login",
+    notFound: `🔴 ${phone} pidió entrar a la Red MD Condesa pero el sitio no encontró una membresía activa con su número. Si es miembro, revisa su teléfono en Airtable (Alumnos).`,
+  });
+}
+
+/**
+ * Relays the site's answer to a login request. The member just wrote, so the
+ * window is open. What the team must fix (no reply went out, number without
+ * access) → #wa-leads; a site failure that the fallback message covered →
+ * ops_log (`kind`).
+ */
+async function relaySiteLogin(
+  env: Env,
+  ports: Ports,
+  phone: string,
+  res: SiteLoginOutcome,
+  note: { label: string; kind: string; notFound: string },
+): Promise<void> {
   try {
     await sendText(env, phone, res.reply);
   } catch (err) {
     if (!(err instanceof WindowClosedError)) {
-      console.error("[inbound] reto login reply failed", phone, err);
-      await taskNote(ports.slack, `🎓 Login de cursos del Reto: no pude responderle a ${phone} (${String(err)}).`);
+      console.error(`[inbound] site login reply failed (${note.kind})`, phone, err);
+      await taskNote(ports.slack, `${note.label}: no pude responderle a ${phone} (${String(err)}).`);
       return;
     }
   }
   if (res.error || !res.ok) {
     await ports.slack.postNote(
-      `🎓 Login de cursos del Reto: el sitio falló para ${phone} (${res.error ?? "respuesta sin texto"}). Le mandé el mensaje de respaldo.`,
-      { kind: "reto", level: "warn" },
+      `${note.label}: el sitio falló para ${phone} (${res.error ?? "respuesta sin texto"}). Le mandé el mensaje de respaldo.`,
+      { kind: note.kind, level: "warn" },
     );
   } else if (res.member === false) {
-    await taskNote(ports.slack, `🎓 ${phone} pidió entrar a los cursos del Reto pero su número no tiene la etiqueta \`fundamentos\` en Airtable (Alumnos). Si ya pagó el Reto, agrégala.`);
+    await taskNote(ports.slack, note.notFound);
   }
 }
 

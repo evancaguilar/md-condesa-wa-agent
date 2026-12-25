@@ -107,6 +107,7 @@ export const DECLINE_CANCEL_KINDS = [
   "post_trial_d5",
   "post_trial_d6",
   "custom",
+  "comeback",
   "origin_ask",
   "blast",
 ] as const;
@@ -202,10 +203,36 @@ const DISTANCE_PATTERNS: RegExp[] = [
   /^(?:estoy|estamos|vivo|vivimos) (?:muy |bastante |super |demasiado )?(?:lejos|retirad[oa]s?)\b/,
 ];
 
+/**
+ * Cities and states a lead names when they are NOT in Mexico City. Almost
+ * every one is also a street in Roma / Condesa (Av. Tamaulipas, Av. Nuevo
+ * León, Querétaro, Sonora…), three blocks from the academy, so a bare name
+ * never counts: only the phrasings below, which people use for where they
+ * ARE, not for their street ("soy de Monterrey", "me encuentro en Querétaro",
+ * "estamos en el estado de Puebla", "vivo acá en Zapopan").
+ */
+const FAR_PLACE =
+  "(?:queretaro|monterrey|guadalajara|zapopan|toluca|cuernavaca|pachuca|tijuana|mexicali|cancun|merida|oaxaca|chiapas|tapachula|tuxtla|yucatan|morelia|michoacan|aguascalientes|sinaloa|culiacan|mazatlan|hermosillo|saltillo|torreon|zacatecas|nayarit|tepic|campeche|acapulco|tlaxcala|apizaco|guanajuato|leon|celaya|irapuato|san luis potosi|nuevo leon|baja california|quintana roo|coahuila|tamaulipas|tampico|reynosa|villahermosa|xalapa|jalapa|ciudad juarez|chihuahua|sonora|durango|colima|jalisco|puebla|veracruz|tabasco|hidalgo|morelos|guerrero)";
+
 /** Not in the city at all: no day of the week fixes that. */
 const OUT_OF_TOWN_PATTERNS: RegExp[] = [
   /\bno (?:soy|somos|vivo|vivimos|estoy) (?:de|en) (?:la )?(?:cdmx|ciudad de mexico|mexico|la ciudad|df)\b/,
+  // "soy de otra ciudad", "vivimos en otro estado" (2026-12-24: follow-ups kept
+  // going to parents who had written from Querétaro, Toluca, Puebla, Jalisco).
+  /\b(?:soy|somos|vivo|vivimos|radico|radicamos|me encuentro|nos encontramos|estoy|estamos) (?:de|d|en) (?:otra ciudad|otro estado|otro pais)\b/,
+  // "soy de Monterrey", "soy de Apizaco Tlaxcala" (not "soy de la Guerrero": a colonia)
+  new RegExp(`\\b(?:soy|somos) (?:de|d|del estado de) (?:(?!la |el |los |las )[a-z]+ )?${FAR_PLACE}\\b(?! \\d)`),
+  // "me encuentro en Querétaro", "nos encontramos en Toluca", "radico en León"
+  new RegExp(`\\b(?:me encuentro|nos encontramos|radico|radicamos) en (?:(?!la |el |los |las )[a-z]+ )?${FAR_PLACE}\\b(?! \\d)`),
+  // "estamos en el estado de Puebla", "vivo en la ciudad de Querétaro"
+  new RegExp(`\\b(?:estoy|estamos|vivo|vivimos) en (?:el estado de|edo de|la ciudad de) ${FAR_PLACE}\\b(?! \\d)`),
+  // "vivo acá en Zapopan Jalisco" (acá / allá: not a street around the corner)
+  new RegExp(`\\b(?:estoy|estamos|vivo|vivimos) (?:aca|alla|hasta) en (?:(?!la |el |los |las )[a-z]+ )?${FAR_PLACE}\\b(?! \\d)`),
 ];
+
+/** The same clause says they live here after all, or that this is an address. */
+const LIVES_HERE_RE =
+  /\bpero (?:ya |ahora |yo |si )?(?:vivo|vivimos|estoy|estamos|radico|trabajo)\b|\b(?:me mude|nos mudamos|ahora vivo|ya vivo|voy a estar|vamos a estar|estare|estaremos)\b|\b(?:calle|avenida|av|colonia|col|esquina|esq|metro|metrobus|cuadras?|entrada|puerta|afuera|frente|numero|estacionamiento|llegando|llegue|llegamos|por donde)\b/;
 
 const PRICE_PATTERNS: RegExp[] = [
   // price stated as a fact: "está caro", "es muy caro", "no me alcanza", "fuera de mi presupuesto"
@@ -216,7 +243,7 @@ const PRICE_PATTERNS: RegExp[] = [
   /\b(?:it s |its |it is )?(?:too far|too expensive)\b/,
 ];
 
-const OBJECTION_PATTERNS: RegExp[] = [...DISTANCE_PATTERNS, ...OUT_OF_TOWN_PATTERNS, ...PRICE_PATTERNS];
+const OBJECTION_PATTERNS: RegExp[] = [...DISTANCE_PATTERNS, ...PRICE_PATTERNS];
 
 /**
  * Pure. "Me queda lejos" stated as a fact by someone who lives in the city
@@ -224,9 +251,27 @@ const OBJECTION_PATTERNS: RegExp[] = [...DISTANCE_PATTERNS, ...OUT_OF_TOWN_PATTE
  * line for it (brain/prompt.ts distanceObjectionLines).
  */
 export function isDistanceObjection(body: string): boolean {
+  if (isOutOfTown(body)) return false;
   const clauses = statementClauses(body).map((c) => normalizeText(c)).filter((n) => n !== "");
-  if (clauses.some((n) => OUT_OF_TOWN_PATTERNS.some((re) => re.test(n)))) return false;
   return clauses.some((n) => DISTANCE_PATTERNS.some((re) => re.test(n)));
+}
+
+/**
+ * Pure. The lead says they are not in Mexico City at all ("no vivo en CDMX",
+ * "soy de Monterrey", "me encuentro en Querétaro"). A statement, never a
+ * question; not when the message also says they live here ("soy de Puebla
+ * pero vivo en la Roma") or reads like an address.
+ */
+export function isOutOfTown(body: string): boolean {
+  const whole = normalizeText(body);
+  if (LIVES_HERE_RE.test(whole)) {
+    // "no vivo en CDMX" stays unambiguous whatever else the message says.
+    return statementClauses(body).some((c) => OUT_OF_TOWN_PATTERNS[0]!.test(normalizeText(c)));
+  }
+  return statementClauses(body).some((c) => {
+    const n = normalizeText(c);
+    return n !== "" && OUT_OF_TOWN_PATTERNS.some((re) => re.test(n));
+  });
 }
 
 /**
@@ -237,6 +282,7 @@ export function isDistanceObjection(body: string): boolean {
  * start of a day/time negotiation, not a no.
  */
 export function isObjection(body: string): boolean {
+  if (isOutOfTown(body)) return true;
   return statementClauses(body).some((c) => {
     const n = normalizeText(c);
     return n !== "" && OBJECTION_PATTERNS.some((re) => re.test(n));
@@ -385,7 +431,7 @@ export function shouldClearDecline(
 const SOURCE_LABEL: Record<DeclineSource, string> = {
   brain: "la IA lo detectó",
   not_interested: "dijo que no le interesa",
-  objection: "puso una objeción (distancia/precio)",
+  objection: "puso una objeción (distancia, precio o vive en otra ciudad)",
   promise: "el bot le prometió no escribirle más",
   complaint: "queja / enojo — pasó a humano",
   autoresponder: "respuesta automática de otro negocio",

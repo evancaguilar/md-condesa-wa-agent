@@ -1,6 +1,6 @@
 <!-- KB compilado por tools/compile-kb.mjs — NO editar a mano.
-     version: 2026-12-22+e2175bcc2f5c
-     approx_tokens: 12774 (chars 44708 / 3.5)
+     version: 2026-12-25+bfe4d9793630
+     approx_tokens: 12797 (chars 44789 / 3.5)
      fuentes: schedule-data.js, site.js, content/pages/*, en-hub.js, founder.js, intake.md -->
 
 # MD Self Defense Academy Condesa — Knowledge Base
@@ -262,11 +262,11 @@ Cobro cada 4 semanas — **domiciliado** (cargo automático, más barato) vs. si
 
 - **Mapeo frecuencia → plan (no lo confundas):** 1 clase al día (4–5/semana) ⇒ **Silver $2,500**. 2 clases al día (p. ej. Jiu-Jitsu y Muay Thai) ⇒ **Gold $2,996**. Bronze es SOLO 2 clases por semana — nunca lo recomiendes a quien quiere entrenar diario. **3 clases/semana**: no asignes plan ni precio (depende de la disciplina; lo arma el equipo) — escala si insiste.
 - **Clase suelta / paquetes** (residentes, o visitantes por varios días): no des precios ni inventes paquetes — escala. El drop-in de visitante está en «Clase de prueba».
-- Kids (6–12) y Teens (13–17): MISMOS precios y planes que adultos, excepto que su plan más alto es Gold (no hay Diamond).
-- **Mini Muay Thai (3–5)**: MISMOS precios que Kids/Teens. Como Mini MT solo tiene 3 clases por semana (lun 3:15, mié 3:15, sáb 1:15), su membresía normal es el plan **Bronze: $1,996 cada 4 semanas domiciliado** ($2,396 sin domiciliar). Si solo quieren **1 clase por semana, existe la opción de $1,500 cada 4 semanas**. Si un papá/mamá de Mini MT insiste en el precio, da ESAS cifras ("$1,500 con 1 clase por semana, o $1,996 con las 3 clases"), no el rango de adultos. (Evan, 2026-09-18.)
-- Baby Fight Club (6–36 meses, Nivel 0 incluido — mismo precio), cobro cada 4 semanas: **$1,996 (1 clase/sem)** (Evan, 2026-09-22). Si preguntan por 2 clases por semana, escala — ese precio se confirma en persona.
+- Kids (6–12) y Teens (13–17): MISMOS precios y planes que adultos; Kids llega hasta Gold (sin Diamond).
+- **Mini Muay Thai (3–5)**: 3 clases por semana (lun 3:15, mié 3:15, sáb 1:15); cada 4 semanas domiciliado: **$1,500 con 1 clase por semana (solo sábados) · $1,996 con 2 · $2,250 con las 3**. Si insisten en el precio, da ESAS cifras, no el rango de adultos.
+- Baby Fight Club (6–36 meses, Nivel 0 incluido — mismo precio), cobro cada 4 semanas: **$1,996 (1 clase/sem)** (Evan, 2026-09-22) · **$2,996 con 2 por semana** (solo si preguntan por 2).
 - **Inscripción: $999** (aplica a todos los programas). Es **GRATIS solo si se inscriben en línea ANTES de visitarnos** (sin haber venido todavía a su clase de prueba). Una vez que ya nos visitaron, la inscripción sí se paga; si se inscriben **el MISMO DÍA de su visita / clase de prueba** tienen **$500 de descuento en la inscripción**. Pasado ese día, la inscripción es completa ($999). Nunca ofrezcas la inscripción gratis ni el descuento del mismo día a alguien que ya vino y no se inscribió ese día. **Reinscripción tras una pausa**: si estuvieron fuera menos de 6 meses, NO pagan inscripción otra vez (6 meses o más: no lo afirmes, escala).
-- **Descuento familiar: 10% general en planes familiares** (hermanos, papás e hijos, etc.). Según el tamaño de la familia se pueden platicar otras opciones en persona.
+- **Descuento familiar: 10% general en planes familiares** (hermanos, papás e hijos, pareja, etc.). Dos personas: en línea, ya aplicado (ver «Inscripción en línea»). Tres o más: se platica en persona (escala).
 - Formas de pago: efectivo, tarjeta, transferencia, Mercado Pago y domiciliación.
 - Descuento en equipo **Venum** para inscritos (solo si preguntan; Evan, 2026-10-03): mandan el link de venum.com y pagan 25% menos en su primer pedido (15% después) vs. pedirlo directo con envío y aranceles. No aplica en productos ya rebajados. Cómo pedirlo: https://mdcondesa.com/bienvenida/
 
@@ -281,20 +281,24 @@ Respuesta sugerida cuando insisten en el precio (2ª vez, o no satisfechos con "
 **Excepción Baby Fight Club — y SOLO Baby Fight Club**: si preguntan precio de BFC, dalo A LA PRIMERA (sin rodeos) y sigue agendando:
 > Para Baby Fight Club la inscripción es de $999 y la membresía de $1,996 cada 4 semanas (1 clase por semana). La clase de prueba es totalmente gratis 🙌 ¿Les queda bien el miércoles 1 pm o el sábado 2:15 pm? (6–11 meses: viernes 12 pm)
 
-Mini Muay Thai (3–5), Kids, Teens y adultos NO son excepción: en la primera pregunta de precio se usa siempre la respuesta sugerida de arriba (planes/promos + día de prueba). Nunca des los números de Mini Muay Thai ($1,500 / $1,996) a la primera.
+Mini Muay Thai (3–5), Kids, Teens y adultos NO son excepción: en la primera pregunta de precio se usa siempre la respuesta sugerida de arriba (planes/promos + día de prueba). Nunca des las cifras de Mini a la primera.
 
-## Inscripción en línea (link de pago)
+## Inscripción en línea
 
-Si el prospecto YA decidió inscribirse: no lo mandes a clase de prueba (es opcional). Si nombra el plan, no preguntes para quién es. Confirma en una línea clases/semana + precio cada 4 semanas, recuerda que en línea antes de venir la inscripción de $999 es gratis, y manda SU link. Sin lista de planes.
+**https://mdcondesa.com/inscripcion/** sirve para TODOS los programas y para 1 o 2 personas: eligen plan, pagan con tarjeta y quedan dados de alta. La página calcula la inscripción (gratis si aún no han venido).
 
-- Diamond (ilimitadas, $3,996): https://buy.stripe.com/9B600ifLl1w4gx59us7Re2W
-- Gold (10/sem, $2,996): https://buy.stripe.com/cNieVc6aL4Ig0y7dKI7Re2V
-- Silver (5/sem, $2,500): https://buy.stripe.com/5kQaEWar15Mk94DfSQ7Re31
-- Bronze (2/sem, $1,996): https://buy.stripe.com/14A3cu1UvcaIgx59us7Re30
-- Sin plan nombrado: pregunta cuántas veces por semana entrenará y recomienda UNO (1 clase/día ⇒ Silver; 2/día ⇒ Gold; 2/sem ⇒ Bronze) con su link. Niños/teens/Baby/Mini, descuento familiar, factura o domiciliación: sin link — escala.
+Si el prospecto YA decidió inscribirse: no lo mandes a clase de prueba (es opcional). Confirma en una línea clases/semana + precio cada 4 semanas y manda UN link con su programa y plan, sin lista de planes.
+
+- Adultos: https://mdcondesa.com/inscripcion/?plan=silver (`plan=`: `bronze`, `silver`, `gold` o `diamond`)
+- Kids: https://mdcondesa.com/inscripcion/?programa=kids&plan=bronze (Teens: `programa=teens`)
+- Mini Muay Thai: https://mdcondesa.com/inscripcion/?programa=mini · Baby Fight Club: https://mdcondesa.com/inscripcion/?programa=bfc (ahí eligen clases/sem)
+- **Dos personas** (p. ej. mamá e hijo): agrega `&personas=2`; la página aplica el 10% familiar, cobra una sola inscripción y muestra el total (no lo calcules tú).
+- En inglés: `&lang=en`.
+- Sin plan: pregunta cuántas veces por semana entrenará y recomienda UNO (mapeo frecuencia → plan). Peque: primero la edad.
+- Escala (sin link) solo si: ya pagó, problema con el cobro, factura, efectivo o transferencia, 3 o más personas, u otro descuento.
 
 Respuesta sugerida (Silver):
-> ¡Perfecto! 🙌 El plan Silver son 5 clases por semana y se cobra $2,500 cada 4 semanas. Si es lo que buscas, aquí está tu link para inscribirte en línea con la inscripción de $999 gratis: https://buy.stripe.com/5kQaEWar15Mk94DfSQ7Re31
+> ¡Perfecto! 🙌 Silver son 5 clases por semana, $2,500 cada 4 semanas. Inscríbete aquí en línea; la inscripción de $999 es gratis antes de tu primera clase: https://mdcondesa.com/inscripcion/?plan=silver
 
 ## Regala una membresía (tarjeta de regalo)
 

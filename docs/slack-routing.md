@@ -74,6 +74,7 @@ Draft approval cards, escalation tasks and their re-ping, the scoreboard and its
 | Override "(bot en pausa por override)", approval resolved from the panel, 🔬 best-bet diagnostic | approvals |
 | Duplicate confirmation suppressed, booking registered from the panel, booking record not found | booking |
 | Reto: site failed but fallback sent | reto / warn |
+| Red MD Condesa: site failed but fallback sent | red_login / warn |
 | ⚡ New lead welcome, 🔗 ad auto-linked | campaign |
 | "Evan respondió desde el teléfono" echo | webhook |
 | Cuestionario send failures | cuestionario |

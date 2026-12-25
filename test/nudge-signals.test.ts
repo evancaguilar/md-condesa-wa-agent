@@ -51,3 +51,12 @@ test("isDuplicateSend: same text within 24h only", () => {
   assert.equal(isDuplicateSend("Hola", [{ body: "Hola", ts: now - 2 * 86400 }], now), false);
   assert.equal(isDuplicateSend("Hola", [{ body: "Otra cosa", ts: now - 60 }], now), false);
 });
+
+test("hasBuyIntent: parents enrol in the plural (2026-12-19, baby lead got a trial pitch)", () => {
+  assert.equal(hasBuyIntent(["Queremos inscribir a nuestra bebé"]), true);
+  assert.equal(hasBuyIntent(["Nos gustaría inscribirlos a los dos"]), true);
+  assert.equal(hasBuyIntent(["La queremos inscribir ya"]), true);
+  assert.equal(hasBuyIntent(["Vamos a inscribirla, ¿cómo le hacemos?"]), true);
+  assert.equal(hasBuyIntent(["Queremos inscribirla a la clase de prueba"]), false);
+  assert.equal(hasBuyIntent(["Queremos más información"]), false);
+});

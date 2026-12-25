@@ -202,6 +202,7 @@ import { checkinUrl, qrPng, trialCheckinUrl } from "../services/qr-png.js";
 import { sendTextWithTrialQr, trialQrEnabled } from "../services/trial-qr.js";
 import { studentQrSameCaption, trialQrSentKey } from "../services/trial-qr-core.js";
 import { sendOriginQuestion } from "../services/origin-question.js";
+import { processComeback, sendPromisedFallback } from "./comeback.js";
 import {
   ALUMNOS_TABLE,
   LEAD_ALUMNOS_FIELD,
@@ -911,16 +912,78 @@ async function processOne(
       await sendOriginQuestion(env, f);
       return;
 
-    case "custom":
-      // generic custom follow-up (set_followup): warm text if in-window, else
-      // skip quietly. Legacy rows may still carry the attendance note.
+    case "custom": {
+      // A follow-up we promised (set_followup). In the window: its own text.
+      // Window closed: until 2026-12-24 nothing went out and the row was still
+      // marked `sent` (4 of 4 in five weeks). Now the comeback template goes
+      // (cron/comeback.ts), and when that cannot go either a person is told.
+      // Legacy rows may still carry the attendance note.
       if (f.note?.startsWith(ATTENDANCE_NOTE)) {
-        // legacy attendance prompt — retired, nothing to post
-      } else {
-        await tryText(env, f.phone, customText(f.note, lang));
+        await markFollowup(env.DB, f.id, "sent"); // legacy attendance prompt, retired
+        return;
       }
-      await markFollowup(env.DB, f.id, "sent");
+      try {
+        await sendText(env, f.phone, customText(f.note, lang));
+        await markFollowup(env.DB, f.id, "sent");
+        return;
+      } catch (err) {
+        if (!(err instanceof WindowClosedError)) throw err;
+      }
+      // The fallback is unsolicited by the time it goes: never in quiet hours.
+      if (isQuietHour(nowSec())) {
+        await rescheduleRow(env, f, next8am(nowSec()));
+        return;
+      }
+      const res = await sendPromisedFallback(
+        env,
+        contact,
+        nowSec(),
+        { sendText, sendTemplate, isWindowClosed: (e) => e instanceof WindowClosedError },
+        f.id,
+      );
+      if (res.outcome === "sent") {
+        await markFollowup(env.DB, f.id, "sent");
+        return;
+      }
+      await markFollowup(env.DB, f.id, "cancelled");
+      if (res.outcome === "template_missing" && channelOf(f.phone) === "wa") await noteTemplateFailure(env, deps, f.phone, res);
+      // A promise nobody kept is worth one line to a person, unless the lead is
+      // simply no longer someone to chase (student, booked, opted out, declined).
+      const quiet = new Set(["not_lead", "booking_live", "opted_out", "declined", "no_contact", "course_paid", "human_override", "handoff", "covered"]);
+      if (!(res.outcome === "cancelled" && quiet.has(res.reason))) {
+        await deps.slack.postNote(
+          `⏰ Seguimiento prometido a ${displayContact(f.phone)} sin enviar: la ventana de 24 h está cerrada y la plantilla no salió (${res.outcome === "cancelled" ? res.reason : "plantilla sin aprobar o con error"}). Nota: «${(f.note ?? "").slice(0, 200) || "sin nota"}». Si sigue vigente, escríbele a mano.`,
+          { kind: "followup", meta: { phone: f.phone, reason: res.outcome === "cancelled" ? res.reason : res.outcome } },
+        );
+      }
       return;
+    }
+
+    case "comeback": {
+      // The date the lead gave us arrived (cron/comeback.ts).
+      if (isQuietHour(nowSec())) {
+        await rescheduleRow(env, f, next8am(nowSec()));
+        return;
+      }
+      const res = await processComeback(env, f, contact, nowSec(), {
+        sendText,
+        sendTemplate,
+        isWindowClosed: (e) => e instanceof WindowClosedError,
+      });
+      if (res.outcome === "deferred") {
+        await rescheduleRow(env, f, res.retryAt);
+      } else if (res.outcome === "template_missing") {
+        await noteTemplateFailure(env, deps, f.phone, res);
+        // Not approved at Meta yet: try again tomorrow (the gate closes the row
+        // 10 days after its date). Any other failure is ours: close it.
+        if (res.missing) await rescheduleRow(env, f, shiftOutOfQuiet(nowSec() + 86400));
+        else await markFollowup(env.DB, f.id, "cancelled");
+      } else {
+        await markFollowup(env.DB, f.id, res.outcome);
+        if (res.outcome === "cancelled" && tick) countCourseStop(tick, res.reason, f.kind);
+      }
+      return;
+    }
 
     case "no_show_1":
       // Retired 2026-10-11: its template said "ayer" whatever the day was. The

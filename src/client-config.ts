@@ -154,6 +154,11 @@ export interface ClientCopy {
    * orgánico, Google Maps, Google, Referido, Local). Optional: a client
    * without it never asks.
    */
+  /** Comeback on the date the lead gave (src/cron/comeback.ts). {who}, {enrol}. */
+  comebackTrialEs?: string;
+  comebackTrialEn?: string;
+  comebackEnrolEs?: string;
+  comebackEnrolEn?: string;
   originQuestionEs?: string;
   originQuestionEn?: string;
   /**

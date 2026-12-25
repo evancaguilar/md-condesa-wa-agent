@@ -225,6 +225,21 @@ export const RELEASE_SWITCHES: readonly ReleaseSwitch[] = [
     label: "Curso de vacaciones para cualquier lead",
     off: "Un lead que no llegó por la campaña del curso y pregunta por un curso de vacaciones deja de recibir los datos del curso vigente.",
   },
+  // Comeback on the date the lead gave + the template a promised follow-up
+  // falls back to outside the 24 h window (cron/comeback.ts, 2026-12-24).
+  {
+    key: "comeback_followups",
+    label: "Retomar en la fecha que dijo el lead",
+    off: "Un lead que dice \"hasta enero\" o \"la próxima semana\" ya no recibe un mensaje en esa fecha, y un seguimiento prometido con la ventana de 24 h cerrada vuelve a quedarse sin enviar (se avisa en Slack).",
+  },
+  // Read-only audit key (routes/audit-api.ts, 2026-12-24). Starts OFF: each
+  // sandbox call through the key is a real (paid) brain turn.
+  {
+    key: "audit_key_sandbox",
+    label: "Llave de auditoría: probar respuestas del bot",
+    off: "La llave de solo lectura ya no puede pedirle respuestas de prueba al bot (Probar); leer chats y registros sigue igual.",
+    startsOff: true,
+  },
 ];
 
 const KEYS: ReadonlySet<string> = new Set(RELEASE_SWITCHES.map((s) => s.key));

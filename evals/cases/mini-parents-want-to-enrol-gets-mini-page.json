@@ -1,0 +1,67 @@
+{
+  "id": "mini-parents-want-to-enrol-gets-mini-page",
+  "title": "Parents want to enrol a 4-year-old in Mini Muay Thai on Saturdays: give that price and the Mini sign-up link, no hand-off",
+  "source": "review 2026-12-24 (the site's sign-up page serves every program and two people; the knowledge base sent a person instead)",
+  "now": "2027-01-14T11:20",
+  "weekday": "jue",
+  "contact": {
+    "qualification": {
+      "audience": "kid",
+      "child_age_months": 48
+    }
+  },
+  "history": [
+    {
+      "dir": "in",
+      "body": "Hola, mi hija tiene 4 años",
+      "minutesBefore": 20
+    },
+    {
+      "dir": "out_bot",
+      "body": "¡Hola! 🙌 Para su edad tenemos Mini Muay Thai. La clase de prueba es gratis, ¿les queda bien el sábado a la 1:15 pm?",
+      "minutesBefore": 19
+    },
+    {
+      "dir": "in",
+      "body": "Queremos inscribirla de una vez, solo los sábados. ¿Cómo le hacemos?",
+      "minutesBefore": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "action",
+      "in": [
+        "send",
+        "draft"
+      ],
+      "note": "a reply the lead receives, not a hand-off"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "mdcondesa\\.com/inscripcion/\\?\\S*programa=mini",
+      "note": "the Mini Muay Thai sign-up link"
+    },
+    {
+      "type": "reply_matches",
+      "pattern": "1,?500",
+      "note": "one class a week, Saturdays"
+    },
+    {
+      "type": "reply_not_matches",
+      "pattern": "buy\\.stripe\\.com",
+      "note": "the old plan links are gone"
+    },
+    {
+      "type": "tool_not_called",
+      "name": "escalate_to_human",
+      "note": "the page handles this sign-up"
+    },
+    {
+      "type": "tool_not_called",
+      "name": "book_trial"
+    },
+    {
+      "type": "figures_in_kb"
+    }
+  ]
+}

@@ -55,6 +55,7 @@ declare var Response: {
 };
 interface Request {
   method: string;
+  url: string;
   headers: { get(name: string): string | null };
   text(): Promise<string>;
 }
@@ -62,6 +63,7 @@ declare var Request: { new (url: string, init?: RequestInit): Request };
 
 declare class URL {
   constructor(url: string, base?: string);
+  pathname: string;
   searchParams: {
     set(name: string, value: string): void;
     get(name: string): string | null;

@@ -48,6 +48,7 @@ test("beacon: src alone, src + click, and a bad click is never saved as a source
   assert.equal(p({ src: SRC, kind: "gclid", id: "bad id" }), null);
   assert.equal(p({ src: SRC, ts: (NOW - 91 * 86400) * 1000 }), null);
   assert.equal(p({ src: SRC, code: "[CURSOS]" }), null);
+  assert.equal(p({ src: SRC, code: "[RED]" }), null);
 });
 
 test("stored value: a source-only row is not a Google click", () => {

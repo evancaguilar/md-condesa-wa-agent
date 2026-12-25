@@ -175,12 +175,12 @@ test("context: a B lead from a priced campaign gets campaign rules only", () => 
 test("variant B copy uses ONLY figures the persona/KB already approves", () => {
   const text = PRICE_VARIANT_B_LINES.join("\n");
   const figures = [...new Set(text.match(/\$[\d,]+/g) ?? [])].sort();
-  assert.deepEqual(figures, ["$1,500", "$1,996", "$2,996"]);
+  assert.deepEqual(figures, ["$1,500", "$1,996", "$2,250", "$2,996"]);
   // Each quoted figure string appears verbatim in the persona.
   assert.ok(PERSONA_AND_POLICIES.includes("$1,996 a $2,996 cada 4 semanas"));
-  assert.ok(PERSONA_AND_POLICIES.includes("$1,500 cada 4 semanas con 1 clase por semana, o $1,996 con las 3 clases"));
+  assert.ok(PERSONA_AND_POLICIES.includes("$1,500 cada 4 semanas con 1 clase por semana (sábados), $1,996 con 2 clases o $2,250 con las 3"));
   assert.ok(text.includes("$1,996 a $2,996 cada 4 semanas"));
-  assert.ok(text.includes("$1,500 cada 4 semanas con 1 clase por semana, o $1,996 con las 3 clases"));
+  assert.ok(text.includes("$1,500 cada 4 semanas con 1 clase por semana (sábados), $1,996 con 2 clases o $2,250 con las 3"));
   assert.ok(text.includes("casilla 3"));
   assert.ok(!/\$(?:999|2,500|3,996|499|625|749)\b/.test(text), "no plan-table numbers");
 });

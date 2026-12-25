@@ -471,3 +471,25 @@ test("<quiere_inscribirse>: a lead who asked to enrol is never pushed to a trial
   assert.ok(!buildContextBlock(ctx({ history: wants, contact: contact({ status: "student" }) })).includes("quiere_inscribirse"));
   assert.ok(!buildContextBlock(ctx({ history: [msg("¿Quieres inscribirte? quiero inscribirme", "out_bot")] })).includes("quiere_inscribirse"));
 });
+
+test("<quiere_inscribirse>: every program enrols online (kids, Mini, BFC, two people); a baby's price line closes on the sign-up, not a trial", () => {
+  const msg = (body: string, direction: "in" | "out_bot" = "in") => ({ wamid: body, phone: "5215512345678", direction, body, ts: 0, meta: null });
+  const history = [msg("Hola! Quiero más información"), msg("¿Qué edad tiene tu peque?", "out_bot"), msg("Queremos inscribir a nuestra bebé"), msg("De 1 año")];
+  const block = buildContextBlock(ctx({ history }));
+  const enrol = block.slice(block.indexOf("<quiere_inscribirse>"), block.indexOf("</quiere_inscribirse>"));
+  assert.match(enrol, /Niños, teens, Mini Muay Thai y Baby Fight Club también se inscriben en línea/);
+  assert.match(enrol, /personas=2/);
+  // A minor is no longer a reason to hand the chat to a person, and no raw Stripe link is named.
+  assert.doesNotMatch(enrol, /solo si es para un niño/);
+  assert.doesNotMatch(block, /buy\.stripe\.com/);
+  // BFC price line no longer says "sigue agendando" when the parent wants to enrol.
+  const priced = buildContextBlock(
+    ctx({ history: [...history, msg("¿Cuánto cuesta?")], campaign: { name: "Baby Fight Club", info: "" } }),
+  );
+  const line = priced.split("\n").find((l) => l.startsWith("precio Baby Fight Club"))!;
+  assert.match(line, /cierra como dice <quiere_inscribirse>/);
+  assert.doesNotMatch(line, /sigue agendando/);
+  // Without enrol intent the BFC price line still books.
+  const asking = buildContextBlock(ctx({ history: [msg("¿Cuánto cuesta?")], campaign: { name: "Baby Fight Club", info: "" } }));
+  assert.match(asking.split("\n").find((l) => l.startsWith("precio Baby Fight Club"))!, /sigue agendando/);
+});

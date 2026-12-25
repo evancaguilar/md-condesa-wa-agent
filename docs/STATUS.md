@@ -1,6 +1,22 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-22** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-24** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### 2026-12-24: review of Dec 17 to 24 — sign-up for every program, comebacks, out of town, audit key — pushed and live 2026-12-24 23:38 CDMX on Evan's OK (PR #20)
+
+Why: Evan asked for a second pass on what moves trial bookings and direct sales. Read from the dashboard export of the last 7 days (373 new leads).
+
+- **Sign-up online for every program.** The KB only gave the online page to adults who named a plan, and its Mini / Baby figures differed from the site's. `persona.md` «Quiere inscribirse», `intake.md` «Inscripción en línea» and `<quiere_inscribirse>` in `src/brain/prompt.ts` now send the page of the lead's program and plan (`?programa=…&plan=…`, `&personas=2` for two people). Mini: $1,500 / $1,996 / $2,250; Baby Fight Club: $1,996 / $2,996 (the site's figures). Plural phrasing ("queremos inscribirlos") counts as sign-up intent. Five eval cases added.
+- **Comeback on the date the lead gave** (docs/comeback.md, `src/cron/comeback.ts`, kind `comeback`): 11 of 13 leads who said "hasta enero" / "la siguiente semana" had nothing scheduled. One message on that date; four new Marketing templates `comeback_*` are submitted on deploy. Switch: kv `comeback_followups`.
+- **Promised follow-ups no longer vanish.** A `custom` row whose 24 h window was closed was marked `sent` with nothing sent (4 of 4 in five weeks). It now sends the comeback template, or closes as `cancelled` with one line in #wa-leads.
+- **Out of town stops the chase.** "Soy de Monterrey", "me encuentro en Querétaro", "vivimos en otro estado" now count as an objection (`isOutOfTown` in `src/pipeline/decline.ts`): follow-ups stop, as with "no vivo en CDMX". A bare place name never counts (the streets around the academy are named after the states).
+- **Read-only audit key** (docs/audit-key.md, `/audit/api/*`): inert until the secret `AUDIT_READ_KEY` exists.
+- **Course follow-up copy** no longer lists the week that already passed (`nextDayNoAge` in client.mjs).
+- Owner backfill for the December deferrals: `POST /admin/api/comeback/backfill` (dry run by default). Not run.
+- Checks: typecheck, 2,899 tests on the build that shipped, build (KB 12,797 of 12,800 tokens), wrangler dry run, eval cases validated for shape. **`npm run evals` was NOT run** (no API key in the session) although persona, intake and `src/brain/prompt.ts` changed.
+- Shipped together with the Red MD Condesa login relay (PR #19, branch `claude/nifty-mendel-ir4qxd`): production was running that unmerged branch, so the first push of this one took the relay out for about 3 minutes (23:35 to 23:38 CDMX) until its branch was merged in. Live `/health` rev `733e92846f92`. Before pushing a branch, compare `/health` rev with `src/rev.gen.ts` on `origin/main` and on each open PR's head: every branch push deploys.
+- Meta approved the four `comeback_*` templates at 23:38 CDMX (#evan-alerts).
+- Not verified: a real comeback on a real phone; the `[RED]` relay after the merge (checked by rev only).
 
 ### 2026-12-22 (seminar gifts): the same gate answers gifts of the Yazmin Jauregui seminar
 
@@ -973,6 +989,7 @@ When the front desk marks a lead "Se inscribió", the welcome already went out; 
 - To turn on: `wrangler secret put RETO_BOT_SECRET` (same value as the md-condesa-site Pages secret). `RETO_LOGIN_URL` is already in wrangler.jsonc. Without the secret the message goes through the normal pipeline.
 - Ops notes (🎓, #bot-ops): site failure (fallback text sent) and "number without the `fundamentos` tag".
 - Site side: evancaguilar/md-condesa-site#14.
+- 2026-12-24, on branch, not merged: the same relay for the Red MD Condesa (`[RED]` → `RED_LOGIN_URL`, same secret; docs/architecture.md gate 3a-red). Merge after `/api/red/wa-login` is live on the site; until then members would get the fallback text.
 
 ### Reminders, drips and post-trial chains do the right thing — WP2 of the 2026-10-09 audit (2026-10-11) — SHIPPED (code 1a7fe66 2026-10-11, merged 2026-10-12 via PR #7, 6dc1945)
 
