@@ -2,7 +2,7 @@
 
 > Update this file whenever something ships or a pending item completes. Last updated: **2026-12-24** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
 
-### 2026-12-24: review of Dec 17 to 24 — sign-up for every program, comebacks, out of town, audit key — NOT pushed (waits for Evan's OK)
+### 2026-12-24: review of Dec 17 to 24 — sign-up for every program, comebacks, out of town, audit key — pushed and live 2026-12-24 23:38 CDMX on Evan's OK (PR #20)
 
 Why: Evan asked for a second pass on what moves trial bookings and direct sales. Read from the dashboard export of the last 7 days (373 new leads).
 
@@ -13,8 +13,10 @@ Why: Evan asked for a second pass on what moves trial bookings and direct sales.
 - **Read-only audit key** (docs/audit-key.md, `/audit/api/*`): inert until the secret `AUDIT_READ_KEY` exists.
 - **Course follow-up copy** no longer lists the week that already passed (`nextDayNoAge` in client.mjs).
 - Owner backfill for the December deferrals: `POST /admin/api/comeback/backfill` (dry run by default). Not run.
-- Checks: typecheck, 2,885 tests, build (KB 12,797 of 12,800 tokens), wrangler dry run, eval cases validated for shape. **`npm run evals` was NOT run** (no API key in the session) although persona, intake and `src/brain/prompt.ts` changed.
-- Not verified: Meta's verdict on the four templates; a real comeback on a real phone.
+- Checks: typecheck, 2,899 tests on the build that shipped, build (KB 12,797 of 12,800 tokens), wrangler dry run, eval cases validated for shape. **`npm run evals` was NOT run** (no API key in the session) although persona, intake and `src/brain/prompt.ts` changed.
+- Shipped together with the Red MD Condesa login relay (PR #19, branch `claude/nifty-mendel-ir4qxd`): production was running that unmerged branch, so the first push of this one took the relay out for about 3 minutes (23:35 to 23:38 CDMX) until its branch was merged in. Live `/health` rev `733e92846f92`. Before pushing a branch, compare `/health` rev with `src/rev.gen.ts` on `origin/main` and on each open PR's head: every branch push deploys.
+- Meta approved the four `comeback_*` templates at 23:38 CDMX (#evan-alerts).
+- Not verified: a real comeback on a real phone; the `[RED]` relay after the merge (checked by rev only).
 
 ### 2026-12-22 (seminar gifts): the same gate answers gifts of the Yazmin Jauregui seminar
 
