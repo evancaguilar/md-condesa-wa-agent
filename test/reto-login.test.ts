@@ -7,7 +7,7 @@ import {
   RETO_LOGIN_MARKER,
   retoLoginConfigured,
 } from "../src/pipeline/reto-login.js";
-import { requestRetoLogin } from "../src/services/reto-login.js";
+import { requestRetoLogin } from "../src/services/site-login.js";
 import { parseGoogleClickCode } from "../src/services/google-click.js";
 
 // The exact prefill of the site's "Entrar con WhatsApp" button

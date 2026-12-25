@@ -89,7 +89,12 @@ export interface Env {
    *  (https://mdcondesa.com/api/reto/wa-login). Gate 3a in pipeline/inbound.ts
    *  stays OFF until this AND RETO_BOT_SECRET are set. */
   RETO_LOGIN_URL?: string;
-  /** Secret shared with md-condesa-site (Pages secret of the same name). */
+  /** md-condesa-site endpoint for Red MD Condesa logins
+   *  (https://mdcondesa.com/api/red/wa-login). Uses RETO_BOT_SECRET too; that
+   *  gate stays OFF until both are set. */
+  RED_LOGIN_URL?: string;
+  /** Secret shared with md-condesa-site (Pages secret of the same name); used by
+   *  both the Reto and the Red MD Condesa logins. */
   RETO_BOT_SECRET?: string;
   /** Bearer secret of POST /api/course/paid (the course page's paid signal,
    *  routes/course-paid.ts; same-name Pages secret on md-condesa-site). Unset ⇒

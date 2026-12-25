@@ -40,6 +40,7 @@ export const OPS_KINDS = [
   "panel",
   "post_trial",
   "presend",
+  "red_login",
   "redrive",
   "reto",
   "sales_audio",
