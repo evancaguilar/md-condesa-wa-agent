@@ -1,6 +1,10 @@
 # Project status
 
-> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-24** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+> Update this file whenever something ships or a pending item completes. Last updated: **2026-12-25** (push/merge markers reconciled against `origin/main` on 2026-10-22; "pushed" dates come from the push/merge commits).
+
+### 2026-12-25: no Baby Fight Club on Sat 2026-12-26 — pushed on Evan's request
+
+Evan: no Baby Fight Club this Saturday; three trials were booked for 14:15 and he wrote to those leads himself. `closedDates` in `clients/md-condesa/client.mjs` now has 2026-12-26 as a `special` day that repeats the regular Saturday grid without the 14:15 class (and without the 11:00 sparring, which never takes a trial). Effect, all through existing code: the send-time guard and the hourly sweep cancel the 14:15 reminders and the no-show chain and post one staff note per lead; `book_trial` refuses Baby Fight Club that day; nudges and the brain context skip it and the note names Wed Dec 30 and Sat Jan 2. Limit of `special` rows: they carry no `pp` / `name` / `trial:false`, so for that one day the 13:15 Mini Muay Thai and the 12:00 Blindaje 8 rows read as plain kids Muay Thai / adult Jiu-Jitsu to the nudge picker. Test: `test/bfc-2026-12-26.test.ts`. Evals not run (config only, no key in the session). The row is harmless after the 26th.
 
 ### 2026-12-24: review of Dec 17 to 24 — sign-up for every program, comebacks, out of town, audit key — pushed and live 2026-12-24 23:38 CDMX on Evan's OK (PR #20)
 

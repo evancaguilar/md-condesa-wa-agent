@@ -64,6 +64,26 @@ export default {
     // Evan, 2026-12-21.
     { date: "2026-12-24", reason: "Nochebuena" },
     { date: "2026-12-25", reason: "Navidad" },
+    {
+      // Evan, 2026-12-25: NO Baby Fight Club this Saturday (14:15). Every other
+      // Saturday class runs as usual. "special" lists the day's own classes, so
+      // the row repeats the regular Saturday grid without the 14:15 class (and
+      // without the 11:00 Muay Thai sparring, which never takes a trial).
+      date: "2026-12-26",
+      reason: "sin Baby Fight Club",
+      mode: "special",
+      slots: [
+        { time: "09:00", discipline: "jiu", label: "Jiu-Jitsu Fundamentos" },
+        { time: "10:00", discipline: "jiu", label: "Jiu-Jitsu" },
+        { time: "10:00", discipline: "muay", label: "Muay Thai" },
+        { time: "11:00", discipline: "jiu", label: "Jiu-Jitsu Kids", group: "kids" },
+        { time: "12:00", discipline: "jiu", label: "Blindaje 8" },
+        { time: "12:00", discipline: "muay", label: "Muay Thai Kids", group: "kids" },
+        { time: "13:15", discipline: "muay", label: "Mini Muay Thai", group: "mini" },
+        { time: "14:00", discipline: "box", label: "Box" },
+      ],
+      note: "Ese sábado NO hay Baby Fight Club: nunca lo ofrezcas ni lo agendes ese día. Las próximas clases de Baby Fight Club son el miércoles 30 de diciembre y el sábado 2 de enero: ofrece esas. El sparring de Muay Thai de las 11 am no es clase de prueba.",
+    },
     { date: "2026-12-31", reason: "fin de año" },
     { date: "2027-01-01", reason: "Año Nuevo" },
   ],
